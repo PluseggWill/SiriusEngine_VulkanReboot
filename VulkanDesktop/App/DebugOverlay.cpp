@@ -1,10 +1,10 @@
 // Pre-record ImGui panels (phase 2 peel). All debug UI orchestration lives here (App thread).
 #include "DebugOverlay.h"
 
-#include "../Gfx/Gfx_LightingGlobals.h"
-#include "../Gfx/Gfx_PostSettings.h"
 #include "../Gfx/Gfx_RenderCamera.h"
-#include "../Gfx/Gfx_SceneDesc.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_PostSettings.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "../RenderCore/Vk_FrameCpuPrepResult.h"
 #include "../RenderCore/Vk_Renderer.h"
 #include "../RenderCore/Vk_Temporal.h"

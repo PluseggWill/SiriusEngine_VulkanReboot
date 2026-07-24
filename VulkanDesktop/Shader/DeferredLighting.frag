@@ -29,7 +29,7 @@ layout(push_constant) uniform PushConstants {
     uvec4 grid;              // tilesX, tilesY, tileSize, depthSlice
     vec4 ambientColor;
     vec4 viewWorldPos;
-    vec4 legacyAndDebug;     // x = AO enabled, y = AO intensity, z = Gfx_DebugViewMode, w = AO power
+    vec4 aoAndDebug;         // x = aoEnabled, y = aoIntensity, z = Gfx_DebugViewMode, w = aoPower
     vec4 contactSoftParams;  // x = contact soft enabled, y = ddgi enabled, z = ddgi intensity, w = ddgi debug overlay
     uvec4 ddgiProbeCounts;   // xyz = probe counts; w = feature flags (bit0 cones, bit2 local probe)
     vec4 ddgiVolumeMin;
@@ -80,7 +80,7 @@ vec3 reconstructWorldPos(vec2 aUV, float aDepth)
 
 vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorldPos, vec2 aUV, float aAo)
 {
-    const uint viewMode = uint(pc.legacyAndDebug.z + 0.5);
+    const uint viewMode = uint(pc.aoAndDebug.z + 0.5);
     if (viewMode == kDebugViewDepth) {
         return vec4(vec3(aDepth), 1.0);
     }
@@ -277,9 +277,9 @@ void main()
         diffuseAmbient = pc.ambientColor.rgb * albedo;
     }
 
-    const float aoEnabled = pc.legacyAndDebug.x;
-    const float aoIntensity = pc.legacyAndDebug.y;
-    const float aoPower = pc.legacyAndDebug.w;
+    const float aoEnabled = pc.aoAndDebug.x;
+    const float aoIntensity = pc.aoAndDebug.y;
+    const float aoPower = pc.aoAndDebug.w;
     ao = mix(1.0, pow(clamp(ao, 0.0, 1.0), aoPower), aoIntensity);
     if (aoEnabled < 0.5) {
         ao = 1.0;
@@ -317,7 +317,7 @@ void main()
         lit += Pbr_EvalDirect(N, V, L, albedo, metallic, roughness, radiance);
     }
 
-    if (uint(pc.legacyAndDebug.z + 0.5) == kDebugViewDdgi) {
+    if (uint(pc.aoAndDebug.z + 0.5) == kDebugViewDdgi) {
         outColor = vec4(sampleDdgiDebugView(worldPos, N), 1.0);
         return;
     }

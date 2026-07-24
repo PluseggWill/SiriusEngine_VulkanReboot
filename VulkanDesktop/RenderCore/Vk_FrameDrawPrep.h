@@ -4,11 +4,11 @@
 #include <cstdint>
 #include <vector>
 
+#include "../Gfx/Culling/Gfx_Lod.h"
 #include "../Gfx/Gfx_EntityGpuRecord.h"
 #include "../Gfx/Gfx_FrameDrawStream.h"
-#include "../Gfx/Gfx_Lod.h"
 #include "../Gfx/Gfx_RenderPacket.h"
-#include "../Gfx/Gfx_SceneSoA.h"
+#include "../Gfx/Scene/Gfx_SceneSoA.h"
 #include "Vk_FrameData.h"
 
 class Vk_ResourceTables;

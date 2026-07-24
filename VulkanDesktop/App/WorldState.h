@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../Gfx/Gfx_Lod.h"
-#include "../Gfx/Gfx_SceneDesc.h"
-#include "../Gfx/Gfx_SceneSoA.h"
-#include "../Gfx/Gfx_SceneTransform.h"
+#include "../Gfx/Culling/Gfx_Lod.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
+#include "../Gfx/Scene/Gfx_SceneSoA.h"
+#include "../Gfx/Scene/Gfx_SceneTransform.h"
 #include <cstdint>
 #include <string>
 

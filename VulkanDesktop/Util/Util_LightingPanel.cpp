@@ -1,9 +1,9 @@
 #include "Util_LightingPanel.h"
 
-#include "../Gfx/Gfx_AoMethod.h"
-#include "../Gfx/Gfx_AoSettings.h"
-#include "../Gfx/Gfx_LightingGlobals.h"
 #include "../Gfx/Gfx_RenderCamera.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_AoMethod.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
 #include "../RenderContract/Gpu_EnvironmentData.h"
 #include "Util_Logger.h"
 

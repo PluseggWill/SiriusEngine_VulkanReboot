@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_PostProcessPass.h"
+#include "../Gfx/PostEffect/Gfx_PostProcessPass.h"
 
 #include "../Rhi/Rhi_Handles.h"
 

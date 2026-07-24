@@ -1,7 +1,7 @@
 #include "Vk_ScenePasses.h"
 
 #include "../Gfx/Gfx_FrameDebugToggles.h"
-#include "../Gfx/Gfx_LightingMath.h"
+#include "../Gfx/Lighting/Gfx_LightingMath.h"
 
 #include "../Util/Util_Logger.h"
 

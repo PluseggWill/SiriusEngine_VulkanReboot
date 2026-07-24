@@ -1,8 +1,8 @@
 // Module: Vk_ClusterBuildPass — SPIR-V load + Init/Record orchestration over Gfx_ClusterBuildPass.
 #include "Vk_ClusterBuildPass.h"
 
-#include "../Gfx/Gfx_ClusterBuildPass.h"
-#include "../Gfx/Gfx_ClusterLighting.h"
+#include "../Gfx/Lighting/Gfx_ClusterBuildPass.h"
+#include "../Gfx/Lighting/Gfx_ClusterLighting.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 

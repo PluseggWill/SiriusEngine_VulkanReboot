@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_ShadowMapPass.h"
+#include "../Gfx/Shadow/Gfx_ShadowMapPass.h"
 
 #include "Vk_Types.h"
 

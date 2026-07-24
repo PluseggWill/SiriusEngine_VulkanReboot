@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "../Gfx/Gfx_DepthPyramidPass.h"
+#include "../Gfx/Culling/Gfx_DepthPyramidPass.h"
 #include "Vk_Types.h"
 
 struct VkCommandBuffer_T;

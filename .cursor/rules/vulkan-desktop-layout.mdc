@@ -36,8 +36,15 @@ RenderContract/← Gpu_*.h
 Rhi/           ← Rhi_* opaque GPU API (no vulkan.h in public headers)
 RenderCore/    ← Vk_* backend + transitional passes
 Gfx/
+  Lighting/            ← deferred / cluster / DDGI / lighting DTOs
+  PostEffect/          ← post / AO / SSR / TAA jitter / soft AO
+  Shadow/              ← shadow map pass
+  VFX/                 ← reserved (empty)
+  Scene/               ← SoA / loader / mesh CPU / demo sim
+  Culling/             ← GPU cull / Hi-Z / LOD / bounds / cull-sort
   Shader/              ← *.vert, *.frag, CompileShader*.bat
   Shader Generated/    ← *.spv（勿手改）
+  (frame / draw / pipeline / camera stay at Gfx/ root)
 ```
 
 ## 命名

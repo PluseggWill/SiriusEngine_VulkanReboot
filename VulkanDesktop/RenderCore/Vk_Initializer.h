@@ -12,10 +12,6 @@ namespace VkInit {
 
 VkPipelineShaderStageCreateInfo Pipeline_ShaderStageCreateInfo( VkShaderStageFlagBits aStageFlag, VkShaderModule aShaderModule, const char* anEntry );
 
-// HLSL/dxc entry names (VSMain / PSMain). Active GLSL path uses Pipeline_ShaderStageCreateInfo(..., "main") instead.
-VkPipelineShaderStageCreateInfo Pipeline_VertexShaderStageCreateInfo( VkShaderModule aShaderModule );
-VkPipelineShaderStageCreateInfo Pipeline_PixelShaderStageCreateInfo( VkShaderModule aShaderModule );
-
 VkPipelineVertexInputStateCreateInfo Pipeline_VertexInputStateCreateInfo();
 
 VkPipelineInputAssemblyStateCreateInfo Pipeline_InputAssemblyCreateInfo( VkPrimitiveTopology aTopology );

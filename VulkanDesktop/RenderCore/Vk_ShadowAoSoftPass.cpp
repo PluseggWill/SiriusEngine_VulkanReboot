@@ -1,9 +1,9 @@
 // Module: Vk_ShadowAoSoftPass — SPIR-V load + Init/Record orchestration over Gfx_ShadowAoSoftPass.
 #include "Vk_ShadowAoSoftPass.h"
 
-#include "../Gfx/Gfx_AoSettings.h"
-#include "../Gfx/Gfx_LightingGlobals.h"
-#include "../Gfx/Gfx_ShadowAoSoftPass.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
+#include "../Gfx/PostEffect/Gfx_ShadowAoSoftPass.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "../Util/Util_VulkanResult.h"

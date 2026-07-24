@@ -1,7 +1,7 @@
 #include "ActiveViewsBuild.h"
 
 #include "../Gfx/Gfx_RenderCamera.h"
-#include "../Gfx/Gfx_SceneDesc.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "DebugUIState.h"
 #include "WorldState.h"
 #include <algorithm>

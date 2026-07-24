@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../RenderContract/Gpu_EntityRecord.h"
-#include "Gfx_Lod.h"
-#include "Gfx_SceneSoA.h"
+#include "Culling/Gfx_Lod.h"
+#include "Scene/Gfx_SceneSoA.h"
 
 #include <glm/glm.hpp>
 

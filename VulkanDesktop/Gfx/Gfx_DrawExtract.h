@@ -5,8 +5,8 @@
 
 #include <glm/glm.hpp>
 
-#include "Gfx_DrawCullSort.h"
-#include "Gfx_SceneSoA.h"
+#include "Culling/Gfx_DrawCullSort.h"
+#include "Scene/Gfx_SceneSoA.h"
 
 // Extract phase (S1): SoA -> flat DrawInstance list. No Vulkan in this module.
 

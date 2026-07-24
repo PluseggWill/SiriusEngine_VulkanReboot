@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Gfx_SceneDesc.h"
+#include "Scene/Gfx_SceneDesc.h"
 
 #include <glm/glm.hpp>
 

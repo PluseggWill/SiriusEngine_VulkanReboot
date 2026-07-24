@@ -8,14 +8,14 @@
 
 #include <vk_mem_alloc.h>
 
-#include "../Gfx/Gfx_AoSettings.h"
-#include "../Gfx/Gfx_Bounds.h"
+#include "../Gfx/Culling/Gfx_Bounds.h"
 #include "../Gfx/Gfx_FrameDebugToggles.h"
 #include "../Gfx/Gfx_FramePrepInput.h"
-#include "../Gfx/Gfx_LightingGlobals.h"
-#include "../Gfx/Gfx_PostSettings.h"
 #include "../Gfx/Gfx_RenderView.h"
-#include "../Gfx/Gfx_SceneGpuLoadParams.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
+#include "../Gfx/PostEffect/Gfx_PostSettings.h"
+#include "../Gfx/Scene/Gfx_SceneGpuLoadParams.h"
 #include "Vk_PrimaryCameraState.h"
 #include "Vk_RenderFeatures.h"
 

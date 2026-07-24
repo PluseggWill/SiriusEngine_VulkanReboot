@@ -1,14 +1,14 @@
 // Module: Vk_Renderer - device, swapchain, frame loop (acquire -> prep -> record -> present).
 // Scene CPU: App (WorldState). View packets: Gfx_BuildViewFramePacket. GPU upload prep: Vk_FrameDrawPrep.
 #include "Vk_Renderer.h"
-#include "../Gfx/Gfx_Bounds.h"
+#include "../Gfx/Culling/Gfx_Bounds.h"
+#include "../Gfx/Culling/Gfx_GpuCull.h"
 #include "../Gfx/Gfx_DrawTemplate.h"
 #include "../Gfx/Gfx_EntityGpuRecord.h"
-#include "../Gfx/Gfx_GpuCull.h"
 #include "../Gfx/Gfx_RenderPreset.h"
-#include "../Gfx/Gfx_SceneApply.h"
-#include "../Gfx/Gfx_SceneDesc.h"
 #include "../Gfx/Gfx_ShaderPermutation.h"
+#include "../Gfx/Scene/Gfx_SceneApply.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "../Platform/Pf_PlatformHost.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_DebugMessenger.h"

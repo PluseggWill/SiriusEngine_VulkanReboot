@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_ClusterBuildPass.h"
+#include "../Gfx/Lighting/Gfx_ClusterBuildPass.h"
 
 #include "Vk_Types.h"
 

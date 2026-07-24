@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../Gfx/Gfx_DdgiPass.h"
-#include "../Gfx/Gfx_DeferredLightingPass.h"
+#include "../Gfx/Lighting/Gfx_DdgiPass.h"
+#include "../Gfx/Lighting/Gfx_DeferredLightingPass.h"
 
 #include <glm/vec3.hpp>
 

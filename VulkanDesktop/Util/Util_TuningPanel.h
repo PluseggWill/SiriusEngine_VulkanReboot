@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../Gfx/Gfx_AoSettings.h"
-#include "../Gfx/Gfx_LightingGlobals.h"
-#include "../Gfx/Gfx_PostSettings.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
+#include "../Gfx/PostEffect/Gfx_PostSettings.h"
 #include "../RenderContract/Gpu_EnvironmentData.h"
 #include "Util_EngineConfig.h"
 #include "Util_TuningPrefs.h"

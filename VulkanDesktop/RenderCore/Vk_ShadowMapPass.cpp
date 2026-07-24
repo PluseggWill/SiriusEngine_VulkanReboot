@@ -1,9 +1,9 @@
 // Module: Vk_ShadowMapPass — SPIR-V load + Init/Record orchestration over Gfx_ShadowMapPass.
 #include "Vk_ShadowMapPass.h"
 
-#include "../Gfx/Gfx_LightingMath.h"
 #include "../Gfx/Gfx_RenderPacket.h"
-#include "../Gfx/Gfx_ShadowMapPass.h"
+#include "../Gfx/Lighting/Gfx_LightingMath.h"
+#include "../Gfx/Shadow/Gfx_ShadowMapPass.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_DescriptorPolicy.h"

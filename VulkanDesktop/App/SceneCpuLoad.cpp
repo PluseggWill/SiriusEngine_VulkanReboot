@@ -1,9 +1,9 @@
 // Module: SceneCpuLoad - App-owned scene CPU bootstrap and initial fly-camera / env defaults.
 #include "SceneCpuLoad.h"
 
-#include "../Gfx/Gfx_LightingMath.h"
 #include "../Gfx/Gfx_RenderCamera.h"
-#include "../Gfx/Gfx_SceneApply.h"
+#include "../Gfx/Lighting/Gfx_LightingMath.h"
+#include "../Gfx/Scene/Gfx_SceneApply.h"
 #include "../RenderCore/Vk_Renderer.h"
 #include "WorldState.h"
 

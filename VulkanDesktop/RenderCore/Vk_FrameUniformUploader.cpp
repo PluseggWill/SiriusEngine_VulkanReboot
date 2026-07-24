@@ -6,9 +6,9 @@
 #include "Vk_IblResources.h"
 #include "Vk_ShadowMapPass.h"
 
-#include "../Gfx/Gfx_LightingGlobals.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 
-#include "../Gfx/Gfx_LightingMath.h"
+#include "../Gfx/Lighting/Gfx_LightingMath.h"
 
 #include <cstring>
 

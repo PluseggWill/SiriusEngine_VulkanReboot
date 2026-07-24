@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Gfx/Gfx_FrameDrawStream.h"
-#include "../Gfx/Gfx_SceneDesc.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "../Util/Util_EngineConfig.h"
 #include "DebugUIState.h"
 #include "InputSystem.h"

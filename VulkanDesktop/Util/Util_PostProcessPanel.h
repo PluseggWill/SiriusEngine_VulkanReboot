@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_PostSettings.h"
+#include "../Gfx/PostEffect/Gfx_PostSettings.h"
 
 namespace UtilPostProcessPanel {
 

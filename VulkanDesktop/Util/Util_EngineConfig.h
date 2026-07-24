@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_LightingGlobals.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 #include "Util_AssetManifest.h"
 #include "Util_Logger.h"
 

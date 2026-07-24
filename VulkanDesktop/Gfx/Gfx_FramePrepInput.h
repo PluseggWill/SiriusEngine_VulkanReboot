@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#include "Gfx_Lod.h"
-#include "Gfx_SceneSoA.h"
+#include "Culling/Gfx_Lod.h"
+#include "Scene/Gfx_SceneSoA.h"
 
 // CPU scene columns RenderCore reads during frame prep — no App/WorldState in RenderCore.
 struct Gfx_FramePrepInput {

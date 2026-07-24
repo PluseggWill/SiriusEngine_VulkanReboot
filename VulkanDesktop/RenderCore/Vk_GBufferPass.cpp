@@ -5,8 +5,8 @@
 
 #include "../Gfx/Gfx_FrameDebugToggles.h"
 #include "../Gfx/Gfx_FramePacketValidation.h"
-#include "../Gfx/Gfx_LightingMath.h"
 #include "../Gfx/Gfx_RenderPipeline.h"
+#include "../Gfx/Lighting/Gfx_LightingMath.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"

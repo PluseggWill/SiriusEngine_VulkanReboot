@@ -1,7 +1,7 @@
 // Module: Vk_GpuCull — compute frustum cull from entity-record SSBO to slot-indexed indirect buffer.
 #include "Vk_GpuCull.h"
 
-#include "../Gfx/Gfx_GpuCull.h"
+#include "../Gfx/Culling/Gfx_GpuCull.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_DescriptorPolicy.h"
 #include "Vk_Initializer.h"

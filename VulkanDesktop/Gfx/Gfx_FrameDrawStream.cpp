@@ -1,7 +1,7 @@
 #include "Gfx_FrameDrawStream.h"
 
 #include "../Util/Util_Logger.h"
-#include "Gfx_Bounds.h"
+#include "Culling/Gfx_Bounds.h"
 
 void Gfx_ResetFrameDrawStreamLogState( Gfx_FrameDrawStreamLogState& aLogs ) {
     aLogs = Gfx_FrameDrawStreamLogState{};

@@ -1,6 +1,6 @@
 #include "Vk_Temporal.h"
 
-#include "../Gfx/Gfx_TemporalJitter.h"
+#include "../Gfx/PostEffect/Gfx_TemporalJitter.h"
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
 

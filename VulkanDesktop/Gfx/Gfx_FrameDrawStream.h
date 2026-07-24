@@ -5,11 +5,11 @@
 
 #include <glm/glm.hpp>
 
+#include "Culling/Gfx_DrawCullSort.h"
+#include "Culling/Gfx_Lod.h"
 #include "Gfx_DrawBatch.h"
-#include "Gfx_DrawCullSort.h"
 #include "Gfx_DrawExtract.h"
-#include "Gfx_Lod.h"
-#include "Gfx_SceneSoA.h"
+#include "Scene/Gfx_SceneSoA.h"
 
 // CPU draw-stream prep: extract → cull → LOD → sort → batch. No Vulkan.
 

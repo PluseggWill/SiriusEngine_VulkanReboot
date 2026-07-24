@@ -1,6 +1,6 @@
 #include "Util_TuningPrefs.h"
 
-#include "../Gfx/Gfx_AoMethod.h"
+#include "../Gfx/PostEffect/Gfx_AoMethod.h"
 #include "Util_Logger.h"
 
 #include <fstream>

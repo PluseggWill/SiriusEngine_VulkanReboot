@@ -3,9 +3,9 @@
 
 #include "Vk_AoPassInternal.h"
 
-#include "../Gfx/Gfx_AoMethod.h"
-#include "../Gfx/Gfx_AoPass.h"
-#include "../Gfx/Gfx_AoSettings.h"
+#include "../Gfx/PostEffect/Gfx_AoMethod.h"
+#include "../Gfx/PostEffect/Gfx_AoPass.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 

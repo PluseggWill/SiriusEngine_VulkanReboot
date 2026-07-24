@@ -3,8 +3,8 @@
 
 #include "Vk_PostProcessPassInternal.h"
 
-#include "../Gfx/Gfx_PostProcessPass.h"
-#include "../Gfx/Gfx_PostSettings.h"
+#include "../Gfx/PostEffect/Gfx_PostProcessPass.h"
+#include "../Gfx/PostEffect/Gfx_PostSettings.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"

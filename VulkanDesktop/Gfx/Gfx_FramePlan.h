@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Gfx_AoSettings.h"
-#include "Gfx_LightingGlobals.h"
 #include "Gfx_PassId.h"
+#include "Lighting/Gfx_LightingGlobals.h"
+#include "PostEffect/Gfx_AoSettings.h"
 
 #include <glm/vec3.hpp>
 

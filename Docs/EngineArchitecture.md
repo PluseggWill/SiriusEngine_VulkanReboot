@@ -73,6 +73,8 @@ flowchart TB
   CORE --> BACKEND
 ```
 
+On disk, `Gfx/` is subdivided into `Lighting/`, `PostEffect/`, `Shadow/`, `VFX/`, `Scene/`, and `Culling/` (frame/draw/pipeline/camera remain at `Gfx/` root). Layer role is unchanged.
+
 | Folder | Must not |
 |--------|----------|
 | **Gfx/** | `#include` Vulkan headers (`vulkan.h`); call `vk*`; `#include` `RenderCore/*`; take `Util_EngineConfig` on public load/registry APIs (App resolves paths / active names). **May** `#include` `Rhi/*` and call `Rhi_*` for GPU work (pass migration target). |

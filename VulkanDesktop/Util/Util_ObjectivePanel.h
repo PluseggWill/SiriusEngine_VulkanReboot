@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Gfx/Gfx_ObjectiveRuntime.h"
-#include "../Gfx/Gfx_SceneDesc.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 
 namespace UtilObjectivePanel {
 

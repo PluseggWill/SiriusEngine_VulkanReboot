@@ -1,7 +1,7 @@
 // Module: Vk_DepthPyramidPass — SPIR-V load + Init/Record orchestration over Gfx_DepthPyramidPass.
 #include "Vk_DepthPyramidPass.h"
 
-#include "../Gfx/Gfx_DepthPyramidPass.h"
+#include "../Gfx/Culling/Gfx_DepthPyramidPass.h"
 
 static_assert( kHiZMaxMipLevels == Gfx_DepthPyramidPass::kMaxMipLevels, "Hi-Z mip cap must match Gfx_DepthPyramidPass" );
 

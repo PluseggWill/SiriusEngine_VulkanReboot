@@ -3,7 +3,7 @@
 // GPU-resident mesh/material/texture tables. CPU geometry: Gfx_MeshCpu.
 
 #include "../Gfx/Gfx_MaterialTypes.h"
-#include "../Gfx/Gfx_MeshCpu.h"
+#include "../Gfx/Scene/Gfx_MeshCpu.h"
 #include "Vk_AllocatedResource.h"
 
 #include <glm/glm.hpp>

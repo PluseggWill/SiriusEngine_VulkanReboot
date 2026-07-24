@@ -1,6 +1,6 @@
 #include "Util_TemporalPanel.h"
 
-#include "../Gfx/Gfx_TemporalJitter.h"
+#include "../Gfx/PostEffect/Gfx_TemporalJitter.h"
 
 #include <imgui.h>
 

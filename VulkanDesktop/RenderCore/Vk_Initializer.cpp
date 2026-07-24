@@ -21,20 +21,6 @@ VkPipelineShaderStageCreateInfo VkInit::Pipeline_ShaderStageCreateInfo( VkShader
     return shaderStageInfo;
 }
 
-// VkPipelineShaderStageCreateInfo — vertex stage preset for HLSL/dxc (entry VSMain).
-// Used when: legacy or future dxc path; not used by current glslc shaders (entry "main").
-// Example: Pipeline_VertexShaderStageCreateInfo( vertModule ) with TriangleShader.hlsl + dxc.
-VkPipelineShaderStageCreateInfo VkInit::Pipeline_VertexShaderStageCreateInfo( VkShaderModule aShaderModule ) {
-    return Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_VERTEX_BIT, aShaderModule, "VSMain" );
-}
-
-// VkPipelineShaderStageCreateInfo — fragment stage preset for HLSL/dxc (entry PSMain).
-// Used when: legacy or future dxc path; not used by current glslc shaders (entry "main").
-// Example: Pipeline_PixelShaderStageCreateInfo( fragModule ) with TriangleShader.hlsl + dxc.
-VkPipelineShaderStageCreateInfo VkInit::Pipeline_PixelShaderStageCreateInfo( VkShaderModule aShaderModule ) {
-    return Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_FRAGMENT_BIT, aShaderModule, "PSMain" );
-}
-
 // VkPipelineVertexInputStateCreateInfo — vertex bindings/attributes (pVertexInputState); often overridden after call.
 // Used when: CreateGfxPipeline seeds layout, then sets pVertexBindingDescriptions from Gfx_Vertex.
 // Example: vertexInputInfo = Pipeline_VertexInputStateCreateInfo(); then fill bindingDescription from Gfx_Vertex::getBindingDescription().

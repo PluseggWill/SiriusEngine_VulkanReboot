@@ -8,8 +8,8 @@
 #include "Vk_RhiBackend.h"
 #include "Vk_ShaderEffectMeta.h"
 
-#include "../Gfx/Gfx_LightingGlobals.h"
 #include "../Gfx/Gfx_RenderView.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_Logger.h"
 

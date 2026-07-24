@@ -79,7 +79,7 @@ void main() {
         occlusion += (sampleViewZ >= samplePosView.z + pc.params.y ? 1.0 : 0.0) * rangeCheck;
     }
     occlusion = 1.0 - (occlusion / float(kSampleCount));
-    // Contrast curve applied once in deferred (legacyAndDebug.w); keep linear here for stable blur.
+    // Contrast curve applied once in deferred (aoAndDebug.w / aoPower); keep linear here for stable blur.
 
     imageStore(aoOut, pix, vec4(clamp(occlusion, 0.0, 1.0)));
 }

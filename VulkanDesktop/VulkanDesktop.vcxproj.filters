@@ -22,6 +22,24 @@
     <Filter Include="Gfx">
       <UniqueIdentifier>{3e16dee1-3f55-41d2-b772-50023f054904}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Gfx\Lighting">
+      <UniqueIdentifier>{a1b2c3d4-e5f6-7890-abcd-ef1234567890}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Gfx\PostEffect">
+      <UniqueIdentifier>{b2c3d4e5-f6a7-8901-bcde-f12345678901}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Gfx\Shadow">
+      <UniqueIdentifier>{c3d4e5f6-a7b8-9012-cdef-123456789012}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Gfx\VFX">
+      <UniqueIdentifier>{d4e5f6a7-b8c9-0123-def0-234567890123}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Gfx\Scene">
+      <UniqueIdentifier>{e5f6a7b8-c9d0-1234-ef01-345678901234}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Gfx\Culling">
+      <UniqueIdentifier>{f6a7b8c9-d0e1-2345-f012-456789012345}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Gfx\Shader">
       <UniqueIdentifier>{49330e1d-10f6-4ff6-a3ad-86b385f880b3}</UniqueIdentifier>
     </Filter>
@@ -148,8 +166,8 @@
     <ClCompile Include="..\lib\imgui\imgui_widgets.cpp">
       <Filter>Util\ThirdParty\imgui</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_DrawCullSort.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Culling\Gfx_DrawCullSort.cpp">
+      <Filter>Gfx\Culling</Filter>
     </ClCompile>
     <ClCompile Include="Gfx\Gfx_DrawBatch.cpp">
       <Filter>Gfx</Filter>
@@ -160,44 +178,44 @@
     <ClCompile Include="Gfx\Gfx_EntityGpuRecord.cpp">
       <Filter>Gfx</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_GpuCull.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Culling\Gfx_GpuCull.cpp">
+      <Filter>Gfx\Culling</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_AoPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\PostEffect\Gfx_AoPass.cpp">
+      <Filter>Gfx\PostEffect</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_ClusterBuildPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Lighting\Gfx_ClusterBuildPass.cpp">
+      <Filter>Gfx\Lighting</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_DepthPyramidPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Culling\Gfx_DepthPyramidPass.cpp">
+      <Filter>Gfx\Culling</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_HybridDeferredPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Lighting\Gfx_HybridDeferredPass.cpp">
+      <Filter>Gfx\Lighting</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_DeferredLightingPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Lighting\Gfx_DeferredLightingPass.cpp">
+      <Filter>Gfx\Lighting</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_PostProcessPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\PostEffect\Gfx_PostProcessPass.cpp">
+      <Filter>Gfx\PostEffect</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_ShadowMapPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Shadow\Gfx_ShadowMapPass.cpp">
+      <Filter>Gfx\Shadow</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_DdgiPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Lighting\Gfx_DdgiPass.cpp">
+      <Filter>Gfx\Lighting</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_ShadowAoSoftPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\PostEffect\Gfx_ShadowAoSoftPass.cpp">
+      <Filter>Gfx\PostEffect</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_SsrPass.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\PostEffect\Gfx_SsrPass.cpp">
+      <Filter>Gfx\PostEffect</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_Bounds.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Culling\Gfx_Bounds.cpp">
+      <Filter>Gfx\Culling</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_DemoSceneSim.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_DemoSceneSim.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
     <ClCompile Include="Gfx\Gfx_ObjectiveRuntime.cpp">
       <Filter>Gfx</Filter>
@@ -211,20 +229,20 @@
     <ClCompile Include="Gfx\Gfx_RenderPacket.cpp">
       <Filter>Gfx</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_Lod.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Culling\Gfx_Lod.cpp">
+      <Filter>Gfx\Culling</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_SceneApply.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_SceneApply.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_SceneLoader.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_SceneLoader.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_SceneSoA.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_SceneSoA.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_SceneTransform.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_SceneTransform.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
     <ClCompile Include="Gfx\Gfx_ViewPacketBuild.cpp">
       <Filter>Gfx</Filter>
@@ -241,8 +259,8 @@
     <ClCompile Include="App\SceneCpuLoad.cpp">
       <Filter>App</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_MeshCpu.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_MeshCpu.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
     <ClCompile Include="Gfx\Gfx_RenderCamera.cpp">
       <Filter>Gfx</Filter>
@@ -489,8 +507,8 @@
     <ClInclude Include="RenderCore\Vk_ImGuiLayer.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_DrawCullSort.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Culling\Gfx_DrawCullSort.h">
+      <Filter>Gfx\Culling</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_DrawBatch.h">
       <Filter>Gfx</Filter>
@@ -501,14 +519,14 @@
     <ClInclude Include="Gfx\Gfx_EntityGpuRecord.h">
       <Filter>Gfx</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_GpuCull.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Culling\Gfx_GpuCull.h">
+      <Filter>Gfx\Culling</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_Bounds.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Culling\Gfx_Bounds.h">
+      <Filter>Gfx\Culling</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_DemoSceneSim.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_DemoSceneSim.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_ObjectiveRuntime.h">
       <Filter>Gfx</Filter>
@@ -522,26 +540,26 @@
     <ClInclude Include="Gfx\Gfx_RenderPacket.h">
       <Filter>Gfx</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_Lod.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Culling\Gfx_Lod.h">
+      <Filter>Gfx\Culling</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_ResourceManifest.h">
       <Filter>Gfx</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_SceneApply.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_SceneApply.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_SceneDesc.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_SceneDesc.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_SceneLoader.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_SceneLoader.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_SceneSoA.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_SceneSoA.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_SceneTransform.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_SceneTransform.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_Vertex.h">
       <Filter>Gfx</Filter>
@@ -564,8 +582,8 @@
     <ClInclude Include="Gfx\Gfx_DebugView.h">
       <Filter>Gfx</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_MeshCpu.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_MeshCpu.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_RenderCamera.h">
       <Filter>Gfx</Filter>
@@ -675,35 +693,35 @@
     <ClInclude Include="RenderCore\Vk_FgBarrierCompiler.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_AoPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_AoPass.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_ClusterBuildPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Lighting\Gfx_ClusterBuildPass.h">
+      <Filter>Gfx\Lighting</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_DepthPyramidPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Culling\Gfx_DepthPyramidPass.h">
+      <Filter>Gfx\Culling</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_HybridDeferredPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Lighting\Gfx_HybridDeferredPass.h">
+      <Filter>Gfx\Lighting</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_DeferredLightingPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Lighting\Gfx_DeferredLightingPass.h">
+      <Filter>Gfx\Lighting</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_PostProcessPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_PostProcessPass.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_ShadowMapPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Shadow\Gfx_ShadowMapPass.h">
+      <Filter>Gfx\Shadow</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_DdgiPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Lighting\Gfx_DdgiPass.h">
+      <Filter>Gfx\Lighting</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_ShadowAoSoftPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_ShadowAoSoftPass.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_SsrPass.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_SsrPass.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_PassId.h">
       <Filter>Gfx</Filter>
@@ -714,17 +732,17 @@
     <ClInclude Include="Gfx\Gfx_RenderPipeline.h">
       <Filter>Gfx</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_AoSettings.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_AoSettings.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_PostSettings.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_PostSettings.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_TemporalJitter.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\PostEffect\Gfx_TemporalJitter.h">
+      <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_ClusterLighting.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Lighting\Gfx_ClusterLighting.h">
+      <Filter>Gfx\Lighting</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_ClusterBuildPass.h">
       <Filter>RenderCore</Filter>

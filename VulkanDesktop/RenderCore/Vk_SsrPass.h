@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_SsrPass.h"
+#include "../Gfx/PostEffect/Gfx_SsrPass.h"
 
 #include "Vk_Types.h"
 

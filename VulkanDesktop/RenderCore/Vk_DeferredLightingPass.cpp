@@ -4,12 +4,12 @@
 // mirrors, cross-pass TextureAdopt/BufferAdopt, and Record orchestration (push constants, DDGI CPU state).
 #include "Vk_DeferredLightingPass.h"
 
-#include "../Gfx/Gfx_AoMethod.h"
-#include "../Gfx/Gfx_AoSettings.h"
-#include "../Gfx/Gfx_ClusterLighting.h"
-#include "../Gfx/Gfx_DdgiPass.h"
-#include "../Gfx/Gfx_DeferredLightingPass.h"
-#include "../Gfx/Gfx_LightingGlobals.h"
+#include "../Gfx/Lighting/Gfx_ClusterLighting.h"
+#include "../Gfx/Lighting/Gfx_DdgiPass.h"
+#include "../Gfx/Lighting/Gfx_DeferredLightingPass.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_AoMethod.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_AoPass.h"
@@ -271,17 +271,17 @@ Gpu_DeferredLightingPushConstants BuildPushConstants( const Vk_Renderer& aCore )
     push.tileSize                            = Gfx_ClusterLighting::kTileSize;
     std::memcpy( push.ambientColor, glm::value_ptr( aCore.myEnvironmentData.myAmbientColor ), sizeof( float ) * 4 );
     std::memcpy( push.viewWorldPos, glm::value_ptr( aCore.myEnvironmentData.myViewWorldPos ), sizeof( float ) * 4 );
-    push.debugView              = aCore.myEnvironmentData.myFogDistance.w;
-    push.legacySpecularStrength = aCore.myAoSettings.myEnabled ? 1.0f : 0.0f;
-    push.legacyShininess        = aCore.myAoSettings.myIntensity;
-    push.legacyPad              = aCore.myAoSettings.myPower;
-    push.contactSoftEnabled     = ( aCore.myAoSettings.myContactSoftEnabled && aCore.myShadowAoSoftState.myInitialized ) ? 1.0f : 0.0f;
-    push.ddgiEnabled            = aCore.myLightingSettings.myDdgiEnabled ? 1.0f : 0.0f;
-    push.ddgiIntensity          = aCore.myLightingSettings.myDdgiIntensity;
-    push.ddgiDebugOverlay       = aCore.myLightingSettings.myDdgiDebugOverlay;
-    push.ddgiProbeCountX        = aCore.myDeferredLightingState.myDdgiProbeCountX;
-    push.ddgiProbeCountY        = aCore.myDeferredLightingState.myDdgiProbeCountY;
-    push.ddgiProbeCountZ        = aCore.myDeferredLightingState.myDdgiProbeCountZ;
+    push.debugView          = aCore.myEnvironmentData.myFogDistance.w;
+    push.aoEnabled          = aCore.myAoSettings.myEnabled ? 1.0f : 0.0f;
+    push.aoIntensity        = aCore.myAoSettings.myIntensity;
+    push.aoPower            = aCore.myAoSettings.myPower;
+    push.contactSoftEnabled = ( aCore.myAoSettings.myContactSoftEnabled && aCore.myShadowAoSoftState.myInitialized ) ? 1.0f : 0.0f;
+    push.ddgiEnabled        = aCore.myLightingSettings.myDdgiEnabled ? 1.0f : 0.0f;
+    push.ddgiIntensity      = aCore.myLightingSettings.myDdgiIntensity;
+    push.ddgiDebugOverlay   = aCore.myLightingSettings.myDdgiDebugOverlay;
+    push.ddgiProbeCountX    = aCore.myDeferredLightingState.myDdgiProbeCountX;
+    push.ddgiProbeCountY    = aCore.myDeferredLightingState.myDdgiProbeCountY;
+    push.ddgiProbeCountZ    = aCore.myDeferredLightingState.myDdgiProbeCountZ;
 
     // ddgiProbeCounts.w feature flags; ddgiVolume* / contactSoftParams.z repurposed when local probe active (DDGI off).
     uint32_t featureFlags = 0u;

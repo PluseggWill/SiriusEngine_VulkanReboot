@@ -19,12 +19,14 @@ class Vk_Renderer;
 using Vk_FrameGraphPassId = Gfx_PassId;
 
 struct Vk_FrameGraphContext {
-    Vk_Renderer*                                                   myCore    = nullptr;
-    const Gfx_FrameDebugToggles*                                   myToggles = nullptr;
-    Gfx_PipelineEnableFlags                                        myEnable{};
-    VkCommandBuffer                                                myCommandBuffer    = VK_NULL_HANDLE;
-    uint32_t                                                       myImageIndex       = 0;
-    uint32_t                                                       myFrameIndex       = 0;
+    Vk_Renderer*                 myCore    = nullptr;
+    const Gfx_FrameDebugToggles* myToggles = nullptr;
+    Gfx_PipelineEnableFlags      myEnable{};
+
+    VkCommandBuffer myCommandBuffer = VK_NULL_HANDLE;
+    uint32_t        myImageIndex    = 0;
+    uint32_t        myFrameIndex    = 0;
+
     const std::array< VkViewport, kGfxMaxRenderViews >*            myViewports        = nullptr;
     const std::array< VkRect2D, kGfxMaxRenderViews >*              myScissors         = nullptr;
     const std::array< VkDescriptorSet, kGfxMaxRenderViews >*       myFrameDescriptors = nullptr;

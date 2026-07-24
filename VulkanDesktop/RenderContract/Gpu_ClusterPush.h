@@ -14,23 +14,24 @@ struct Gpu_DeferredLightingPushConstants {
     uint32_t tilesX     = 0;
     uint32_t tilesY     = 0;
     uint32_t tileSize   = 16u;
-    uint32_t depthSlice = 0;  // stub: always 0
+    uint32_t depthSlice = 0;  // DeferredLighting.frag grid.w — Hi-Z debug mip when kDebugViewHiZ
     float    ambientColor[ 4 ];
     float    viewWorldPos[ 4 ];
-    float    legacySpecularStrength = 0.0f;  // unused under PBR; keeps vec4 layout for legacyAndDebug.xy
-    float    legacyShininess        = 1.0f;
-    float    debugView              = 0.0f;  // Gfx_DebugViewMode packed (match forward fogDistances.w)
-    float    legacyPad              = 0.0f;
-    float    contactSoftEnabled     = 1.0f;  // contactSoftParams.x
-    float    ddgiEnabled            = 0.0f;  // contactSoftParams.y
-    float    ddgiIntensity          = 0.0f;  // contactSoftParams.z
-    float    ddgiDebugOverlay       = 0.0f;  // contactSoftParams.w
-    uint32_t ddgiProbeCountX        = 1;
-    uint32_t ddgiProbeCountY        = 1;
-    uint32_t ddgiProbeCountZ        = 1;
-    uint32_t ddgiProbeCountPad      = 0u;  // bit0=bent-normal cones, bit2=local reflection probe
-    float    ddgiVolumeMin[ 4 ]     = {};
-    float    ddgiVolumeMax[ 4 ]     = {};
+    // Packs to DeferredLighting.frag aoAndDebug (xyzw = enable, intensity, Gfx_DebugViewMode, power).
+    float    aoEnabled          = 0.0f;
+    float    aoIntensity        = 1.0f;
+    float    debugView          = 0.0f;
+    float    aoPower            = 0.0f;
+    float    contactSoftEnabled = 1.0f;  // contactSoftParams.x
+    float    ddgiEnabled        = 0.0f;  // contactSoftParams.y
+    float    ddgiIntensity      = 0.0f;  // contactSoftParams.z
+    float    ddgiDebugOverlay   = 0.0f;  // contactSoftParams.w
+    uint32_t ddgiProbeCountX    = 1;
+    uint32_t ddgiProbeCountY    = 1;
+    uint32_t ddgiProbeCountZ    = 1;
+    uint32_t ddgiProbeCountPad  = 0u;  // bit0=bent-normal cones, bit2=local reflection probe
+    float    ddgiVolumeMin[ 4 ] = {};
+    float    ddgiVolumeMax[ 4 ] = {};
     float    invViewProj[ 16 ];  // column-major glm; inverse(proj * view)
 };
 

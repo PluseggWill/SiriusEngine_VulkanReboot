@@ -513,7 +513,6 @@ void Vk_SwapchainHost::CreateRenderPass( Vk_Renderer& aCore ) {
 void Vk_SwapchainHost::CreateFrameBuffers( Vk_Renderer& aCore ) {
     const size_t imageCount = aCore.mySwapchainCtx.mySwapChainImageViews.size();
     aCore.mySwapchainCtx.mySwapChainFrameBuffers.resize( imageCount );
-    aCore.mySwapchainCtx.myHybridSwapChainFrameBuffers.clear();
 
     const bool useMsaaResolve = ( aCore.mySwapchainCtx.myMSAASamples != VK_SAMPLE_COUNT_1_BIT );
     for ( size_t i = 0; i < imageCount; i++ ) {

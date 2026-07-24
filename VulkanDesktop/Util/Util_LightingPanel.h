@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../Gfx/Gfx_AoSettings.h"
-#include "../Gfx/Gfx_LightingGlobals.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
+#include "../Gfx/PostEffect/Gfx_AoSettings.h"
 #include "../RenderContract/Gpu_EnvironmentData.h"
 
 class Gfx_RenderCamera;

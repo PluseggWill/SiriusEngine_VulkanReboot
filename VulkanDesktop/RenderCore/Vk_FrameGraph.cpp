@@ -1,8 +1,8 @@
 #include "Vk_FrameGraph.h"
 
 #include "../Gfx/Gfx_FramePacketValidation.h"
-#include "../Gfx/Gfx_HybridDeferredPass.h"
 #include "../Gfx/Gfx_RenderPipeline.h"
+#include "../Gfx/Lighting/Gfx_HybridDeferredPass.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_AoPass.h"
@@ -27,6 +27,7 @@ namespace {
 
 void BindHybridSceneDescriptors( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, VkPipelineLayout aFrameBindLayout, VkDescriptorSet aFrameDescriptor, bool aBindless ) {
     vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, aFrameBindLayout, VkDescriptorPolicy::kSetFrame, 1, &aFrameDescriptor, 0, nullptr );
+
     if ( aBindless ) {
         vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, aCore.mySceneGpuCtx.myBindlessPipelineLayout, VkDescriptorPolicy::kSetMaterial, 1,
                                  &aCore.mySceneGpuCtx.myBindlessDescriptorSet, 0, nullptr );
@@ -38,6 +39,7 @@ void RecordShadow( Vk_FrameGraphContext& aCtx ) {
     constexpr uint32_t           viewIndex       = 0;
     const Gfx_FrameRenderPacket* packet          = viewIndex < aCtx.myViewCount ? &( *aCtx.myViewPackets )[ viewIndex ] : nullptr;
     const bool                   emitDebugLabels = aCtx.myCore->AreCommandDebugLabelsEnabled();
+
     if ( packet != nullptr && !packet->myShadowCasterPass.myDraws.empty() ) {
         Vk_ShadowMapPass::RecordDraw( *aCtx.myCore, aCtx.myCommandBuffer, packet->myShadowCasterPass, emitDebugLabels );
     }
@@ -47,18 +49,21 @@ void RecordShadow( Vk_FrameGraphContext& aCtx ) {
 }
 
 void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
-    Vk_Renderer&                 aCore            = *aCtx.myCore;
-    const Vk_RenderMaterialPath  materialPath     = aCore.myRhi.myDeviceCtx.myMaterialPath;
-    const bool                   bindless         = materialPath == Vk_RenderMaterialPath::Bindless;
-    const VkPipelineLayout       frameBindLayout  = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
-    const VkPipeline             gbufferPipeline  = bindless ? aCore.myGBufferState.myGBufferPipelineBindless : aCore.myGBufferState.myGBufferPipeline;
-    const bool                   legacyDirectDraw = aCtx.myToggles->myLegacyDirectDraw;
-    const bool                   gpuCullRecord    = aCtx.myToggles->myGpuCullEnabled && !legacyDirectDraw;
-    const bool                   emitDebugLabels  = aCore.AreCommandDebugLabelsEnabled();
-    Vk_FrameData&                frame            = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ];
-    const VkBuffer               indirectBuffer   = gpuCullRecord ? frame.myGpuCullIndirectBuffer.myBuffer : frame.myDrawIndirectBuffer.myBuffer;
-    constexpr uint32_t           viewIndex        = 0;
-    const Gfx_FrameRenderPacket* packet           = viewIndex < aCtx.myViewCount ? &( *aCtx.myViewPackets )[ viewIndex ] : nullptr;
+    Vk_Renderer&                aCore           = *aCtx.myCore;
+    const Vk_RenderMaterialPath materialPath    = aCore.myRhi.myDeviceCtx.myMaterialPath;
+    const bool                  bindless        = materialPath == Vk_RenderMaterialPath::Bindless;
+    const VkPipelineLayout      frameBindLayout = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
+    const VkPipeline            gbufferPipeline = bindless ? aCore.myGBufferState.myGBufferPipelineBindless : aCore.myGBufferState.myGBufferPipeline;
+
+    const bool     legacyDirectDraw = aCtx.myToggles->myLegacyDirectDraw;
+    const bool     gpuCullRecord    = aCtx.myToggles->myGpuCullEnabled && !legacyDirectDraw;
+    const bool     emitDebugLabels  = aCore.AreCommandDebugLabelsEnabled();
+    Vk_FrameData&  frame            = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ];
+    const VkBuffer indirectBuffer   = gpuCullRecord ? frame.myGpuCullIndirectBuffer.myBuffer : frame.myDrawIndirectBuffer.myBuffer;
+
+    constexpr uint32_t           viewIndex = 0;
+    const Gfx_FrameRenderPacket* packet    = viewIndex < aCtx.myViewCount ? &( *aCtx.myViewPackets )[ viewIndex ] : nullptr;
+
     if ( !aCtx.myEnable.myShadow ) {
         Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( aCore, aCore.myFrameCtx.myCurrentFrame );
     }
@@ -80,13 +85,18 @@ void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
     if ( packet != nullptr && aCtx.myViewports != nullptr && aCtx.myScissors != nullptr && aCtx.myFrameDescriptors != nullptr ) {
         aCore.SetGraphicsDynamicState( aCtx.myCommandBuffer, ( *aCtx.myViewports )[ viewIndex ], ( *aCtx.myScissors )[ viewIndex ] );
         BindHybridSceneDescriptors( aCore, aCtx.myCommandBuffer, frameBindLayout, ( *aCtx.myFrameDescriptors )[ viewIndex ], bindless );
+
         if ( gbufferPipeline != VK_NULL_HANDLE && Gfx_FramePacketValidation::ValidateFramePacket( *packet ) && !aCtx.myToggles->mySkipOpaquePass ) {
-            if ( emitDebugLabels )
+            if ( emitDebugLabels ) {
                 aCore.CmdBeginDebugLabel( aCtx.myCommandBuffer, "Pass=GBufferOpaque" );
+            }
+
             Vk_ScenePasses::RecordOpaquePacketDraws( aCore, aCtx.myCommandBuffer, packet->myOpaquePass, packet->myDrawBufferBaseIndex, indirectBuffer, gpuCullRecord,
                                                      legacyDirectDraw, emitDebugLabels, gbufferPipeline );
-            if ( emitDebugLabels )
+
+            if ( emitDebugLabels ) {
                 aCore.CmdEndDebugLabel( aCtx.myCommandBuffer );
+            }
         }
     }
 
@@ -96,11 +106,13 @@ void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
     if ( rpCmd ) {
         Rhi::CommandListDestroy( rpCmd );
     }
+
     aCore.myGBufferState.myDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 }
 
 void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
     Vk_Renderer& aCore = *aCtx.myCore;
+
     Vk_ShadowMapPass::CmdBarrierForDeferredRead( aCore, aCtx.myCommandBuffer );
     Vk_FgBarrierCompiler::CmdCopyGBufferDepthToSwapchain( aCore, aCtx.myCommandBuffer );
 
@@ -118,30 +130,41 @@ void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
         hybridRpOpen      = Gfx_HybridDeferredPass::BeginHybrid( rpCmd, gpu );
     }
 
-    const Vk_RenderMaterialPath  materialPath     = aCore.myRhi.myDeviceCtx.myMaterialPath;
-    const bool                   bindless         = materialPath == Vk_RenderMaterialPath::Bindless;
-    const VkPipelineLayout       frameBindLayout  = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
-    const bool                   legacyDirectDraw = aCtx.myToggles->myLegacyDirectDraw;
-    const bool                   gpuCullRecord    = aCtx.myToggles->myGpuCullEnabled && !legacyDirectDraw;
-    const bool                   emitDebugLabels  = aCore.AreCommandDebugLabelsEnabled();
-    Vk_FrameData&                frame            = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ];
-    const VkBuffer               indirectBuffer   = gpuCullRecord ? frame.myGpuCullIndirectBuffer.myBuffer : frame.myDrawIndirectBuffer.myBuffer;
-    constexpr uint32_t           viewIndex        = 0;
-    const Gfx_FrameRenderPacket* packet           = viewIndex < aCtx.myViewCount ? &( *aCtx.myViewPackets )[ viewIndex ] : nullptr;
+    const Vk_RenderMaterialPath materialPath    = aCore.myRhi.myDeviceCtx.myMaterialPath;
+    const bool                  bindless        = materialPath == Vk_RenderMaterialPath::Bindless;
+    const VkPipelineLayout      frameBindLayout = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
+
+    const bool     legacyDirectDraw = aCtx.myToggles->myLegacyDirectDraw;
+    const bool     gpuCullRecord    = aCtx.myToggles->myGpuCullEnabled && !legacyDirectDraw;
+    const bool     emitDebugLabels  = aCore.AreCommandDebugLabelsEnabled();
+    Vk_FrameData&  frame            = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ];
+    const VkBuffer indirectBuffer   = gpuCullRecord ? frame.myGpuCullIndirectBuffer.myBuffer : frame.myDrawIndirectBuffer.myBuffer;
+
+    constexpr uint32_t           viewIndex = 0;
+    const Gfx_FrameRenderPacket* packet    = viewIndex < aCtx.myViewCount ? &( *aCtx.myViewPackets )[ viewIndex ] : nullptr;
+
     if ( aCtx.myViewports != nullptr && aCtx.myScissors != nullptr ) {
         aCore.SetGraphicsDynamicState( aCtx.myCommandBuffer, ( *aCtx.myViewports )[ viewIndex ], ( *aCtx.myScissors )[ viewIndex ] );
     }
+
     Vk_DeferredLightingPass::RecordDraw( aCore, aCtx.myCommandBuffer, aCtx.myFrameIndex );
+
     if ( packet != nullptr && aCtx.myFrameDescriptors != nullptr && Gfx_FramePacketValidation::ValidateFramePacket( *packet ) && !aCtx.myToggles->mySkipTransparentPass
          && !packet->myTransparentPass.myDraws.empty() ) {
         BindHybridSceneDescriptors( aCore, aCtx.myCommandBuffer, frameBindLayout, ( *aCtx.myFrameDescriptors )[ viewIndex ], bindless );
-        if ( emitDebugLabels )
+
+        if ( emitDebugLabels ) {
             aCore.CmdBeginDebugLabel( aCtx.myCommandBuffer, "Pass=ForwardTransparent" );
+        }
+
         Vk_ScenePasses::RecordTransparentPacketDraws( aCore, aCtx.myCommandBuffer, packet->myTransparentPass, packet->myDrawBufferBaseIndex, indirectBuffer, gpuCullRecord,
                                                       legacyDirectDraw, emitDebugLabels );
-        if ( emitDebugLabels )
+
+        if ( emitDebugLabels ) {
             aCore.CmdEndDebugLabel( aCtx.myCommandBuffer );
+        }
     }
+
     if ( aCtx.myViewports != nullptr && aCtx.myScissors != nullptr && aCtx.myFrameDescriptors != nullptr && aCtx.myViewPackets != nullptr ) {
         Vk_ScenePasses::RecordHybridPiPViews( aCore, *aCtx.myToggles, aCtx.myCommandBuffer, *aCtx.myViewports, *aCtx.myScissors, *aCtx.myFrameDescriptors, aCtx.myViewCount,
                                               *aCtx.myViewPackets );
@@ -153,6 +176,7 @@ void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
     if ( rpCmd ) {
         Rhi::CommandListDestroy( rpCmd );
     }
+
     Vk_PostProcessPass::MarkSceneColorShaderRead();
     Vk_SsrPass::RecordHistoryUpdate( aCore, aCtx.myCommandBuffer );
 }
@@ -162,37 +186,47 @@ void RecordPass( Gfx_PassId aPassId, Vk_FrameGraphContext& aCtx ) {
     case Gfx_PassId::Shadow:
         RecordShadow( aCtx );
         break;
+
     case Gfx_PassId::GBuffer:
         RecordGBuffer( aCtx );
         break;
+
     case Gfx_PassId::ClusterBuild:
         Vk_ClusterBuildPass::RecordDispatch( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myFrameIndex );
         break;
+
     case Gfx_PassId::DepthPyramid:
         Vk_FgBarrierCompiler::CmdBarrierGBufferColorsForDeferredRead( *aCtx.myCore, aCtx.myCommandBuffer );
         Vk_FgBarrierCompiler::CmdBarrierGBufferDepthForShaderRead( *aCtx.myCore, aCtx.myCommandBuffer );
         Vk_DepthPyramidPass::RecordBuild( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myFrameIndex );
         break;
+
     case Gfx_PassId::SSR:
         Vk_FgBarrierCompiler::CmdBarrierGBufferColorsForDeferredRead( *aCtx.myCore, aCtx.myCommandBuffer );
         Vk_FgBarrierCompiler::CmdBarrierGBufferDepthForShaderRead( *aCtx.myCore, aCtx.myCommandBuffer );
         Vk_SsrPass::RecordCompute( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myFrameIndex );
         break;
+
     case Gfx_PassId::SSAO:
         Vk_AoPass::RecordCompute( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myFrameIndex );
         break;
+
     case Gfx_PassId::DdgiProbeUpdate:
         Vk_DeferredLightingPass::RecordDdgiProbeUpdate( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myFrameIndex );
         break;
+
     case Gfx_PassId::ShadowAoSoft:
         Vk_ShadowAoSoftPass::RecordCompute( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myFrameIndex, aCtx.myEnable.myAo );
         break;
+
     case Gfx_PassId::DeferredTransparent:
         RecordDeferredTransparent( aCtx );
         break;
+
     case Gfx_PassId::Post:
         Vk_PostProcessPass::RecordPost( *aCtx.myCore, aCtx.myCommandBuffer, aCtx.myImageIndex, aCtx.myFrameIndex );
         break;
+
     case Gfx_PassId::Count:
         break;
     }

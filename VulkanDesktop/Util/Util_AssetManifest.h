@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_SceneDesc.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 
 struct Util_EngineConfig;
 

@@ -1,7 +1,7 @@
 // Module: Vk_SsrPass — SPIR-V load + Init/Record orchestration over Gfx_SsrPass.
 #include "Vk_SsrPass.h"
 
-#include "../Gfx/Gfx_SsrPass.h"
+#include "../Gfx/PostEffect/Gfx_SsrPass.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 

@@ -1,6 +1,6 @@
 #include "Util_EngineConfig.h"
 
-#include "../Gfx/Gfx_SceneDesc.h"
+#include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "Util_EngineConfigInternal.h"
 
 #include <stdexcept>

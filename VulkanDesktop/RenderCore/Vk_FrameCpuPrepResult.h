@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_GpuCull.h"
+#include "../Gfx/Culling/Gfx_GpuCull.h"
 #include "../Gfx/Gfx_RenderPacket.h"
 #include "../Gfx/Gfx_RenderView.h"
 #include "Vk_FrameData.h"

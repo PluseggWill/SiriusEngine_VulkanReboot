@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_ShadowAoSoftPass.h"
+#include "../Gfx/PostEffect/Gfx_ShadowAoSoftPass.h"
 
 #include "Vk_Types.h"
 

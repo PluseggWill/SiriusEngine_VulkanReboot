@@ -1,6 +1,6 @@
 #include "Gfx_RenderPipeline.h"
 
-#include "Gfx_LightingMath.h"
+#include "Lighting/Gfx_LightingMath.h"
 
 #include <stdexcept>
 #include <vector>
