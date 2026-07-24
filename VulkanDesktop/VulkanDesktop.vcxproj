@@ -277,9 +277,11 @@
     <ClCompile Include="Util\Util_DebugMessenger.cpp" />
     <ClCompile Include="Util\Util_ValidationLayers.cpp" />
     <ClCompile Include="Util\Util_FrameStats.cpp" />
+    <ClCompile Include="Util\Util_Json.cpp" />
     <ClCompile Include="Util\Util_Loader.cpp" />
     <ClCompile Include="Util\Util_ImageDecode.cpp" />
     <ClCompile Include="Util\Util_ObjLoad.cpp" />
+    <ClCompile Include="Util\Util_ObjectivePanel.cpp" />
     <ClCompile Include="Util\Util_Logger.cpp" />
     <ClCompile Include="Util\Util_PerfLog.cpp" />
     <ClCompile Include="Util\Util_ResolvePath.cpp" />
@@ -434,9 +436,11 @@
     <ClInclude Include="Util\Util_DebugMessenger.h" />
     <ClInclude Include="Util\Util_ValidationLayers.h" />
     <ClInclude Include="Util\Util_FrameStats.h" />
+    <ClInclude Include="Util\Util_Json.h" />
     <ClInclude Include="Util\Util_Loader.h" />
     <ClInclude Include="Util\Util_ImageDecode.h" />
     <ClInclude Include="Util\Util_ObjLoad.h" />
+    <ClInclude Include="Util\Util_ObjectivePanel.h" />
     <ClInclude Include="Util\Util_Logger.h" />
     <ClInclude Include="Util\Util_VulkanResult.h" />
     <ClInclude Include="Platform\Pf_FrameHooks.h" />

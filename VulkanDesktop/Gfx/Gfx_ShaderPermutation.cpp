@@ -1,16 +1,15 @@
 #include "Gfx_ShaderPermutation.h"
 
+#include "../Util/Util_Json.h"
 #include "../Util/Util_Logger.h"
 
-#include <nlohmann/json.hpp>
-
-#include <fstream>
 #include <stdexcept>
 #include <unordered_map>
 
 namespace {
 
-using Json = nlohmann::json;
+using Json                 = UtilJson::Json;
+constexpr const char* kTag = "[SHADER-PERM]";
 
 bool                                        gInitialized = false;
 std::vector< Gfx_ShaderPermutationDef >     gDefinitions;
@@ -54,21 +53,10 @@ void Initialize( const std::string& aResolvedRegistryPath ) {
         return;
     }
 
-    std::ifstream file( aResolvedRegistryPath );
-    if ( !file.is_open() ) {
-        throw std::runtime_error( "Gfx_ShaderPermutation: cannot open registry: " + aResolvedRegistryPath );
-    }
-
-    Json root;
-    try {
-        file >> root;
-    }
-    catch ( const Json::exception& e ) {
-        throw std::runtime_error( std::string( "Gfx_ShaderPermutation: invalid JSON: " ) + aResolvedRegistryPath + " - " + e.what() );
-    }
+    const Json root = UtilJson::ParseFile( aResolvedRegistryPath, kTag );
 
     if ( !root.contains( "permutations" ) || !root[ "permutations" ].is_array() ) {
-        throw std::runtime_error( "Gfx_ShaderPermutation: missing permutations[] in " + aResolvedRegistryPath );
+        UtilJson::Fail( kTag, "missing permutations[] in " + aResolvedRegistryPath );
     }
 
     gDefinitions.clear();

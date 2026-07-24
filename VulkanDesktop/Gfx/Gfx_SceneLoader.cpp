@@ -1,67 +1,24 @@
 #include "Gfx_SceneLoader.h"
 
+#include "../Util/Util_Json.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 
-#include <glm/gtc/type_ptr.hpp>
-#include <nlohmann/json.hpp>
-
-#include <array>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
 
 namespace {
 
-using Json = nlohmann::json;
-
-void RequireObject( const Json& aJson, const char* aLabel ) {
-    if ( !aJson.is_object() ) {
-        throw std::runtime_error( std::string( "[SCENE] Expected object for " ) + aLabel );
-    }
-}
-
-void RequireArray( const Json& aJson, const char* aLabel ) {
-    if ( !aJson.is_array() ) {
-        throw std::runtime_error( std::string( "[SCENE] Expected array for " ) + aLabel );
-    }
-}
-
-std::string RequireString( const Json& aJson, const char* aField, const char* aContext ) {
-    if ( !aJson.contains( aField ) || !aJson[ aField ].is_string() ) {
-        throw std::runtime_error( std::string( "[SCENE] Missing or invalid string '" ) + aField + "' in " + aContext );
-    }
-    return aJson[ aField ].get< std::string >();
-}
-
-void RequireUniqueId( std::unordered_set< std::string >& aSeen, const std::string& aId, const char* aSection ) {
-    if ( !aSeen.insert( aId ).second ) {
-        throw std::runtime_error( std::string( "[SCENE] Duplicate id '" ) + aId + "' in " + aSection );
-    }
-}
-
-// CONTRACT: transform is 16 floats in glm column-major order (same as glm::value_ptr(mat4)).
-glm::mat4 ParseTransform( const Json& aJson, const char* aContext ) {
-    RequireArray( aJson, aContext );
-    if ( aJson.size() != 16 ) {
-        throw std::runtime_error( std::string( "[SCENE] transform must have 16 floats in " ) + aContext );
-    }
-    std::array< float, 16 > values{};
-    for ( size_t i = 0; i < 16; ++i ) {
-        if ( !aJson[ i ].is_number() ) {
-            throw std::runtime_error( std::string( "[SCENE] transform entry must be numeric in " ) + aContext );
-        }
-        values[ i ] = aJson[ i ].get< float >();
-    }
-    return glm::make_mat4( values.data() );
-}
+using Json                 = UtilJson::Json;
+constexpr const char* kTag = "[SCENE]";
 
 uint32_t ParseAlphaMode( const Json& aMaterialJson ) {
     if ( !aMaterialJson.contains( "alphaMode" ) ) {
         return 0;
     }
     if ( !aMaterialJson[ "alphaMode" ].is_string() ) {
-        throw std::runtime_error( "[SCENE] materials[].alphaMode must be string (opaque|mask|blend)" );
+        UtilJson::Fail( kTag, "materials[].alphaMode must be string (opaque|mask|blend)" );
     }
     const std::string value = aMaterialJson[ "alphaMode" ].get< std::string >();
     if ( value == "opaque" ) {
@@ -73,29 +30,14 @@ uint32_t ParseAlphaMode( const Json& aMaterialJson ) {
     if ( value == "blend" ) {
         return 2;
     }
-    throw std::runtime_error( "[SCENE] Unknown materials[].alphaMode: " + value );
+    UtilJson::Fail( kTag, "Unknown materials[].alphaMode: " + value );
 }
 
 glm::vec4 ParseBaseColor( const Json& aMaterialJson ) {
     if ( !aMaterialJson.contains( "baseColor" ) ) {
         return glm::vec4( 1.0f );
     }
-    const Json& color = aMaterialJson[ "baseColor" ];
-    RequireArray( color, "materials[].baseColor" );
-    if ( color.size() != 3 && color.size() != 4 ) {
-        throw std::runtime_error( "[SCENE] materials[].baseColor must have 3 or 4 floats" );
-    }
-    glm::vec4 out{ 1.0f };
-    for ( size_t i = 0; i < color.size(); ++i ) {
-        if ( !color[ i ].is_number() ) {
-            throw std::runtime_error( "[SCENE] materials[].baseColor entries must be numeric" );
-        }
-        out[ static_cast< int >( i ) ] = color[ i ].get< float >();
-    }
-    if ( color.size() == 3 ) {
-        out.a = 1.0f;
-    }
-    return out;
+    return UtilJson::RequireColorRgbOrRgba( aMaterialJson[ "baseColor" ], "materials[].baseColor", kTag );
 }
 
 Gfx_RenderFlags ParseRenderFlags( const Json& aEntityJson ) {
@@ -111,24 +53,24 @@ Gfx_RenderFlags ParseRenderFlags( const Json& aEntityJson ) {
         if ( value == "transparent" ) {
             return Gfx_RenderTransparent;
         }
-        throw std::runtime_error( "[SCENE] Unknown renderFlags string: " + value );
+        UtilJson::Fail( kTag, "Unknown renderFlags string: " + value );
     }
     if ( flags.is_number_unsigned() ) {
         return static_cast< Gfx_RenderFlags >( flags.get< uint32_t >() );
     }
-    throw std::runtime_error( "[SCENE] renderFlags must be string or unsigned integer" );
+    UtilJson::Fail( kTag, "renderFlags must be string or unsigned integer" );
 }
 
 void ParseShaders( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "shaders" ) ) {
         return;
     }
-    RequireObject( aRoot[ "shaders" ], "shaders" );
+    UtilJson::RequireObject( aRoot[ "shaders" ], "shaders", kTag );
     for ( auto it = aRoot[ "shaders" ].begin(); it != aRoot[ "shaders" ].end(); ++it ) {
-        RequireObject( it.value(), ( "shader '" + it.key() + "'" ).c_str() );
+        UtilJson::RequireObject( it.value(), ( "shader '" + it.key() + "'" ).c_str(), kTag );
         Gfx_SceneShaderPair pair{};
-        pair.myVertPath = RequireString( it.value(), "vert", it.key().c_str() );
-        pair.myFragPath = RequireString( it.value(), "frag", it.key().c_str() );
+        pair.myVertPath = UtilJson::RequireString( it.value(), "vert", it.key().c_str(), kTag );
+        pair.myFragPath = UtilJson::RequireString( it.value(), "frag", it.key().c_str(), kTag );
         aOut.myShaders.emplace( it.key(), std::move( pair ) );
     }
 }
@@ -137,14 +79,14 @@ void ParseMeshes( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "meshes" ) ) {
         return;
     }
-    RequireArray( aRoot[ "meshes" ], "meshes" );
+    UtilJson::RequireArray( aRoot[ "meshes" ], "meshes", kTag );
     std::unordered_set< std::string > seenIds;
     for ( const Json& entry : aRoot[ "meshes" ] ) {
-        RequireObject( entry, "meshes[]" );
+        UtilJson::RequireObject( entry, "meshes[]", kTag );
         Gfx_SceneMeshEntry mesh{};
-        mesh.myId   = RequireString( entry, "id", "meshes[]" );
-        mesh.myPath = RequireString( entry, "path", "meshes[]" );
-        RequireUniqueId( seenIds, mesh.myId, "meshes" );
+        mesh.myId   = UtilJson::RequireString( entry, "id", "meshes[]", kTag );
+        mesh.myPath = UtilJson::RequireString( entry, "path", "meshes[]", kTag );
+        UtilJson::RequireUniqueId( seenIds, mesh.myId, "meshes", kTag );
         aOut.myMeshes.push_back( std::move( mesh ) );
     }
 }
@@ -153,14 +95,14 @@ void ParseTextures( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "textures" ) ) {
         return;
     }
-    RequireArray( aRoot[ "textures" ], "textures" );
+    UtilJson::RequireArray( aRoot[ "textures" ], "textures", kTag );
     std::unordered_set< std::string > seenIds;
     for ( const Json& entry : aRoot[ "textures" ] ) {
-        RequireObject( entry, "textures[]" );
+        UtilJson::RequireObject( entry, "textures[]", kTag );
         Gfx_SceneTextureEntry texture{};
-        texture.myId   = RequireString( entry, "id", "textures[]" );
-        texture.myPath = RequireString( entry, "path", "textures[]" );
-        RequireUniqueId( seenIds, texture.myId, "textures" );
+        texture.myId   = UtilJson::RequireString( entry, "id", "textures[]", kTag );
+        texture.myPath = UtilJson::RequireString( entry, "path", "textures[]", kTag );
+        UtilJson::RequireUniqueId( seenIds, texture.myId, "textures", kTag );
         aOut.myTextures.push_back( std::move( texture ) );
     }
 }
@@ -169,35 +111,15 @@ void ParseLogicalMeshes( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "logicalMeshes" ) ) {
         return;
     }
-    RequireArray( aRoot[ "logicalMeshes" ], "logicalMeshes" );
+    UtilJson::RequireArray( aRoot[ "logicalMeshes" ], "logicalMeshes", kTag );
     std::unordered_set< std::string > seenIds;
     for ( const Json& entry : aRoot[ "logicalMeshes" ] ) {
-        RequireObject( entry, "logicalMeshes[]" );
+        UtilJson::RequireObject( entry, "logicalMeshes[]", kTag );
         Gfx_SceneLogicalMeshEntry logical{};
-        logical.myId = RequireString( entry, "id", "logicalMeshes[]" );
-        RequireUniqueId( seenIds, logical.myId, "logicalMeshes" );
-
-        if ( !entry.contains( "lodMeshes" ) ) {
-            throw std::runtime_error( "[SCENE] logicalMeshes[] requires lodMeshes array" );
-        }
-        RequireArray( entry[ "lodMeshes" ], "logicalMeshes[].lodMeshes" );
-        for ( const Json& meshRef : entry[ "lodMeshes" ] ) {
-            if ( !meshRef.is_string() ) {
-                throw std::runtime_error( "[SCENE] logicalMeshes[].lodMeshes entries must be strings" );
-            }
-            logical.myLodMeshes.push_back( meshRef.get< std::string >() );
-        }
-
-        if ( entry.contains( "lodDistances" ) ) {
-            RequireArray( entry[ "lodDistances" ], "logicalMeshes[].lodDistances" );
-            for ( const Json& distance : entry[ "lodDistances" ] ) {
-                if ( !distance.is_number() ) {
-                    throw std::runtime_error( "[SCENE] lodDistances entries must be numeric" );
-                }
-                logical.myLodDistances.push_back( distance.get< float >() );
-            }
-        }
-
+        logical.myId = UtilJson::RequireString( entry, "id", "logicalMeshes[]", kTag );
+        UtilJson::RequireUniqueId( seenIds, logical.myId, "logicalMeshes", kTag );
+        logical.myLodMeshes    = UtilJson::RequireStringArray( entry, "lodMeshes", "logicalMeshes[]", kTag );
+        logical.myLodDistances = UtilJson::NumberArrayOrEmpty( entry, "lodDistances", "logicalMeshes[]", kTag );
         aOut.myLogicalMeshes.push_back( std::move( logical ) );
     }
 }
@@ -206,41 +128,21 @@ void ParseMaterials( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "materials" ) ) {
         return;
     }
-    RequireArray( aRoot[ "materials" ], "materials" );
+    UtilJson::RequireArray( aRoot[ "materials" ], "materials", kTag );
     std::unordered_set< std::string > seenIds;
     for ( const Json& entry : aRoot[ "materials" ] ) {
-        RequireObject( entry, "materials[]" );
+        UtilJson::RequireObject( entry, "materials[]", kTag );
         Gfx_SceneMaterialEntry material{};
-        material.myId        = RequireString( entry, "id", "materials[]" );
-        material.myShaderId  = RequireString( entry, "shader", "materials[]" );
-        material.myTextureId = RequireString( entry, "texture", "materials[]" );
-        RequireUniqueId( seenIds, material.myId, "materials" );
+        material.myId        = UtilJson::RequireString( entry, "id", "materials[]", kTag );
+        material.myShaderId  = UtilJson::RequireString( entry, "shader", "materials[]", kTag );
+        material.myTextureId = UtilJson::RequireString( entry, "texture", "materials[]", kTag );
+        UtilJson::RequireUniqueId( seenIds, material.myId, "materials", kTag );
         material.myBaseColorFactor = ParseBaseColor( entry );
-        if ( entry.contains( "roughness" ) ) {
-            if ( !entry[ "roughness" ].is_number() ) {
-                throw std::runtime_error( "[SCENE] materials[].roughness must be numeric" );
-            }
-            material.myRoughness = entry[ "roughness" ].get< float >();
-        }
-        if ( entry.contains( "metallic" ) ) {
-            if ( !entry[ "metallic" ].is_number() ) {
-                throw std::runtime_error( "[SCENE] materials[].metallic must be numeric" );
-            }
-            material.myMetallic = entry[ "metallic" ].get< float >();
-        }
-        if ( entry.contains( "alpha" ) ) {
-            if ( !entry[ "alpha" ].is_number() ) {
-                throw std::runtime_error( "[SCENE] materials[].alpha must be numeric" );
-            }
-            material.myAlpha = entry[ "alpha" ].get< float >();
-        }
-        material.myAlphaMode = ParseAlphaMode( entry );
-        if ( entry.contains( "transparent" ) ) {
-            if ( !entry[ "transparent" ].is_boolean() ) {
-                throw std::runtime_error( "[SCENE] materials[].transparent must be boolean" );
-            }
-            material.myIsTransparent = entry[ "transparent" ].get< bool >();
-        }
+        material.myRoughness       = UtilJson::NumberOr( entry, "roughness", material.myRoughness, "materials[]", kTag );
+        material.myMetallic        = UtilJson::NumberOr( entry, "metallic", material.myMetallic, "materials[]", kTag );
+        material.myAlpha           = UtilJson::NumberOr( entry, "alpha", material.myAlpha, "materials[]", kTag );
+        material.myAlphaMode       = ParseAlphaMode( entry );
+        material.myIsTransparent   = UtilJson::BoolOr( entry, "transparent", false, "materials[]", kTag );
         if ( material.myIsTransparent && !entry.contains( "alphaMode" ) ) {
             material.myAlphaMode = 2;  // blend when transparent flag set without explicit alphaMode
         }
@@ -248,74 +150,26 @@ void ParseMaterials( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     }
 }
 
-glm::vec3 ParseVec3Field( const Json& aJson, const char* aField, const char* aContext ) {
-    if ( !aJson.contains( aField ) ) {
-        throw std::runtime_error( std::string( "[SCENE] Missing " ) + aField + " in " + aContext );
-    }
-    const Json& arr = aJson[ aField ];
-    RequireArray( arr, aContext );
-    if ( arr.size() != 3 ) {
-        throw std::runtime_error( std::string( "[SCENE] " ) + aField + " must have 3 floats in " + aContext );
-    }
-    glm::vec3 out{};
-    for ( size_t i = 0; i < 3; ++i ) {
-        if ( !arr[ i ].is_number() ) {
-            throw std::runtime_error( std::string( "[SCENE] " ) + aField + " entries must be numeric in " + aContext );
-        }
-        out[ static_cast< int >( i ) ] = arr[ i ].get< float >();
-    }
-    return out;
-}
-
-glm::vec4 ParseVec4Field( const Json& aJson, const char* aField, const char* aContext ) {
-    if ( !aJson.contains( aField ) ) {
-        throw std::runtime_error( std::string( "[SCENE] Missing " ) + aField + " in " + aContext );
-    }
-    const Json& arr = aJson[ aField ];
-    RequireArray( arr, aContext );
-    if ( arr.size() != 4 ) {
-        throw std::runtime_error( std::string( "[SCENE] " ) + aField + " must have 4 floats in " + aContext );
-    }
-    glm::vec4 out{};
-    for ( size_t i = 0; i < 4; ++i ) {
-        if ( !arr[ i ].is_number() ) {
-            throw std::runtime_error( std::string( "[SCENE] " ) + aField + " entries must be numeric in " + aContext );
-        }
-        out[ static_cast< int >( i ) ] = arr[ i ].get< float >();
-    }
-    return out;
-}
-
 void ParseEntities( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "entities" ) ) {
         return;
     }
-    RequireArray( aRoot[ "entities" ], "entities" );
+    UtilJson::RequireArray( aRoot[ "entities" ], "entities", kTag );
     for ( size_t i = 0; i < aRoot[ "entities" ].size(); ++i ) {
         const Json& entry = aRoot[ "entities" ][ i ];
-        RequireObject( entry, "entities[]" );
+        UtilJson::RequireObject( entry, "entities[]", kTag );
         const std::string context = "entities[" + std::to_string( i ) + "]";
 
         Gfx_SceneEntityEntry entity{};
-        entity.myLogicalMeshId = RequireString( entry, "logicalMesh", context.c_str() );
-        entity.myMaterialId    = RequireString( entry, "material", context.c_str() );
+        entity.myLogicalMeshId = UtilJson::RequireString( entry, "logicalMesh", context.c_str(), kTag );
+        entity.myMaterialId    = UtilJson::RequireString( entry, "material", context.c_str(), kTag );
         if ( !entry.contains( "transform" ) ) {
-            throw std::runtime_error( "[SCENE] Missing transform in " + context );
+            UtilJson::Fail( kTag, "Missing transform in " + context );
         }
-        entity.myTransform   = ParseTransform( entry[ "transform" ], context.c_str() );
+        entity.myTransform   = UtilJson::RequireMat4ColumnMajor( entry[ "transform" ], context.c_str(), kTag );
         entity.myRenderFlags = ParseRenderFlags( entry );
-        if ( entry.contains( "layerMask" ) ) {
-            if ( !entry[ "layerMask" ].is_number_unsigned() ) {
-                throw std::runtime_error( "[SCENE] layerMask must be unsigned integer in " + context );
-            }
-            entity.myLayerMask = entry[ "layerMask" ].get< uint32_t >();
-        }
-        if ( entry.contains( "lodBias" ) ) {
-            if ( !entry[ "lodBias" ].is_number() ) {
-                throw std::runtime_error( "[SCENE] lodBias must be numeric in " + context );
-            }
-            entity.myLodBias = entry[ "lodBias" ].get< float >();
-        }
+        entity.myLayerMask   = UtilJson::UintOr( entry, "layerMask", entity.myLayerMask, context.c_str(), kTag );
+        entity.myLodBias     = UtilJson::NumberOr( entry, "lodBias", entity.myLodBias, context.c_str(), kTag );
         aOut.myEntities.push_back( std::move( entity ) );
     }
 }
@@ -325,61 +179,41 @@ void ParseObjective( const Json& aRoot, Gfx_SceneDesc& aOut ) {
         return;
     }
     const Json& objective = aRoot[ "objective" ];
-    RequireObject( objective, "objective" );
+    UtilJson::RequireObject( objective, "objective", kTag );
 
-    const std::string type = RequireString( objective, "type", "objective" );
+    const std::string type = UtilJson::RequireString( objective, "type", "objective", kTag );
     if ( type == "reach" ) {
         aOut.myObjective.myType = Gfx_SceneObjectiveType::Reach;
     }
     else {
-        throw std::runtime_error( "[SCENE] objective.type '" + type + "' is not supported (expected 'reach')" );
+        UtilJson::Fail( kTag, "objective.type '" + type + "' is not supported (expected 'reach')" );
     }
 
-    aOut.myObjective.myTargetPosition = ParseVec3Field( objective, "position", "objective" );
-    if ( objective.contains( "radius" ) ) {
-        if ( !objective[ "radius" ].is_number() ) {
-            throw std::runtime_error( "[SCENE] objective.radius must be numeric" );
-        }
-        aOut.myObjective.myRadius = objective[ "radius" ].get< float >();
-    }
-    if ( objective.contains( "timeLimitSeconds" ) ) {
-        if ( !objective[ "timeLimitSeconds" ].is_number() ) {
-            throw std::runtime_error( "[SCENE] objective.timeLimitSeconds must be numeric" );
-        }
-        aOut.myObjective.myTimeLimitSeconds = objective[ "timeLimitSeconds" ].get< float >();
-    }
+    aOut.myObjective.myTargetPosition   = UtilJson::RequireVec3Field( objective, "position", "objective", kTag );
+    aOut.myObjective.myRadius           = UtilJson::NumberOr( objective, "radius", aOut.myObjective.myRadius, "objective", kTag );
+    aOut.myObjective.myTimeLimitSeconds = UtilJson::NumberOr( objective, "timeLimitSeconds", aOut.myObjective.myTimeLimitSeconds, "objective", kTag );
 }
 
 void ParseCameras( const Json& aRoot, Gfx_SceneDesc& aOut ) {
     if ( !aRoot.contains( "cameras" ) ) {
         return;
     }
-    RequireArray( aRoot[ "cameras" ], "cameras" );
+    UtilJson::RequireArray( aRoot[ "cameras" ], "cameras", kTag );
     std::unordered_set< std::string > seenIds;
     for ( size_t i = 0; i < aRoot[ "cameras" ].size(); ++i ) {
         const Json& entry = aRoot[ "cameras" ][ i ];
-        RequireObject( entry, "cameras[]" );
+        UtilJson::RequireObject( entry, "cameras[]", kTag );
         const std::string context = "cameras[" + std::to_string( i ) + "]";
 
         Gfx_SceneCameraEntry camera{};
-        camera.myId       = RequireString( entry, "id", context.c_str() );
-        camera.myEye      = ParseVec3Field( entry, "eye", context.c_str() );
-        camera.myCenter   = ParseVec3Field( entry, "center", context.c_str() );
-        camera.myUp       = ParseVec3Field( entry, "up", context.c_str() );
-        camera.myViewport = ParseVec4Field( entry, "viewport", context.c_str() );
-        RequireUniqueId( seenIds, camera.myId, "cameras" );
-        if ( entry.contains( "fovDeg" ) ) {
-            if ( !entry[ "fovDeg" ].is_number() ) {
-                throw std::runtime_error( "[SCENE] cameras[].fovDeg must be numeric" );
-            }
-            camera.myFovYDeg = entry[ "fovDeg" ].get< float >();
-        }
-        if ( entry.contains( "layerMask" ) ) {
-            if ( !entry[ "layerMask" ].is_number_unsigned() ) {
-                throw std::runtime_error( "[SCENE] cameras[].layerMask must be unsigned integer" );
-            }
-            camera.myLayerMask = entry[ "layerMask" ].get< uint32_t >();
-        }
+        camera.myId       = UtilJson::RequireString( entry, "id", context.c_str(), kTag );
+        camera.myEye      = UtilJson::RequireVec3Field( entry, "eye", context.c_str(), kTag );
+        camera.myCenter   = UtilJson::RequireVec3Field( entry, "center", context.c_str(), kTag );
+        camera.myUp       = UtilJson::RequireVec3Field( entry, "up", context.c_str(), kTag );
+        camera.myViewport = UtilJson::RequireVec4Field( entry, "viewport", context.c_str(), kTag );
+        UtilJson::RequireUniqueId( seenIds, camera.myId, "cameras", kTag );
+        camera.myFovYDeg   = UtilJson::NumberOr( entry, "fovDeg", camera.myFovYDeg, "cameras[]", kTag );
+        camera.myLayerMask = UtilJson::UintOr( entry, "layerMask", camera.myLayerMask, "cameras[]", kTag );
         aOut.myCameras.push_back( std::move( camera ) );
     }
 }
@@ -392,32 +226,16 @@ Gfx_SceneDesc Gfx_LoadSceneDesc( const std::filesystem::path& aAssetRoot, const 
 
     const std::vector< char > bytes = UtilLoader::ReadFile( aAssetRoot, aLogicalPath );
     const std::string         text( bytes.begin(), bytes.end() );
+    const Json                root = UtilJson::ParseText( text, aLogicalPath.c_str(), "[SCENE]" );
 
-    Json root;
-    try {
-        root = Json::parse( text );
-    }
-    catch ( const Json::parse_error& ex ) {
-        throw std::runtime_error( std::string( "[SCENE] JSON parse error in " ) + aLogicalPath + ": " + ex.what() );
-    }
-
-    RequireObject( root, "root" );
+    UtilJson::RequireObject( root, "root", "[SCENE]" );
 
     Gfx_SceneDesc scene{};
-    if ( !root.contains( "version" ) || !root[ "version" ].is_number_unsigned() ) {
-        throw std::runtime_error( "[SCENE] Missing or invalid version (expected unsigned integer)" );
-    }
-    scene.myVersion = root[ "version" ].get< uint32_t >();
+    scene.myVersion = UtilJson::RequireUint( root, "version", "root", "[SCENE]" );
     if ( scene.myVersion != kGfxSceneFormatVersion ) {
-        throw std::runtime_error( "[SCENE] Unsupported scene version " + std::to_string( scene.myVersion ) + " (expected " + std::to_string( kGfxSceneFormatVersion ) + ")" );
+        UtilJson::Fail( "[SCENE]", "Unsupported scene version " + std::to_string( scene.myVersion ) + " (expected " + std::to_string( kGfxSceneFormatVersion ) + ")" );
     }
-
-    if ( root.contains( "name" ) ) {
-        if ( !root[ "name" ].is_string() ) {
-            throw std::runtime_error( "[SCENE] name must be a string" );
-        }
-        scene.myName = root[ "name" ].get< std::string >();
-    }
+    scene.myName = UtilJson::StringOr( root, "name", {}, "root", "[SCENE]" );
 
     ParseShaders( root, scene );
     ParseLogicalMeshes( root, scene );

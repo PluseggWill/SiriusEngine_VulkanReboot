@@ -1,18 +1,18 @@
 // Module: Vk_IblResources — offline IBL cubemaps + BRDF LUT upload (S5).
 #include "Vk_IblResources.h"
 
+#include "../Util/Util_Json.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_Initializer.h"
 #include "Vk_Renderer.h"
 #include "Vk_TextureLoader.h"
 
-#include <nlohmann/json.hpp>
-
-#include <fstream>
 #include <stdexcept>
 
 namespace {
+
+constexpr const char* kTag = "[IBL]";
 
 constexpr VkFormat kSkyCubemapFormat    = VK_FORMAT_R8G8B8A8_SRGB;
 constexpr VkFormat kLinearCubemapFormat = VK_FORMAT_R8G8B8A8_UNORM;  // irradiance + prefilter baked in linear
@@ -31,7 +31,7 @@ struct EnvironmentManifest {
     std::string       myBrdfLutPath;
 };
 
-PrefilterManifest ParsePrefilterEntry( const std::string& aEnvironmentRoot, const nlohmann::json& aPrefilter ) {
+PrefilterManifest ParsePrefilterEntry( const std::string& aEnvironmentRoot, const UtilJson::Json& aPrefilter ) {
     PrefilterManifest prefilter{};
     if ( aPrefilter.is_string() ) {
         prefilter.myDir         = aEnvironmentRoot + "/" + aPrefilter.get< std::string >();
@@ -55,14 +55,8 @@ PrefilterManifest ParsePrefilterEntry( const std::string& aEnvironmentRoot, cons
 }
 
 EnvironmentManifest LoadManifest( const Util_EngineConfig& aConfig, const std::string& aEnvironmentRoot ) {
-    const std::string manifestPath = UtilLoader::ResolvePath( aConfig, aEnvironmentRoot + "/manifest.json" );
-    std::ifstream     file( manifestPath );
-    if ( !file.is_open() ) {
-        throw std::runtime_error( "Vk_IblResources: missing manifest: " + manifestPath );
-    }
-
-    nlohmann::json root;
-    file >> root;
+    const std::string    manifestPath = UtilLoader::ResolvePath( aConfig, aEnvironmentRoot + "/manifest.json" );
+    const UtilJson::Json root         = UtilJson::ParseFile( manifestPath, kTag );
 
     EnvironmentManifest manifest{};
     manifest.myIrradianceDir = aEnvironmentRoot + "/" + root.at( "irradiance" ).get< std::string >();

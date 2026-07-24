@@ -11,13 +11,11 @@
 
 #include "../Util/Util_DebugMessenger.h"
 #include "../Util/Util_EngineConfig.h"
+#include "../Util/Util_Json.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
-#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -26,7 +24,8 @@
 
 namespace {
 
-using Json = nlohmann::json;
+using Json                 = UtilJson::Json;
+constexpr const char* kTag = "[SHADER-META]";
 
 constexpr size_t kFnvOffsetBasis = 14695981039346656037ull;
 constexpr size_t kFnvPrime       = 1099511628211ull;
@@ -117,23 +116,12 @@ namespace VkShaderEffectMeta {
 
 ShaderEffectMeta LoadLitBatchFromReflectionJson( const Util_EngineConfig& aConfig, const std::string& aLogicalPath ) {
     const std::string resolvedPath = UtilLoader::ResolvePath( aConfig, aLogicalPath );
-    std::ifstream     file( resolvedPath );
-    if ( !file.is_open() ) {
-        throw std::runtime_error( "Vk_ShaderEffectMeta: cannot open reflection JSON: " + resolvedPath );
-    }
-
-    Json root;
-    try {
-        file >> root;
-    }
-    catch ( const Json::exception& e ) {
-        throw std::runtime_error( std::string( "Vk_ShaderEffectMeta: invalid JSON: " ) + resolvedPath + " ?" + e.what() );
-    }
+    const Json        root         = UtilJson::ParseFile( resolvedPath, kTag );
 
     ShaderEffectMeta meta{};
     meta.myPipelineGroup = root.value( "pipelineGroup", "" );
     if ( !root.contains( "sets" ) || !root[ "sets" ].is_array() ) {
-        throw std::runtime_error( "Vk_ShaderEffectMeta: reflection JSON missing sets[]" );
+        UtilJson::Fail( kTag, "reflection JSON missing sets[]" );
     }
 
     for ( const Json& setEntry : root[ "sets" ] ) {

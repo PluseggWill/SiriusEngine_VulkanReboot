@@ -2,7 +2,6 @@
 #include "DebugOverlay.h"
 
 #include "../Gfx/Gfx_LightingGlobals.h"
-#include "../Gfx/Gfx_ObjectiveRuntime.h"
 #include "../Gfx/Gfx_PostSettings.h"
 #include "../Gfx/Gfx_RenderCamera.h"
 #include "../Gfx/Gfx_SceneDesc.h"
@@ -14,6 +13,7 @@
 #include "../Util/Util_CameraPanel.h"
 #include "../Util/Util_FrameStats.h"
 #include "../Util/Util_LightingPanel.h"
+#include "../Util/Util_ObjectivePanel.h"
 #include "../Util/Util_PostProcessPanel.h"
 #include "../Util/Util_RenderDebugPanel.h"
 #include "../Util/Util_ScenePanel.h"
@@ -173,7 +173,7 @@ void BuildDebugOverlayPanels( const Util_EngineConfig& aConfig, DebugUIState& aD
                               const Vk_FrameCpuPrepResult& aPrep ) {
     BuildDebugMenuBar( aDebugUI );
     BuildPerformanceWindow( aDebugUI, aCore.myFrameStats );
-    Gfx_BuildObjectiveHud( aWorld.myLoadedScene.myObjective, aDebugUI.myObjectiveRuntime, aDebugUI.myPanelVisibility.myShowObjectiveHud );
+    UtilObjectivePanel::DrawHud( aWorld.myLoadedScene.myObjective, aDebugUI.myObjectiveRuntime, aDebugUI.myPanelVisibility.myShowObjectiveHud );
     BuildEngineDebugWindow( aConfig, aDebugUI, aWorld, aCore, aFlyCamera, aPrep );
     UtilLightingPanel::DrawViewportSunGizmo( aCore.GetEnvironmentData(), aCore.GetLightingSettings(), aFlyCamera, aDebugUI.myViewportOverlays.mySunGizmo,
                                              aDebugUI.myViewportOverlays.myDdgiVolumeBounds );
