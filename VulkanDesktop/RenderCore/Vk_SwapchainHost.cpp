@@ -181,8 +181,9 @@ void Vk_SwapchainHost::RebuildExtentDependentResources( Vk_Renderer& aCore, bool
     CreateColorResources( aCore );
     CreateDepthResources( aCore );
     CreateFrameBuffers( aCore );
-    Vk_GBufferPass::RecreateForExtent( aCore );
+    // Cluster lists before GBuffer/Deferred so Deferred Set0 binds live ClusterLists SSBOs.
     Vk_ClusterBuildPass::RecreateForExtent( aCore );
+    Vk_GBufferPass::RecreateForExtent( aCore );
 }
 
 void Vk_SwapchainHost::RebuildScenePipelinesIfNeeded( Vk_Renderer& aCore ) {

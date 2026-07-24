@@ -36,6 +36,8 @@ namespace Vk_DeferredLightingPass {
 void Init( Vk_Renderer& aCore );
 void Destroy( Vk_Renderer& aCore );
 void RecreateForExtent( Vk_Renderer& aCore );
+// Rebind Set 0 after Cluster list SSBOs (or other cross-pass inputs) are recreated.
+void RefreshDescriptors( Vk_Renderer& aCore );
 
 void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex );
 void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex );

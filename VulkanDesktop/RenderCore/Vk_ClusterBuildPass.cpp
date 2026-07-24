@@ -6,6 +6,7 @@
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 
+#include "Vk_DeferredLightingPass.h"
 #include "Vk_FrameCmd.h"
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
@@ -95,6 +96,8 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !CreateOrRefreshLists( aCore ) ) {
         throw std::runtime_error( "Vk_ClusterBuildPass: recreate lists failed" );
     }
+    // Deferred Set0 Binding3 (ClusterLists) must track recreated list SSBOs.
+    Vk_DeferredLightingPass::RefreshDescriptors( aCore );
 }
 
 void Init( Vk_Renderer& aCore ) {

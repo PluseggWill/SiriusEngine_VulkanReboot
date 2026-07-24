@@ -358,6 +358,15 @@ void Destroy( Vk_Renderer& aCore ) {
     aCore.myDeferredLightingState.myInitialized = false;
 }
 
+void RefreshDescriptors( Vk_Renderer& aCore ) {
+    if ( !aCore.myDeferredLightingState.myInitialized ) {
+        return;
+    }
+    for ( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i ) {
+        UpdateDescriptorSet( aCore, i );
+    }
+}
+
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myDeferredLightingState.myInitialized ) {
         return;
@@ -375,9 +384,7 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_DeferredLightingPass: Gfx DDGI CreateOrRecreateImages failed" );
     }
 
-    for ( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i ) {
-        UpdateDescriptorSet( aCore, i );
-    }
+    RefreshDescriptors( aCore );
     UpdateDdgiDescriptors( aCore );
 }
 
