@@ -103,6 +103,9 @@
     <ClCompile Include="Util\Util_Loader.cpp">
       <Filter>Util</Filter>
     </ClCompile>
+    <ClCompile Include="Util\Util_DdsDecode.cpp">
+      <Filter>Util</Filter>
+    </ClCompile>
     <ClCompile Include="Util\Util_ImageDecode.cpp">
       <Filter>Util</Filter>
     </ClCompile>
@@ -258,6 +261,9 @@
     </ClCompile>
     <ClCompile Include="App\SceneCpuLoad.cpp">
       <Filter>App</Filter>
+    </ClCompile>
+    <ClCompile Include="Gfx\Scene\Gfx_MeshBlob.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
     <ClCompile Include="Gfx\Scene\Gfx_MeshCpu.cpp">
       <Filter>Gfx\Scene</Filter>
@@ -423,6 +429,9 @@
     <ClInclude Include="Util\Util_Loader.h">
       <Filter>Util</Filter>
     </ClInclude>
+    <ClInclude Include="Util\Util_DdsDecode.h">
+      <Filter>Util</Filter>
+    </ClInclude>
     <ClInclude Include="Util\Util_ImageDecode.h">
       <Filter>Util</Filter>
     </ClInclude>
@@ -581,6 +590,9 @@
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_DebugView.h">
       <Filter>Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Gfx\Scene\Gfx_MeshBlob.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Scene\Gfx_MeshCpu.h">
       <Filter>Gfx\Scene</Filter>

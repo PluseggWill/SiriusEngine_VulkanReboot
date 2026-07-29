@@ -260,6 +260,7 @@ void Application::RunMainLoop() {
         }
 
         TryProcessSceneReload();
+        TryProcessMaterialReload();
         ++renderedFrames;
 
         const bool frameThresholdMet = smokeFrameLimit <= 0 || renderedFrames >= smokeFrameLimit;
@@ -325,5 +326,30 @@ void Application::TryProcessSceneReload() {
         catch ( const std::exception& restoreError ) {
             UtilLogger::Error( "APP", std::string( "Scene restore failed: " ) + restoreError.what() );
         }
+    }
+}
+
+void Application::TryProcessMaterialReload() {
+    if ( !myDebugUI.myScenePanel.myMaterialReloadRequested ) {
+        return;
+    }
+    myDebugUI.myScenePanel.myMaterialReloadRequested = false;
+    if ( myLastLoadedScenePath.empty() || myRenderer == nullptr || !myRenderer->HasLoadedScene() ) {
+        UtilLogger::Warn( "APP", "Material reload skipped (no loaded scene)." );
+        return;
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    try {
+        Gfx_SceneDesc desc = Gfx_LoadSceneDesc( myConfig.GetAssetRoot(), myLastLoadedScenePath );
+        Util_VerifyManifest( myConfig, Util_CollectDependencies( desc ), myConfig.GetAssetVerifyPolicy() );
+        myWorld.myLoadedScene   = std::move( desc );
+        myWorld.mySceneIdTables = Gfx_BuildSceneIdTables( myWorld.myLoadedScene );
+        myRenderer->ReloadMaterialGpuResources( myWorld.myLoadedScene, myWorld.mySceneIdTables );
+        const double ms = std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - t0 ).count();
+        UtilLogger::Info( "APP", "Material hot reload completed in " + std::to_string( ms ) + " ms (mesh GPU buffers unchanged)." );
+    }
+    catch ( const std::exception& e ) {
+        UtilLogger::Error( "APP", std::string( "Material hot reload failed: " ) + e.what() );
     }
 }

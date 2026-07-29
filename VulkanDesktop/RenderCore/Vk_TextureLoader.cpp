@@ -1,6 +1,7 @@
-// Module: Vk_TextureLoader — decode via UtilImageDecode and upload to Vulkan images.
+// Module: Vk_TextureLoader — decode via UtilImageDecode / UtilDdsDecode and upload to Vulkan images.
 #include "Vk_TextureLoader.h"
 
+#include "../Util/Util_DdsDecode.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_ImageDecode.h"
 #include "../Util/Util_Loader.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +22,55 @@
 namespace {
 
 constexpr std::array< const char*, 6 > kCubemapFaceNames = { "posx.png", "negx.png", "posy.png", "negy.png", "posz.png", "negz.png" };
+
+bool EndsWithIgnoreCase( const std::string& aValue, const char* aSuffix ) {
+    const size_t suffixLen = std::strlen( aSuffix );
+    if ( aValue.size() < suffixLen ) {
+        return false;
+    }
+    for ( size_t i = 0; i < suffixLen; ++i ) {
+        const char a = static_cast< char >( std::tolower( static_cast< unsigned char >( aValue[ aValue.size() - suffixLen + i ] ) ) );
+        const char b = static_cast< char >( std::tolower( static_cast< unsigned char >( aSuffix[ i ] ) ) );
+        if ( a != b ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+VkFormat ToVkFormat( Util_BcFormat aFormat ) {
+    switch ( aFormat ) {
+    case Util_BcFormat::Bc1Unorm:
+        return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+    case Util_BcFormat::Bc1Srgb:
+        return VK_FORMAT_BC1_RGB_SRGB_BLOCK;
+    case Util_BcFormat::Bc2Unorm:
+        return VK_FORMAT_BC2_UNORM_BLOCK;
+    case Util_BcFormat::Bc2Srgb:
+        return VK_FORMAT_BC2_SRGB_BLOCK;
+    case Util_BcFormat::Bc3Unorm:
+        return VK_FORMAT_BC3_UNORM_BLOCK;
+    case Util_BcFormat::Bc3Srgb:
+        return VK_FORMAT_BC3_SRGB_BLOCK;
+    case Util_BcFormat::Bc4Unorm:
+        return VK_FORMAT_BC4_UNORM_BLOCK;
+    case Util_BcFormat::Bc4Snorm:
+        return VK_FORMAT_BC4_SNORM_BLOCK;
+    case Util_BcFormat::Bc5Unorm:
+        return VK_FORMAT_BC5_UNORM_BLOCK;
+    case Util_BcFormat::Bc5Snorm:
+        return VK_FORMAT_BC5_SNORM_BLOCK;
+    case Util_BcFormat::Bc6HUf16:
+        return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+    case Util_BcFormat::Bc6HSf16:
+        return VK_FORMAT_BC6H_SFLOAT_BLOCK;
+    case Util_BcFormat::Bc7Unorm:
+        return VK_FORMAT_BC7_UNORM_BLOCK;
+    case Util_BcFormat::Bc7Srgb:
+        return VK_FORMAT_BC7_SRGB_BLOCK;
+    }
+    return VK_FORMAT_UNDEFINED;
+}
 
 std::string PrefilterMipSubdir( const std::string& aRootDir, uint32_t aMip ) {
     char mipTag[ 8 ];
@@ -58,13 +109,64 @@ bool Upload2DImage( const Vk_ResourceContext& aContext, VkFormat aFormat, int aW
     return true;
 }
 
+bool UploadBcImage( const Vk_ResourceContext& aContext, const Util_DecodedBcImage& aImage, Vk_TextureResource& aTextureOut ) {
+    const VkFormat     vkFormat  = ToVkFormat( aImage.myFormat );
+    const VmaAllocator allocator = aContext.myAllocator;
+    if ( vkFormat == VK_FORMAT_UNDEFINED ) {
+        throw std::runtime_error( "UploadBcImage: unsupported BC format" );
+    }
+
+    std::vector< size_t > mipOffsets( aImage.myMipCount );
+    size_t                running = 0;
+    for ( uint32_t mip = 0; mip < aImage.myMipCount; ++mip ) {
+        mipOffsets[ mip ] = running;
+        running += UtilDdsDecode::MipByteSize( UtilDdsDecode::MipWidth( aImage.myWidth, mip ), UtilDdsDecode::MipHeight( aImage.myHeight, mip ), aImage.myFormat );
+    }
+    if ( running != aImage.myData.size() ) {
+        throw std::runtime_error( "UploadBcImage: mip payload size mismatch" );
+    }
+
+    Vk_AllocatedBuffer stagingBuffer{};
+    aContext.CreateBuffer( static_cast< VkDeviceSize >( aImage.myData.size() ), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
+
+    void* data = nullptr;
+    vmaMapMemory( allocator, stagingBuffer.myAllocation, &data );
+    std::memcpy( data, aImage.myData.data(), aImage.myData.size() );
+    vmaUnmapMemory( allocator, stagingBuffer.myAllocation );
+
+    const VkExtent3D texExtent = { aImage.myWidth, aImage.myHeight, 1 };
+    // BC images are not blit-filtered; only TRANSFER_DST + SAMPLED (no runtime mipgen).
+    aContext.CreateImage( texExtent, vkFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VMA_MEMORY_USAGE_GPU_ONLY,
+                          aImage.myMipCount, VK_SAMPLE_COUNT_1_BIT, aTextureOut.AllocImage() );
+    aContext.TransitionImageLayout( aTextureOut.Image(), vkFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aImage.myMipCount );
+    aContext.CopyBufferToImageMips( stagingBuffer.myBuffer, aTextureOut.Image(), aImage.myWidth, aImage.myHeight, aImage.myMipCount, mipOffsets.data() );
+    aContext.TransitionImageLayout( aTextureOut.Image(), vkFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, aImage.myMipCount );
+
+    aTextureOut.ImageView() = aContext.CreateImageView( aTextureOut.Image(), vkFormat, VK_IMAGE_ASPECT_COLOR_BIT, aImage.myMipCount );
+    vmaDestroyBuffer( allocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
+    return true;
+}
+
 }  // namespace
 
 bool Vk_TextureLoader::LoadTexture( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, Vk_TextureResource& aTextureOut,
                                     uint32_t& aTextureMipLevel ) {
-    const std::string      resolvedPath = UtilLoader::ResolvePath( aConfig, aFilename );
-    Util_DecodedRgba8Image decoded{};
+    const std::string resolvedPath = UtilLoader::ResolvePath( aConfig, aFilename );
     UtilLogger::Info( "RESOURCE", "Loading texture from disk: " + resolvedPath );
+
+    if ( EndsWithIgnoreCase( resolvedPath, ".dds" ) ) {
+        const bool          preferSrgb = !UtilDdsDecode::PathSuggestsLinear( resolvedPath );
+        Util_DecodedBcImage decoded{};
+        if ( !UtilDdsDecode::LoadBcFromFile( resolvedPath, decoded, preferSrgb ) ) {
+            throw std::runtime_error( "failed to load DDS texture image!" );
+        }
+        aTextureMipLevel = decoded.myMipCount;
+        UtilLogger::Info( "RESOURCE", std::string( "DDS BC upload format=" ) + UtilDdsDecode::FormatName( decoded.myFormat ) + " size=" + std::to_string( decoded.myWidth )
+                                          + "x" + std::to_string( decoded.myHeight ) + " mips=" + std::to_string( decoded.myMipCount ) );
+        return UploadBcImage( aContext, decoded, aTextureOut );
+    }
+
+    Util_DecodedRgba8Image decoded{};
     if ( !UtilImageDecode::LoadRgba8FromFile( resolvedPath, decoded ) ) {
         throw std::runtime_error( "failed to load texture image!" );
     }

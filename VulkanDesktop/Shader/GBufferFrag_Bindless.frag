@@ -12,7 +12,7 @@ layout(set = 0, binding = 1) uniform EnvironmentData {
     vec4 viewWorldPos;
 } envData;
 
-#define VK_MAX_BINDLESS_TEXTURES 64
+#define VK_MAX_BINDLESS_TEXTURES 256
 layout(set = 1, binding = 0) uniform sampler2D u_Textures[VK_MAX_BINDLESS_TEXTURES];
 
 struct GpuMaterialEntry {

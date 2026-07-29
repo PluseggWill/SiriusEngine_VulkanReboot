@@ -5,7 +5,7 @@
 
 **Shipped:** S0–S8, G4, RHI-E4 → `[Archived-Plan.md](Archived-Plan.md)`
 
-**Principle:** **Gfx/Rhi ownership completion first** (Active-Plan #1) → then **S10** content pipeline → complex test scenes; then VFX/env (particles → water → terrain → hair); then scale/geometry. Sim / slice stay **parallel**.
+**Principle:** **S10 / G3 MeshImport ✓** → complex test scenes; then VFX/env (particles → water → terrain → hair); then scale/geometry. Sim / slice stay **parallel**.
 
 ---
 
@@ -13,7 +13,7 @@
 | Sprint              | Theme                        | Deps                               | Status                                  |
 | ------------------- | ---------------------------- | ---------------------------------- | --------------------------------------- |
 | **S9**              | Temporal (MV + TAA)          | —                                  | **Done → G5** ✓                         |
-| **S10**             | **Content pipeline**         | After ownership epic preferred     | Open → **G3** *(after queue #1)*        |
+| **S10**             | **Content pipeline**         | —                                  | **Closed → G3 ✓**                       |
 | **S11**             | **GPU particles**            | Depth + FG ✓; S10 scenes preferred | Open                                    |
 | **S12**             | **Water**                    | Transparent + SSR ✓; S9 preferred  | Open                                    |
 | **S13**             | Cascaded shadows             | S5 ✓                               | Open                                    |
@@ -43,32 +43,11 @@
 
 
 
-## S10 — Content pipeline *(moved early — rich test scenes)*
+## S10 — Content pipeline *(closed 2026-07-24 → G3 ✓)*
 
-**Plan:** `[content-pipeline_Plan.md](content-pipeline_Plan.md)` · unlocks **G3**.
+**Plan:** [`Archived/plans/content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md)
 
-*Why here:* later particles/water/terrain/hair need multi-mesh interiors/exteriors beyond Sponza/stress.
-
-### A — MeshImport v0 (**G3**)
-
-- [ ] Offline/CLI: glTF (prefer) / OBJ → mesh blob (vb/ib/bounds/LOD).
-- [ ] Scene JSON blob id; manifest hash + bounds verify.
-- [ ] Reimport demo assets → identical draw counts vs legacy OBJ path.
-### B — Material hot reload
-
-- [ ] Material pool recreate without full `UnloadScene`; reload Set 1 only.
-### C — Rich scene pack — **Bistro interior** (dogfood for S11+)
-
-*Primary:* [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro) (ORCA, CC-BY 4.0). **v0 = interior only**; exterior → Backlog. Depends on §A glTF MeshImport (not Sponza-style OBJ split).
-
-- [ ] `Scripts/Fetch-BistroOrca.ps1` → `Data/Models/bistro/source/` (large assets not in git).
-- [ ] Offline FBX → glTF (tool version pinned); MeshImport → blobs; textures downscaled (2k → 1k/512 default).
-- [ ] `Scripts/Generate-BistroScene.ps1` → `Data/Scenes/bistro_interior.json` + `Config/engine.bistro.json`.
-- [ ] Z-up remap + recenter + camera spawn preset(s); `Data/Models/bistro/CREDITS.md`.
-- [ ] glTF PBR → engine materials; glass → transparent pass; import reports alpha stats.
-- [ ] Document dogfood path in Active-Plan / README after close. **CI smoke stays** `stress.json`**.**
-
-**Acceptance:** [ ] **G3** met; hot reload works; `bistro_interior.json` loads under HybridDeferred; metrics in closeout; glass readable; dev path documented (not Verify-Smoke).
+Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root `setup.ps1`. Bistro interior+exterior: local ORCA via `setup.ps1 -BistroSourceZip` (DDS; not in git / not Verify-Smoke).
 
 ---
 

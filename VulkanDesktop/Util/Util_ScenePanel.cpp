@@ -112,6 +112,12 @@ void BuildContents( const Util_EngineConfig& aConfig, State& aState ) {
         if ( !aState.myCurrentScenePath.empty() && ImGui::Button( "Restart current (R)" ) ) {
             RequestReload( aState, aState.myCurrentScenePath );
         }
+
+        if ( ImGui::Button( "Reload materials (textures + Set 1)" ) ) {
+            aState.myMaterialReloadRequested = true;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled( "mesh GPU buffers unchanged" );
     }
 
     ImGui::Separator();

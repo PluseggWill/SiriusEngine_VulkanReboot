@@ -114,6 +114,9 @@ public:
 
     void UnloadSceneGpuResources();
 
+    // S10: reload textures + material Set 1 without tearing down mesh GPU buffers / scene passes.
+    void ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, const Gfx_SceneIdTables& aIdTables );
+
     const std::string& GetLoadedSceneLogicalPath() const;
 
     bool HasLoadedScene() const;

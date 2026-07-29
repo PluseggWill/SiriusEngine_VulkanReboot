@@ -3,9 +3,11 @@
 #include "../Util/Util_Logger.h"
 #include "Vk_Initializer.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <stdexcept>
+#include <vector>
 
 void Vk_ResourceContext::Bind( VkDevice aDevice, VmaAllocator aAllocator, VkPhysicalDevice aPhysicalDevice, VkQueue aGraphicsQueue, VkQueue aTransferQueue,
                                VkCommandPool aGraphicsCommandPool, VkCommandPool aTransferCommandPool, uint32_t aGraphicsQueueFamily, uint32_t aTransferQueueFamily ) {
@@ -225,19 +227,35 @@ void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat
 }
 
 void Vk_ResourceContext::CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const {
-    VkCommandBuffer   commandBuffer = BeginSingleTimeCommands( myTransferCommandPool, false );
-    VkBufferImageCopy region{};
-    region.bufferOffset                    = 0;
-    region.bufferRowLength                 = 0;
-    region.bufferImageHeight               = 0;
-    region.imageSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.mipLevel       = 0;
-    region.imageSubresource.baseArrayLayer = 0;
-    region.imageSubresource.layerCount     = 1;
-    region.imageOffset                     = { 0, 0, 0 };
-    region.imageExtent                     = { aWidth, aHeight, 1 };
+    const size_t mip0Offset = 0;
+    CopyBufferToImageMips( aBuffer, aImage, aWidth, aHeight, 1u, &mip0Offset );
+}
 
-    vkCmdCopyBufferToImage( commandBuffer, aBuffer, aImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
+void Vk_ResourceContext::CopyBufferToImageMips( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, uint32_t aMipCount,
+                                                const size_t* aMipByteOffsets ) const {
+    if ( aMipCount == 0u || aMipByteOffsets == nullptr ) {
+        throw std::invalid_argument( "CopyBufferToImageMips: mipCount/offsets invalid" );
+    }
+
+    std::vector< VkBufferImageCopy > regions( aMipCount );
+    for ( uint32_t mip = 0; mip < aMipCount; ++mip ) {
+        const uint32_t     mipW                = std::max( 1u, aWidth >> mip );
+        const uint32_t     mipH                = std::max( 1u, aHeight >> mip );
+        VkBufferImageCopy& region              = regions[ mip ];
+        region                                 = {};
+        region.bufferOffset                    = static_cast< VkDeviceSize >( aMipByteOffsets[ mip ] );
+        region.bufferRowLength                 = 0;
+        region.bufferImageHeight               = 0;
+        region.imageSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.mipLevel       = mip;
+        region.imageSubresource.baseArrayLayer = 0;
+        region.imageSubresource.layerCount     = 1;
+        region.imageOffset                     = { 0, 0, 0 };
+        region.imageExtent                     = { mipW, mipH, 1 };
+    }
+
+    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myTransferCommandPool, false );
+    vkCmdCopyBufferToImage( commandBuffer, aBuffer, aImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aMipCount, regions.data() );
     EndSingleTimeCommands( commandBuffer, myTransferCommandPool, myTransferQueue, false );
 }
 

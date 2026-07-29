@@ -28,6 +28,7 @@ Completed work from [`Active-Plan.md`](Active-Plan.md). Per-task logs: [`Archive
 
 | Id | Closed | Outcome | Plan logs |
 |----|--------|---------|-----------|
+| **DDS / BC** | 2026-07-29 | Runtime BC1–BC7 DDS upload + MeshImport texconv resize; bindless=256 | [`dds-texture-support_Plan.md`](Archived/plans/dds-texture-support_Plan.md) |
 | **S0** | 2026-05-23 | Toolchain, validation, asset root, shader pipeline | `Archived/plans/` (bootstrap, validation-layers, …) |
 | **S1 / M1** | 2026-05-26 | CPU draw stream (extract → sort → batch → record) | `draw-extract`, `scene-soa`, `bindless-v0`, … |
 | **S2** | 2026-06-02 | Lifecycle/config/RHI peel; Stage 1 forward | `vk-core-decomposition`, `forward-stage1-*`, … |
@@ -48,6 +49,7 @@ Completed work from [`Active-Plan.md`](Active-Plan.md). Per-task logs: [`Archive
 | **ABH** | 2026-07-21 | Platform host peel; RenderContract independence; `Gfx_RenderCamera` + view resolve; Gfx demo/permutation cleanup | [`architecture-boundary-hardening_Plan.md`](Archived/plans/architecture-boundary-hardening_Plan.md) |
 | **MOD** | 2026-07-21 | Hot-path DTOs; Loader/ImGui/Platform peel; panel DTOs; Gfx path APIs; EngineConfig TU split; DeferredLighting Record peel | [`architecture-modularity-peel_Plan.md`](Archived/plans/architecture-modularity-peel_Plan.md) |
 | **gfx-rhi** | 2026-07-22 | Opaque Rhi + HybridDeferred Records in Gfx (E0–E5); Init/`Vk_*_Record` facades remain; FG Begin/End peel follow-up | [`gfx-rhi-pass-migration_Plan.md`](Archived/plans/gfx-rhi-pass-migration_Plan.md) |
+| **S10 / G3** | 2026-07-24 | MeshImport `.smesh` + hot reload Set 1; `sponza_imported.json`; Bistro via `setup.ps1` / ORCA scripts (DDS) | [`content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md) |
 | **gfx-rhi-ownership** | 2026-07-24 | O1–O5: FG Begin/End; Rhi create; Init→Gfx; delete `Vk_*_Record`; thin RC shells + Architecture lock | [`gfx-rhi-ownership-completion_Plan.md`](Archived/plans/gfx-rhi-ownership-completion_Plan.md) |
 
 Lighting stage epics (closed): Stage 1 [`forward-rendering-epic_Plan.md`](Archived/plans/forward-rendering-epic_Plan.md) · Stage 2 [`hybrid-deferred-epic_Plan.md`](Archived/plans/hybrid-deferred-epic_Plan.md) · Stage 3 [`ddgi-lighting-epic_Plan.md`](Archived/plans/ddgi-lighting-epic_Plan.md).

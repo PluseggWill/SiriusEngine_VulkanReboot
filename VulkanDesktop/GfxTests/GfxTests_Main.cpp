@@ -881,7 +881,7 @@ int main() {
     TestDemoCullAndBatch();
 
     // Gpu_MaterialTableEntry std430 layout: static_assert in Vk_Types.h (VulkanDesktop build). Shader: VK_MAX_BINDLESS_TEXTURES.
-    Expect( VkDescriptorPolicy::kMaxBindlessTextures == 64, "kMaxBindlessTextures must match TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES" );
+    Expect( VkDescriptorPolicy::kMaxBindlessTextures == 256, "kMaxBindlessTextures must match TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES" );
 
     if ( gFailures > 0 ) {
         std::cerr << "GfxTests: " << gFailures << " failure(s)\n";

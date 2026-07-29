@@ -1,8 +1,9 @@
 # Plan: content-pipeline
 
-**Status:** Planned (Wishlist **S10**; gate **G3**)  
+**Status:** Closed (2026-07-24)  
 **Parent:** [`Wishlist.md`](Wishlist.md) §S10 · [`Active-Plan.md`](Active-Plan.md)  
-**Covers:** hardening #19, #24 + rich scene pack for S11+ dogfood
+**Covers:** hardening #19, #24 + rich scene pack for S11+ dogfood  
+**Progress:** [`content-pipeline_Progress.md`](content-pipeline_Progress.md)
 
 ## Goal
 
@@ -21,6 +22,14 @@ Stop treating OBJ + hand-edited JSON as sufficient for meshlet milestones **and*
 | Verify | Manifest checks blob hash + bounds |
 
 **Unlocks:** Wishlist **S17** meshlets; preferred assets for S11–S15.
+
+**Ordered steps (this vibe):**
+
+1. `.smesh` blob format + CPU load/save (`Gfx_MeshBlob`) — runtime prefers blob over OBJ when path ends in `.smesh`
+2. Offline `MeshImport` tool: OBJ / glTF → `.smesh` + sidecar meta (hash/bounds); batch import script
+3. Extend `Util_VerifyManifest` for `.smesh` hash + bounds vs sidecar
+4. Reimport demo (Sponza parts) → identical draw counts vs legacy OBJ; scene JSON blob paths
+5. Document CLI in `Docs/CLI.md` (brief)
 
 ---
 
@@ -81,3 +90,4 @@ ORCA FBX  →  offline FBX2glTF / Blender (tool + version pinned in script)  →
 - `bistro_interior.json` + `engine.bistro.json`: HybridDeferred `LoadSceneResources` success; documented `entities` / `draws` / load time / rough VRAM in Progress closeout
 - Glass materials in transparent pass; no new validation Errors on documented camera preset
 - Dev load path documented; **CI unchanged** (`stress.json` + `engine.stress.json`)
+- Closeout: `powershell -File Scripts/Verify-CI.ps1`; `Verify-Smoke.ps1` (CI scene); Bistro load is **manual** dogfood (not Verify-Smoke)

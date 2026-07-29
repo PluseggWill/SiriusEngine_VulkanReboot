@@ -26,6 +26,7 @@ private:
     void        LoadAndVerifyScene();
     void        RunMainLoop();
     void        TryProcessSceneReload();
+    void        TryProcessMaterialReload();
     std::string TakePendingSceneReloadPath();
 
     std::vector< const char* >  myDeviceExtensions;

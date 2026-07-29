@@ -28,10 +28,20 @@ This repo **vendors** headers/libs used by **Debug\|x64** and **Release\|x64** (
 ```powershell
 git clone <your-remote-url> SiriusEngine_VulkanReboot
 cd SiriusEngine_VulkanReboot
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
+
+`setup.ps1` (also `setup.cmd`) is **idempotent**: bootstraps `.tools/FBX2glTF` + `.tools/DirectXTex/texconv.exe`, ensures McGuire Sponza + `Data/Scenes/sponza_imported.json` MeshImport blobs. Optional Bistro:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -BistroSourceZip <path\to\Bistro_v5_2.zip>
+```
+
+(ORCA zip is manual — [NVIDIA ORCA Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), CC-BY 4.0.)
 
 Expected top-level entries:
 
+- `setup.ps1` / `setup.cmd` — first-machine asset/tool bootstrap
 - `VulkanDesktop.sln` — open this in Visual Studio
 - `VulkanDesktop/` — engine source, shaders, `.vcxproj`
 - `Data/` — demo meshes/textures

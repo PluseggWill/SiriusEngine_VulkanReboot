@@ -80,6 +80,17 @@ StyleCopReport.xml
 !/Data/Models/sponza/
 !/Data/Models/sponza/**
 !/Data/Models/sponza/**/*.obj
+!/Data/Models/sponza/**/*.smesh
+!/Data/Models/sponza/**/*.smesh.meta.json
+
+# Bistro ORCA source / imported blobs (large; regenerate via setup.ps1 / Scripts/*Bistro*)
+Data/Models/bistro/source/
+Data/Models/bistro/gltf/
+Data/Models/bistro/imported/
+Data/Models/bistro/*.txt
+Data/Scenes/bistro.json
+Data/Scenes/bistro_interior.json
+Data/Scenes/bistro_exterior.json
 *.iobj
 *.pch
 *.pdb

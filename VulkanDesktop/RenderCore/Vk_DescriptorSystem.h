@@ -12,8 +12,11 @@ public:
     static void CreateBindlessPipelineLayout( Vk_Renderer& aCore );
     static void CreateBindlessDescriptorResources( Vk_Renderer& aCore );
     static void CreateDescriptorPool( Vk_Renderer& aCore );
+    static void CreateMaterialDescriptorPool( Vk_Renderer& aCore );
+    static void DestroyMaterialDescriptorPool( Vk_Renderer& aCore );
     static void CreateDescriptorSets( Vk_Renderer& aCore );
     static void CreateMaterialDescriptorSets( Vk_Renderer& aCore );
+    static void RecreateMaterialDescriptors( Vk_Renderer& aCore );
     static void CreateTextureSampler( Vk_Renderer& aCore );
     static void EnsureBindlessDefaultTexture( Vk_Renderer& aCore );
 

@@ -22,7 +22,34 @@
 .\VulkanDesktop.exe --help
 ```
 
-运行时还可在 ImGui **「Scene」** 面板中切换 `Data/Scenes/*.json`（进程内 reload，无需重启）。
+运行时还可在 ImGui **「Scene」** 面板中切换 `Data/Scenes/*.json`（进程内 reload，无需重启），或点 **Reload materials**（仅重建纹理 + Set 1，网格 GPU buffer 不变）。
+
+### MeshImport（离线，S10 / G3）
+
+```powershell
+# 构建工具
+cmd /c VulkanDesktop\Tools\MeshImport\BuildMeshImport.bat
+
+# OBJ / glTF → .smesh
+.\VulkanDesktop\Tools\MeshImport\bin\MeshImport.exe --input mesh.obj --out-dir Data\Models\out --mesh-id demo
+.\VulkanDesktop\Tools\MeshImport\bin\MeshImport.exe --batch-obj-dir Data\Models\sponza\parts --out-dir Data\Models\sponza\meshes
+.\VulkanDesktop\Tools\MeshImport\bin\MeshImport.exe --verify Data\Models\sponza\meshes\sponza_arch.smesh
+.\VulkanDesktop\Tools\MeshImport\bin\MeshImport.exe --input mesh.gltf --out-dir Data\Models\out --tex-max 1024
+# DDS: copy as-is, or --tex-max resize via DirectXTex texconv (.tools/DirectXTex/texconv.exe, TEXCONV, or --texconv)
+
+# Sponza blob 场景
+powershell -File Scripts/Import-SponzaMeshes.ps1
+
+# 首次机器（工具 + Sponza blobs；可选 Bistro）
+powershell -File .\setup.ps1
+powershell -File .\setup.ps1 -BistroSourceZip <path\to\Bistro_v5_2.zip>
+
+# Bistro（需本机 ORCA zip；FBX2glTF / texconv 由 setup 拉到 .tools）
+powershell -File Scripts/Fetch-BistroOrca.ps1 -SourceZip <path\to.zip>
+powershell -File Scripts/Generate-BistroScene.ps1
+# Dogfood: --config Config/engine.bistro.json （不进 Verify-Smoke；场景 JSON 本地生成 / gitignore）
+```
+
 
 ---
 

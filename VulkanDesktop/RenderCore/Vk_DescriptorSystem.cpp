@@ -26,12 +26,11 @@ uint32_t WithPoolHeadroom( uint32_t aCount ) {
 }
 
 struct DescriptorPoolPlan {
-    std::array< VkDescriptorPoolSize, 5 > myPoolSizes{};
+    std::array< VkDescriptorPoolSize, 4 > myPoolSizes{};
     uint32_t                              myMaxSets = 0;
 };
 
-DescriptorPoolPlan ComputeDescriptorPoolPlan( const Vk_Renderer& aCore ) {
-    // Sizes derived from scene manifest at load time; 20% headroom + policy caps fail before vkCreateDescriptorPool.
+DescriptorPoolPlan ComputeFrameDescriptorPoolPlan( const Vk_Renderer& aCore ) {
     const size_t materialCount = aCore.mySceneGpuCtx.myResourceTables.GetMaterialCount();
     const size_t textureCount  = aCore.mySceneGpuCtx.myResourceTables.GetTextureCount();
 
@@ -43,32 +42,48 @@ DescriptorPoolPlan ComputeDescriptorPoolPlan( const Vk_Renderer& aCore ) {
         throw std::runtime_error( "scene texture count " + std::to_string( textureCount ) + " exceeds policy max " + std::to_string( VkDescriptorPolicy::kMaxSceneTextures ) );
     }
 
-    const bool bindless = aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless;
+    const uint32_t frameSets  = static_cast< uint32_t >( MAX_FRAMES_IN_FLIGHT ) * kGfxMaxRenderViews;
+    const uint32_t objectSets = static_cast< uint32_t >( MAX_FRAMES_IN_FLIGHT );
+    const uint32_t baseSets   = frameSets + objectSets;
 
-    const uint32_t frameSets    = static_cast< uint32_t >( MAX_FRAMES_IN_FLIGHT ) * kGfxMaxRenderViews;
-    const uint32_t objectSets   = static_cast< uint32_t >( MAX_FRAMES_IN_FLIGHT );
-    const uint32_t materialSets = bindless ? 1u : static_cast< uint32_t >( materialCount );
-    const uint32_t baseSets     = frameSets + objectSets + materialSets;
-
-    const uint32_t uniformStatic         = WithPoolHeadroom( frameSets * 3 + static_cast< uint32_t >( materialCount ) );
+    const uint32_t uniformStatic         = WithPoolHeadroom( frameSets * 3 );
     const uint32_t uniformDynamic        = WithPoolHeadroom( static_cast< uint32_t >( MAX_FRAMES_IN_FLIGHT ) );
-    const uint32_t frameLightingSamplers = frameSets * 5;  // shadow + irradiance + prefilter + BRDF LUT + sky
-    const uint32_t combinedSamplers      = bindless ? WithPoolHeadroom( VkDescriptorPolicy::kMaxBindlessTextures + frameLightingSamplers )
-                                                    : WithPoolHeadroom( static_cast< uint32_t >( materialCount ) + frameLightingSamplers );
-    const uint32_t storageBuffers        = WithPoolHeadroom( bindless ? 2u : 1u );
+    const uint32_t frameLightingSamplers = frameSets * 5;
+    const uint32_t combinedSamplers      = WithPoolHeadroom( frameLightingSamplers );
 
+    // One entry per descriptor type (Vulkan sums duplicates, but unique types keep plans readable).
     DescriptorPoolPlan plan{};
     plan.myPoolSizes[ 0 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    plan.myPoolSizes[ 0 ].descriptorCount = uniformStatic;
+    plan.myPoolSizes[ 0 ].descriptorCount = uniformStatic + 1u;
     plan.myPoolSizes[ 1 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     plan.myPoolSizes[ 1 ].descriptorCount = uniformDynamic;
     plan.myPoolSizes[ 2 ].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     plan.myPoolSizes[ 2 ].descriptorCount = combinedSamplers;
-    plan.myPoolSizes[ 3 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    plan.myPoolSizes[ 3 ].descriptorCount = uniformDynamic;
-    plan.myPoolSizes[ 4 ].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    plan.myPoolSizes[ 4 ].descriptorCount = storageBuffers;
+    plan.myPoolSizes[ 3 ].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    plan.myPoolSizes[ 3 ].descriptorCount = 1;
     plan.myMaxSets                        = WithPoolHeadroom( baseSets );
+    return plan;
+}
+
+DescriptorPoolPlan ComputeMaterialDescriptorPoolPlan( const Vk_Renderer& aCore ) {
+    const size_t   materialCount = aCore.mySceneGpuCtx.myResourceTables.GetMaterialCount();
+    const bool     bindless      = aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless;
+    const uint32_t materialSets  = bindless ? 1u : static_cast< uint32_t >( materialCount );
+
+    const uint32_t uniformStatic    = WithPoolHeadroom( bindless ? 1u : static_cast< uint32_t >( materialCount ) );
+    const uint32_t combinedSamplers = bindless ? WithPoolHeadroom( VkDescriptorPolicy::kMaxBindlessTextures ) : WithPoolHeadroom( static_cast< uint32_t >( materialCount ) );
+    const uint32_t storageBuffers   = WithPoolHeadroom( 1u );
+
+    DescriptorPoolPlan plan{};
+    plan.myPoolSizes[ 0 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    plan.myPoolSizes[ 0 ].descriptorCount = uniformStatic + 1u;
+    plan.myPoolSizes[ 1 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    plan.myPoolSizes[ 1 ].descriptorCount = 1;
+    plan.myPoolSizes[ 2 ].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    plan.myPoolSizes[ 2 ].descriptorCount = combinedSamplers;
+    plan.myPoolSizes[ 3 ].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    plan.myPoolSizes[ 3 ].descriptorCount = storageBuffers;
+    plan.myMaxSets                        = WithPoolHeadroom( materialSets );
     return plan;
 }
 
@@ -143,13 +158,14 @@ void Vk_DescriptorSystem::LogLayoutContract( const Vk_Renderer& aCore ) {
                                    : "set1=texSampler+MaterialData UBO per materialId (TriangleFrag_Lit.frag)";
     UtilLogger::Info( "DESCRIPTOR", std::string( "layout contract: path=" ) + materialPath + " sets=0,1,2 (frame,material,object) "
                                         + "set0=camera+env+lighting+IBL+shadow (TriangleVertex/TriangleFrag_Lit) set2=Gpu_ObjectData DYNAMIC (TriangleVertex) " + set1Summary
-                                        + " rebuild=LoadScene/UnloadScene; swapchain=RefreshMaterialPipelines only" );
+                                        + " rebuild=LoadScene or ReloadMaterialGpuResources; swapchain=RefreshMaterialPipelines only" );
 }
 
 void Vk_DescriptorSystem::InitSceneDescriptors( Vk_Renderer& aCore ) {
     CreateTextureSampler( aCore );
     CreateDescriptorPool( aCore );
     CreateDescriptorSets( aCore );
+    CreateMaterialDescriptorPool( aCore );
 
     if ( aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Batch ) {
         CreateMaterialDescriptorSets( aCore );
@@ -267,14 +283,9 @@ void Vk_DescriptorSystem::CreateBindlessDescriptorResources( Vk_Renderer& aCore 
     memcpy( mapped, tableEntries.data(), static_cast< size_t >( tableSize ) );
     vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.mySceneGpuCtx.myMaterialTableBuffer.myAllocation );
 
-    const VmaAllocator  allocator       = aCore.myRhi.myDeviceCtx.myAllocator;
-    const VkBuffer      tableBuffer     = aCore.mySceneGpuCtx.myMaterialTableBuffer.myBuffer;
-    const VmaAllocation tableAllocation = aCore.mySceneGpuCtx.myMaterialTableBuffer.myAllocation;
-    aCore.GetSceneDeletionQueue().pushFunction( [ allocator, tableBuffer, tableAllocation ]() { vmaDestroyBuffer( allocator, tableBuffer, tableAllocation ); } );
-
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool     = aCore.mySceneGpuCtx.myDescriptorPool;
+    allocInfo.descriptorPool     = aCore.mySceneGpuCtx.myMaterialDescriptorPool;
     allocInfo.descriptorSetCount = 1;
     allocInfo.pSetLayouts        = &aCore.mySceneGpuCtx.myBindlessMaterialSetLayout;
     if ( vkAllocateDescriptorSets( aCore.myRhi.myDeviceCtx.myDevice, &allocInfo, &aCore.mySceneGpuCtx.myBindlessDescriptorSet ) != VK_SUCCESS ) {
@@ -298,7 +309,7 @@ void Vk_DescriptorSystem::CreateBindlessDescriptorResources( Vk_Renderer& aCore 
 }
 
 void Vk_DescriptorSystem::CreateDescriptorPool( Vk_Renderer& aCore ) {
-    const DescriptorPoolPlan plan = ComputeDescriptorPoolPlan( aCore );
+    const DescriptorPoolPlan plan = ComputeFrameDescriptorPoolPlan( aCore );
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -309,15 +320,63 @@ void Vk_DescriptorSystem::CreateDescriptorPool( Vk_Renderer& aCore ) {
         throw std::runtime_error( "failed to create descriptor pool!" );
     }
 
-    UtilLogger::Info( "DESCRIPTOR", "pool from manifest: maxSets=" + std::to_string( plan.myMaxSets )
+    UtilLogger::Info( "DESCRIPTOR", "frame pool: maxSets=" + std::to_string( plan.myMaxSets )
                                         + " materials=" + std::to_string( aCore.mySceneGpuCtx.myResourceTables.GetMaterialCount() )
-                                        + " textures=" + std::to_string( aCore.mySceneGpuCtx.myResourceTables.GetTextureCount() ) + " UBO="
-                                        + std::to_string( plan.myPoolSizes[ 0 ].descriptorCount ) + " dynamicUBO=" + std::to_string( plan.myPoolSizes[ 1 ].descriptorCount )
-                                        + " samplers=" + std::to_string( plan.myPoolSizes[ 2 ].descriptorCount ) );
+                                        + " textures=" + std::to_string( aCore.mySceneGpuCtx.myResourceTables.GetTextureCount() ) );
 
     const VkDevice         device = aCore.myRhi.myDeviceCtx.myDevice;
     const VkDescriptorPool pool   = aCore.mySceneGpuCtx.myDescriptorPool;
     aCore.GetSceneDeletionQueue().pushFunction( [ device, pool ]() { vkDestroyDescriptorPool( device, pool, nullptr ); } );
+}
+
+void Vk_DescriptorSystem::CreateMaterialDescriptorPool( Vk_Renderer& aCore ) {
+    const DescriptorPoolPlan plan = ComputeMaterialDescriptorPoolPlan( aCore );
+
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.poolSizeCount = static_cast< uint32_t >( plan.myPoolSizes.size() );
+    poolInfo.pPoolSizes    = plan.myPoolSizes.data();
+    poolInfo.maxSets       = plan.myMaxSets;
+    if ( vkCreateDescriptorPool( aCore.myRhi.myDeviceCtx.myDevice, &poolInfo, nullptr, &aCore.mySceneGpuCtx.myMaterialDescriptorPool ) != VK_SUCCESS ) {
+        throw std::runtime_error( "failed to create material descriptor pool!" );
+    }
+
+    UtilLogger::Info( "DESCRIPTOR", "material pool: maxSets=" + std::to_string( plan.myMaxSets )
+                                        + " materials=" + std::to_string( aCore.mySceneGpuCtx.myResourceTables.GetMaterialCount() ) );
+}
+
+void Vk_DescriptorSystem::DestroyMaterialDescriptorPool( Vk_Renderer& aCore ) {
+    if ( aCore.mySceneGpuCtx.myMaterialDescriptorPool != VK_NULL_HANDLE ) {
+        vkDestroyDescriptorPool( aCore.myRhi.myDeviceCtx.myDevice, aCore.mySceneGpuCtx.myMaterialDescriptorPool, nullptr );
+        aCore.mySceneGpuCtx.myMaterialDescriptorPool = VK_NULL_HANDLE;
+    }
+    aCore.mySceneGpuCtx.myMaterialDescriptorSets.clear();
+    aCore.mySceneGpuCtx.myBindlessDescriptorSet = VK_NULL_HANDLE;
+
+    for ( Vk_AllocatedBuffer& buffer : aCore.mySceneGpuCtx.myMaterialParamBuffers ) {
+        if ( buffer.myBuffer != VK_NULL_HANDLE ) {
+            vmaDestroyBuffer( aCore.myRhi.myDeviceCtx.myAllocator, buffer.myBuffer, buffer.myAllocation );
+            buffer = {};
+        }
+    }
+    aCore.mySceneGpuCtx.myMaterialParamBuffers.clear();
+
+    if ( aCore.mySceneGpuCtx.myMaterialTableBuffer.myBuffer != VK_NULL_HANDLE ) {
+        vmaDestroyBuffer( aCore.myRhi.myDeviceCtx.myAllocator, aCore.mySceneGpuCtx.myMaterialTableBuffer.myBuffer, aCore.mySceneGpuCtx.myMaterialTableBuffer.myAllocation );
+        aCore.mySceneGpuCtx.myMaterialTableBuffer = {};
+    }
+}
+
+void Vk_DescriptorSystem::RecreateMaterialDescriptors( Vk_Renderer& aCore ) {
+    DestroyMaterialDescriptorPool( aCore );
+    CreateMaterialDescriptorPool( aCore );
+    if ( aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Batch ) {
+        CreateMaterialDescriptorSets( aCore );
+    }
+    else {
+        CreateBindlessDescriptorResources( aCore );
+    }
+    UtilLogger::Info( "DESCRIPTOR", "material Set 1 recreated (hot reload); mesh GPU buffers unchanged" );
 }
 
 void Vk_DescriptorSystem::CreateTextureSampler( Vk_Renderer& aCore ) {
@@ -487,7 +546,7 @@ void Vk_DescriptorSystem::CreateMaterialDescriptorSets( Vk_Renderer& aCore ) {
     std::vector< VkDescriptorSetLayout > layouts( materialCount, aCore.mySceneGpuCtx.myMaterialSetLayout );
     VkDescriptorSetAllocateInfo          allocInfo{};
     allocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool     = aCore.mySceneGpuCtx.myDescriptorPool;
+    allocInfo.descriptorPool     = aCore.mySceneGpuCtx.myMaterialDescriptorPool;
     allocInfo.descriptorSetCount = static_cast< uint32_t >( materialCount );
     allocInfo.pSetLayouts        = layouts.data();
     if ( vkAllocateDescriptorSets( aCore.myRhi.myDeviceCtx.myDevice, &allocInfo, aCore.mySceneGpuCtx.myMaterialDescriptorSets.data() ) != VK_SUCCESS ) {
@@ -506,11 +565,6 @@ void Vk_DescriptorSystem::CreateMaterialDescriptorSets( Vk_Renderer& aCore ) {
         vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, paramBuffer.myAllocation, &mapped );
         memcpy( mapped, &params, sizeof( params ) );
         vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, paramBuffer.myAllocation );
-
-        const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
-        const VkBuffer      buffer     = paramBuffer.myBuffer;
-        const VmaAllocation allocation = paramBuffer.myAllocation;
-        aCore.GetSceneDeletionQueue().pushFunction( [ allocator, buffer, allocation ]() { vmaDestroyBuffer( allocator, buffer, allocation ); } );
 
         VkDescriptorImageInfo imageInfo{};
         imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

@@ -14,7 +14,8 @@ struct Vk_SceneGpuContext {
     VkDescriptorSetLayout myBindlessMaterialSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout myObjectSetLayout           = VK_NULL_HANDLE;
 
-    VkDescriptorPool myDescriptorPool = VK_NULL_HANDLE;
+    VkDescriptorPool myDescriptorPool         = VK_NULL_HANDLE;  // Set 0 / Set 2
+    VkDescriptorPool myMaterialDescriptorPool = VK_NULL_HANDLE;  // Set 1 only (S10 hot reload)
 
     VkPipelineLayout myPipelineLayout         = VK_NULL_HANDLE;
     VkPipelineLayout myBindlessPipelineLayout = VK_NULL_HANDLE;

@@ -11,8 +11,9 @@ namespace UtilScenePanel {
 struct State {
     std::string                myCurrentScenePath;
     std::vector< std::string > myAvailableScenes;
-    int                        mySelectedIndex   = 0;
-    bool                       myReloadRequested = false;
+    int                        mySelectedIndex           = 0;
+    bool                       myReloadRequested         = false;
+    bool                       myMaterialReloadRequested = false;
     std::string                myReloadTargetPath;
     std::string                myLastError;
 };

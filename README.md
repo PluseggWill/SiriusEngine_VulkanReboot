@@ -4,14 +4,18 @@ Vulkan learning / engine reboot sandbox (SiriusEngine).
 
 ## New machine (Windows)
 
-First-time setup: install **Visual Studio 2022** (Desktop C++ / v143), clone the repo, build **Debug|x64**, run a quick verify.
+First-time setup: install **Visual Studio 2022** (Desktop C++ / v143), clone the repo, run **`setup.ps1`** (or `setup.cmd`) to fetch tools + Sponza blobs, build **Debug|x64**, then verify.
 
 | Resource | Purpose |
 |----------|---------|
+| [`setup.ps1`](setup.ps1) / [`setup.cmd`](setup.cmd) | Download `.tools` (FBX2glTF, texconv) + Sponza MeshImport blobs; optional Bistro via `-BistroSourceZip` |
 | [`Docs/bootstrap.md`](Docs/bootstrap.md) | Toolchain versions, repo layout, build/run, logs, troubleshooting |
 | [`Scripts/Verify-Bootstrap.ps1`](Scripts/Verify-Bootstrap.ps1) | Automated: MSBuild → `--help` → short run → check `Logs/engine_runtime_log.txt` |
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+# Optional rich scene (after downloading ORCA zip from NVIDIA):
+# powershell -ExecutionPolicy Bypass -File .\setup.ps1 -BistroSourceZip D:\Downloads\Bistro_v5_2.zip
 powershell -ExecutionPolicy Bypass -File Scripts/Verify-Bootstrap.ps1
 ```
 

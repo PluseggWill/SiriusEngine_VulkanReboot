@@ -278,13 +278,16 @@ void Vk_Renderer::UnloadSceneGpuResources() {
     Vk_ClusterBuildPass::Destroy( *this );
     Vk_GBufferPass::Destroy( *this );
     Vk_GfxPipelineCache::DestroyScenePipelines( *this );
+    Vk_DescriptorSystem::DestroyMaterialDescriptorPool( *this );
+    mySceneGpuCtx.myResourceTables.DestroyTextureGpuResources( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
     mySceneGpuCtx.mySceneDeletionQueue.flush();
     mySceneGpuCtx.myResourceTables.Clear();
 
-    mySceneGpuCtx.myDescriptorPool        = VK_NULL_HANDLE;
-    mySceneGpuCtx.myTextureSampler        = VK_NULL_HANDLE;
-    mySceneGpuCtx.myBindlessDescriptorSet = VK_NULL_HANDLE;
-    mySceneGpuCtx.myMaterialTableBuffer   = {};
+    mySceneGpuCtx.myDescriptorPool         = VK_NULL_HANDLE;
+    mySceneGpuCtx.myMaterialDescriptorPool = VK_NULL_HANDLE;
+    mySceneGpuCtx.myTextureSampler         = VK_NULL_HANDLE;
+    mySceneGpuCtx.myBindlessDescriptorSet  = VK_NULL_HANDLE;
+    mySceneGpuCtx.myMaterialTableBuffer    = {};
     mySceneGpuCtx.myMaterialDescriptorSets.clear();
     mySceneGpuCtx.myMaterialParamBuffers.clear();
     for ( Vk_FrameData& frame : myFrameCtx.myFrameDatas ) {
@@ -305,6 +308,36 @@ void Vk_Renderer::UnloadSceneGpuResources() {
     myM1PerfLoggedOnce       = false;
 
     UtilLogger::Info( "SCENE", "UnloadSceneGpuResources: GPU scene resources released." );
+}
+
+void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, const Gfx_SceneIdTables& aIdTables ) {
+    if ( !mySceneGpuLoaded ) {
+        throw std::runtime_error( "ReloadMaterialGpuResources: no scene loaded" );
+    }
+    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
+        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
+    }
+
+    UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources: textures + Set 1 only (meshes unchanged)." );
+
+    Gfx_ResourceManifest manifest{};
+    Gfx_BuildResourceManifestFromSceneDesc( aSceneDesc, aIdTables, manifest );
+
+    const VkPipeline opaquePipe = myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBasicPipelineBindless : mySceneGpuCtx.myBasicPipeline;
+    const VkPipeline transparentPipe =
+        myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myTransparentPipelineBindless : mySceneGpuCtx.myTransparentPipeline;
+    const VkPipelineLayout layout =
+        myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBindlessPipelineLayout : mySceneGpuCtx.myPipelineLayout;
+
+    mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, GetResourceContext(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe,
+                                                               transparentPipe, layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+
+    // Sampler maxLod is created once at scene load; mip growth after hot reload is uncommon for DDS packs.
+
+    Vk_DescriptorSystem::RecreateMaterialDescriptors( *this );
+    Gfx_SetMaterialTableGenerationForExtract( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() );
+
+    UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources completed." );
 }
 
 void Vk_Renderer::InitImGui() {
@@ -434,9 +467,10 @@ void Vk_Renderer::CreateLogicalDevice() {
     }
 
     VkPhysicalDeviceFeatures deviceFeatures{};
-    deviceFeatures.samplerAnisotropy = VK_TRUE;
-    deviceFeatures.sampleRateShading = VK_TRUE;
-    deviceFeatures.fillModeNonSolid  = VK_TRUE;
+    deviceFeatures.samplerAnisotropy    = VK_TRUE;
+    deviceFeatures.sampleRateShading    = VK_TRUE;
+    deviceFeatures.fillModeNonSolid     = VK_TRUE;
+    deviceFeatures.textureCompressionBC = VK_TRUE;
 
     VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures{};
     indexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
@@ -979,7 +1013,8 @@ bool Vk_Renderer::CheckDeviceSuitable( VkPhysicalDevice aPhysicalDevice ) const 
     UtilLogger::Debug( "GPU", "minUniformBufferOffsetAlignment=" + std::to_string( myRhi.myDeviceCtx.myPhysicalDeviceProperties.limits.minUniformBufferOffsetAlignment ) );
 #endif  // _DEBUG
 
-    return indices.isComplete() && extensionSupported && swapChainAdequate && myRhi.myDeviceCtx.myPhysicalDeviceFeatures.samplerAnisotropy;
+    return indices.isComplete() && extensionSupported && swapChainAdequate && myRhi.myDeviceCtx.myPhysicalDeviceFeatures.samplerAnisotropy
+           && myRhi.myDeviceCtx.myPhysicalDeviceFeatures.textureCompressionBC;
 }
 
 Vk_QueueFamilyIndices Vk_Renderer::FindQueueFamilies( VkPhysicalDevice aPhysicalDevice ) const {

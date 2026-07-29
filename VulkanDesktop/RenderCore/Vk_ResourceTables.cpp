@@ -2,13 +2,33 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_DataStruct.h"
+#include "Vk_DescriptorPolicy.h"
 #include "Vk_ResourceContext.h"
 #include "Vk_TextureLoader.h"
+
+namespace {
+
+void DestroyTextureList( std::vector< Vk_TextureResource >& aTextures, VkDevice aDevice, VmaAllocator aAllocator ) {
+    for ( Vk_TextureResource& texture : aTextures ) {
+        if ( texture.ImageView() != VK_NULL_HANDLE ) {
+            vkDestroyImageView( aDevice, texture.ImageView(), nullptr );
+            texture.ImageView() = VK_NULL_HANDLE;
+        }
+        if ( texture.Image() != VK_NULL_HANDLE ) {
+            vmaDestroyImage( aAllocator, texture.Image(), texture.Allocation() );
+            texture.Image()      = VK_NULL_HANDLE;
+            texture.Allocation() = VK_NULL_HANDLE;
+        }
+    }
+}
+
+}  // namespace
 
 void Vk_ResourceTables::Clear() {
     myMeshes.clear();
@@ -16,6 +36,67 @@ void Vk_ResourceTables::Clear() {
     myTextures.clear();
     myMaterialTextureIds.clear();
     myMaterialTableGeneration = 0;
+}
+
+void Vk_ResourceTables::DestroyTextureGpuResources( VkDevice aDevice, VmaAllocator aAllocator ) {
+    DestroyTextureList( myTextures, aDevice, aAllocator );
+}
+
+void Vk_ResourceTables::ReloadTexturesAndMaterials( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext,
+                                                    uint32_t& aTextureMipLevels, VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline, VkPipelineLayout aLayout,
+                                                    VkDevice aDevice, VmaAllocator aAllocator ) {
+    if ( aManifest.myMaterials.size() > VkDescriptorPolicy::kMaxSceneMaterials ) {
+        throw std::runtime_error( "ReloadTexturesAndMaterials: material count exceeds kMaxSceneMaterials" );
+    }
+    if ( aManifest.myTextures.size() > VkDescriptorPolicy::kMaxSceneTextures ) {
+        throw std::runtime_error( "ReloadTexturesAndMaterials: texture count exceeds kMaxSceneTextures" );
+    }
+    if ( aManifest.myTextures.size() > VkDescriptorPolicy::kMaxBindlessTextures ) {
+        throw std::runtime_error( "ReloadTexturesAndMaterials: texture count exceeds kMaxBindlessTextures" );
+    }
+
+    // Stage into temps first so a failed texture load leaves the live GPU tables intact.
+    std::vector< Vk_TextureResource >  oldTextures         = std::move( myTextures );
+    std::vector< Vk_MaterialResource > oldMaterials        = std::move( myMaterials );
+    std::vector< uint32_t >            oldMaterialTexIds   = std::move( myMaterialTextureIds );
+    const uint32_t                     oldTextureMipLevels = aTextureMipLevels;
+
+    myTextures.clear();
+    myMaterials.clear();
+    myMaterialTextureIds.clear();
+    myTextures.reserve( aManifest.myTextures.size() );
+    myMaterials.reserve( aManifest.myMaterials.size() );
+    myMaterialTextureIds.reserve( aManifest.myMaterials.size() );
+
+    aTextureMipLevels = 1;
+    Vk_DeletionQueue unusedQueue;
+    try {
+        for ( const Gfx_TextureManifestEntry& entry : aManifest.myTextures ) {
+            uint32_t textureMipLevels = 1;
+            LoadTexture( aConfig, entry.myPath, entry.myId, aContext, unusedQueue, textureMipLevels );
+            aTextureMipLevels = std::max( aTextureMipLevels, textureMipLevels );
+        }
+
+        for ( const Gfx_MaterialManifestEntry& entry : aManifest.myMaterials ) {
+            VkPipeline pipeline = entry.myIsTransparent ? aTransparentPipeline : aOpaquePipeline;
+            CreateMaterialEntry( entry.myId, entry.myTextureId, pipeline, aLayout, entry );
+        }
+    }
+    catch ( ... ) {
+        DestroyTextureList( myTextures, aDevice, aAllocator );
+        myTextures           = std::move( oldTextures );
+        myMaterials          = std::move( oldMaterials );
+        myMaterialTextureIds = std::move( oldMaterialTexIds );
+        aTextureMipLevels    = oldTextureMipLevels;
+        throw;
+    }
+
+    DestroyTextureList( oldTextures, aDevice, aAllocator );
+    ++myMaterialTableGeneration;
+
+    UtilLogger::Info( "RESOURCE-TABLE", "hot-reload textures=" + std::to_string( myTextures.size() ) + " materials=" + std::to_string( myMaterials.size() )
+                                            + " materialTableGeneration=" + std::to_string( myMaterialTableGeneration )
+                                            + " (meshes unchanged=" + std::to_string( myMeshes.size() ) + ")" );
 }
 
 void Vk_ResourceTables::LoadFromManifest( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext,
@@ -84,6 +165,7 @@ Vk_MeshResource* Vk_ResourceTables::LoadMesh( const Util_EngineConfig& aConfig, 
 
 Vk_TextureResource* Vk_ResourceTables::LoadTexture( const Util_EngineConfig& aConfig, const std::string& aPath, uint32_t aTextureId, const Vk_ResourceContext& aContext,
                                                     Vk_DeletionQueue& aSceneDeletionQueue, uint32_t& aMipLevels ) {
+    ( void )aSceneDeletionQueue;  // Textures owned via DestroyTextureGpuResources (S10 hot reload).
     const std::string resolvedPath = UtilLoader::ResolvePath( aConfig, aPath );
     UtilLogger::Info( "RESOURCE", "Loading texture id=" + std::to_string( aTextureId ) + " path=" + resolvedPath );
 
@@ -95,20 +177,6 @@ Vk_TextureResource* Vk_ResourceTables::LoadTexture( const Util_EngineConfig& aCo
     if ( Vk_TextureLoader::LoadTexture( aConfig, aPath, aContext, texture, aMipLevels ) != true ) {
         throw std::runtime_error( "failed to load texture!" );
     }
-
-    const VmaAllocator  allocator  = aContext.myAllocator;
-    const VkDevice      device     = aContext.myDevice;
-    const VkImageView   imageView  = texture.ImageView();
-    const VkImage       image      = texture.Image();
-    const VmaAllocation allocation = texture.Allocation();
-    aSceneDeletionQueue.pushFunction( [ allocator, device, imageView, image, allocation ]() {
-        if ( imageView != VK_NULL_HANDLE ) {
-            vkDestroyImageView( device, imageView, nullptr );
-        }
-        if ( image != VK_NULL_HANDLE ) {
-            vmaDestroyImage( allocator, image, allocation );
-        }
-    } );
 
     return &texture;
 }

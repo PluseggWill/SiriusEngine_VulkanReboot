@@ -227,6 +227,7 @@
     <ClCompile Include="Gfx\Gfx_RenderPipeline.cpp" />
     <ClCompile Include="Gfx\Gfx_ShaderPermutation.cpp" />
     <ClCompile Include="App\SceneCpuLoad.cpp" />
+    <ClCompile Include="Gfx\Scene\Gfx_MeshBlob.cpp" />
     <ClCompile Include="Gfx\Scene\Gfx_MeshCpu.cpp" />
     <ClCompile Include="Gfx\Gfx_RenderCamera.cpp" />
     <ClCompile Include="RenderCore\Vk_Bindless.cpp" />
@@ -279,6 +280,7 @@
     <ClCompile Include="Util\Util_FrameStats.cpp" />
     <ClCompile Include="Util\Util_Json.cpp" />
     <ClCompile Include="Util\Util_Loader.cpp" />
+    <ClCompile Include="Util\Util_DdsDecode.cpp" />
     <ClCompile Include="Util\Util_ImageDecode.cpp" />
     <ClCompile Include="Util\Util_ObjLoad.cpp" />
     <ClCompile Include="Util\Util_ObjectivePanel.cpp" />
@@ -338,6 +340,7 @@
     <ClInclude Include="Gfx\Gfx_FramePrepInput.h" />
     <ClInclude Include="Gfx\Gfx_MaterialTypes.h" />
     <ClInclude Include="Gfx\Gfx_DebugView.h" />
+    <ClInclude Include="Gfx\Scene\Gfx_MeshBlob.h" />
     <ClInclude Include="Gfx\Scene\Gfx_MeshCpu.h" />
     <ClInclude Include="Gfx\Gfx_RenderCamera.h" />
     <ClInclude Include="RenderCore\Vk_DataStruct.h" />
@@ -438,6 +441,7 @@
     <ClInclude Include="Util\Util_FrameStats.h" />
     <ClInclude Include="Util\Util_Json.h" />
     <ClInclude Include="Util\Util_Loader.h" />
+    <ClInclude Include="Util\Util_DdsDecode.h" />
     <ClInclude Include="Util\Util_ImageDecode.h" />
     <ClInclude Include="Util\Util_ObjLoad.h" />
     <ClInclude Include="Util\Util_ObjectivePanel.h" />

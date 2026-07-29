@@ -5,7 +5,7 @@
 
 Done → Archived-Plan stub; no `[x]` here.
 
-**Pivot (2026-07):** Render-first. **Gfx/Rhi ownership complete** → resume **S10** content pipeline. Then particles → water → CSM → terrain → hair → scale/geometry.
+**Pivot (2026-07):** Render-first. **S10 / G3 MeshImport complete** → **S11** particles → water → CSM → terrain → hair → scale/geometry.
 
 ---
 
@@ -13,21 +13,20 @@ Done → Archived-Plan stub; no `[x]` here.
 
 | # | Sprint | Focus | Blocked by | Unlocks |
 |---|--------|--------|------------|---------|
-| **1** | **S10** | **Content pipeline** (MeshImport + hot reload) | — | **G3**; rich test scenes for S11+ |
-| **2** | **S11** | **GPU particles** | Depth + FG ✓ | Soft FX / emitters |
-| **3** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
-| **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
-| **5** | **S14** | **Terrain** | S13 CSM preferred | Large outdoor scenes |
-| **6** | **S15** | **Hair / fur** | G-buffer ✓; S9 ✓ | Strand/card look; early aniso |
-| **7** | **S16** | Occlusion cull + compaction | S6 Hi-Z ✓, S3 cull ✓ | Dense scenes |
-| **8** | **S17** | Meshlets | **G3** | S18 |
-| **9** | **S18** | Mesh shader + GPU mesh | S17 | Full GPU-driven path |
-| **10** | **S19** | Advanced materials + decals | G-buffer ✓ | Clearcoat / transmission / decals |
-| **11** | **S20** | Volumetrics + cinematic post | S7 ✓, **G5** ✓ | Mood / DOF / MB |
+| **1** | **S11** | **GPU particles** | Depth + FG ✓ | Soft FX / emitters |
+| **2** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
+| **3** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
+| **4** | **S14** | **Terrain** | S13 CSM preferred | Large outdoor scenes |
+| **5** | **S15** | **Hair / fur** | G-buffer ✓; S9 ✓ | Strand/card look; early aniso |
+| **6** | **S16** | Occlusion cull + compaction | S6 Hi-Z ✓, S3 cull ✓ | Dense scenes |
+| **7** | **S17** | Meshlets | **G3** ✓ | S18 |
+| **8** | **S18** | Mesh shader + GPU mesh | S17 | Full GPU-driven path |
+| **9** | **S19** | Advanced materials + decals | G-buffer ✓ | Clearcoat / transmission / decals |
+| **10** | **S20** | Volumetrics + cinematic post | S7 ✓, **G5** ✓ | Mood / DOF / MB |
 | — | **S21** | Render lab + RHI WSI *(parallel)* | — | Measurement / WSI |
 | — | **P-Sim** | Physics / anim / AI *(parallel)* | **G2** ✓ | Slice interactivity |
 
-**Default benchmark:** `Data/Scenes/sponza.json` until S10 close; then `Data/Scenes/bistro_interior.json` (+ `Config/engine.bistro.json`). **CI smoke:** `stress.json` (unchanged).
+**Default benchmark:** `Data/Scenes/sponza_imported.json` (MeshImport blobs; `setup.ps1`). Prefer `Data/Scenes/bistro.json` + `Config/engine.bistro.json` after local ORCA import (`setup.ps1 -BistroSourceZip …` or `Scripts/Fetch-BistroOrca.ps1` + `Generate-BistroScene.ps1`). **CI smoke:** `stress.json` (unchanged).
 
 ---
 
@@ -71,9 +70,9 @@ flowchart TB
   S13 -.-> S20
 ```
 
-**Next:** **S10** content pipeline for **G3** / rich scenes. Meshlets still wait on **G3** (S17).
+**Next:** **S11** GPU particles. Meshlets unlocked by **G3** ✓ (S17).
 
-**Parallel OK:** S11 ∥ S13 after S10; S16 ∥ S15; S21 lab ∥ anything; P-Sim ∥ anything.
+**Parallel OK:** S11 ∥ S13; S16 ∥ S15; S21 lab ∥ anything; P-Sim ∥ anything.
 
 ---
 
@@ -84,7 +83,7 @@ flowchart TB
 | **G0** ✓ | `Verify-CI.ps1` green | Merges |
 | **G1** ✓ | CPU vs GPU cull parity | (historical) |
 | **G2** ✓ | P4 vertical slice v0 | P-Sim |
-| **G3** | [`content-pipeline_Plan.md`](content-pipeline_Plan.md) §A MeshImport v0 + ≥1 rich multi-mesh scene | **S17** meshlets; preferred dogfood for S11–S15 |
+| **G3** ✓ | [`content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md) §A MeshImport v0 + `sponza_imported.json`; Bistro via `setup.ps1 -BistroSourceZip` (DDS) | **S17** meshlets; preferred dogfood for S11–S15 |
 | **G4** ✓ | Stage 2 hybrid acceptance | (historical) |
 | **G5** ✓ | S9: MV + TAA v0.5; shared temporal consumers; stress smoke green | Prefer before S12 polish / S20 |
 
@@ -97,8 +96,6 @@ Pass topology: [`EngineArchitecture.md`](EngineArchitecture.md) §7.
 | # | Landing | Where | Plan |
 |---|---------|-------|------|
 | 18 | Bindless layout codegen | S21 | shader-bindless-policy maint |
-| 19 | MeshImport v0 | **S10** → **G3** | content-pipeline §A |
-| 24 | Material hot reload | **S10** | content-pipeline §B |
 | 41 | WSI maintenance1 | **S21** | vulkan-rhi-hardening §RHI-D |
 
 **Bindless maint:** [`shader-bindless-policy_Plan.md`](Archived/plans/shader-bindless-policy_Plan.md) before changing scene passes / bindless / lit shaders.

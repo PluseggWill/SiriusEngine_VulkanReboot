@@ -5,7 +5,7 @@
 struct Vk_ResourceContext;
 struct Util_EngineConfig;
 
-// GPU texture / cubemap upload (stbi decode + VMA). Path resolve via UtilLoader; no Util↔Vulkan cycle on Util headers.
+// GPU texture / cubemap upload (RGBA8 via stb, or BC DDS). Path resolve via UtilLoader; no Util↔Vulkan cycle on Util headers.
 namespace Vk_TextureLoader {
 
 bool LoadTexture( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, Vk_TextureResource& aTextureOut,

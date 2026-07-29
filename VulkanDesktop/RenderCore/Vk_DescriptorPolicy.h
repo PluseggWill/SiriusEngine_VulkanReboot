@@ -24,7 +24,8 @@ constexpr uint32_t kSetObject   = 2;  // S1
 inline constexpr bool kUseDynamicUniformForInstanceSlab = true;
 
 // Max draws written into the per-frame instance ring UBO (FillInstanceSlab); no per-draw heap alloc.
-inline constexpr uint32_t kMaxInstanceSlabEntries = 256;
+// Raised for S10 Bistro interior+exterior (~4k+ entities); was 256 (demo/Sponza scale).
+inline constexpr uint32_t kMaxInstanceSlabEntries = 8192;
 
 // Draw-template / indirect buffers share instance-slab partition sizing (PrepareFrameCpu splits by active view count).
 inline constexpr uint32_t kMaxDrawTemplateEntries = kMaxInstanceSlabEntries;
@@ -34,7 +35,8 @@ inline constexpr uint32_t kMaxEntitySlots = kMaxInstanceSlabEntries;
 
 // Bindless Set 1 texture array capacity (S1 bindless v0).
 // CONTRACT: TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES + layout descriptorCount must match.
-inline constexpr uint32_t kMaxBindlessTextures = 64;
+// Raised for S10 Bistro interior+exterior albedo set; was 64. Keep in sync with *_Bindless.frag.
+inline constexpr uint32_t kMaxBindlessTextures = 256;
 
 // Scene-load descriptor pool policy max (fail LoadScene before vkCreateDescriptorPool).
 inline constexpr uint32_t kMaxSceneMaterials = 512;
@@ -45,6 +47,10 @@ inline constexpr uint32_t kMaxSceneTextures  = 512;
 // LoadScene: InitSceneDescriptors -> pool, per-frame Set 0/2 descriptors, then CreateMaterialDescriptorSets (batch)
 //   or CreateBindlessDescriptorResources (bindless). Vk_MaterialResource stores pipeline + layout handles from manifest load.
 // Swapchain recreate: RefreshMaterialPipelinesAfterSwapchainRecreate updates Vk_MaterialResource pipeline handles only.
-// Material count, texture views, or bindless table content change: UnloadSceneGpuResources then LoadSceneGpuResources (full GPU teardown).
+// Material count / texture views / bindless table: ReloadMaterialGpuResources (S10) rebuilds textures +
+// Set 1 only (meshes kept). Enforces kMaxScene* / kMaxBindlessTextures; stages loads then swaps so a
+// failed texture load restores the previous GPU tables. Sampler maxLod is not rebuilt (same as LoadScene
+// path when mip counts change after first create — recreate sampler separately if needed).
+// Full UnloadSceneGpuResources still required for mesh topology changes.
 
 }  // namespace VkDescriptorPolicy

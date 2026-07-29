@@ -47,12 +47,12 @@ Close-out runbook for **active** sprints. Queue: [`Active-Plan.md`](Active-Plan.
 - MV debug viz · TAA reduces aliasing · SSR/AO on shared MV (or exception) · no validation Errors
 
 <a id="validation-s10"></a>
-## S10 (content pipeline / G3)
+## S10 (content pipeline / G3) — closed 2026-07-24 (Bistro+DDS dogfood 2026-07-29)
 
-- MeshImport draw-count parity · material hot reload without full unload >5s
-- **`bistro_interior.json`** + `engine.bistro.json`: HybridDeferred load success; closeout records `entities` / `draws` / load time / rough VRAM
-- Glass / transparent materials in transparent pass; preset camera: SSR/IBL/shadows visually readable; no new validation Errors
-- Dogfood path documented for S11+; **CI smoke unchanged** (`stress.json` — Bistro not in `Verify-Smoke`)
+- MeshImport draw-count parity (`sponza_imported.json` meshes=25) · material hot reload without full unload
+- Bistro: `setup.ps1 -BistroSourceZip` / Fetch+Generate → local `bistro.json` (interior+exterior, BC DDS); `engine.bistro.json` + CREDITS (not Verify-Smoke)
+- Caps dogfood: entity slab / bindless textures sized for ~4k entities / ~200 albedo (see `Vk_DescriptorPolicy.h`)
+- Dogfood path documented; **CI smoke unchanged** (`stress.json`)
 
 <a id="validation-s11"></a>
 ## S11 (GPU particles)

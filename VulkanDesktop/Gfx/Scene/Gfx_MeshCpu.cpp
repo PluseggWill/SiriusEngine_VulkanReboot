@@ -1,5 +1,7 @@
 #include "Gfx_MeshCpu.h"
 
+#include "Gfx_MeshBlob.h"
+
 #include "../../Util/Util_ObjLoad.h"
 
 #include <glm/glm.hpp>
@@ -66,6 +68,15 @@ Gfx_Bounds ComputeLocalBoundsFromVertices( const std::vector< Gfx_Vertex >& aVer
 }  // namespace
 
 void Gfx_MeshCpu::LoadFromPath( const std::string& aPath ) {
+    myVertices.clear();
+    myIndices.clear();
+    myLocalBounds = {};
+
+    if ( Gfx_MeshBlobIsSmeshPath( aPath ) ) {
+        Gfx_MeshBlobLoad( aPath, *this );
+        return;
+    }
+
     Util_ObjAttrib                             attrib;
     std::vector< Util_ObjShape >               shapes;
     std::string                                error;

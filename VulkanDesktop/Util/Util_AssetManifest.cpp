@@ -3,6 +3,8 @@
 #include "Util_Loader.h"
 #include "Util_Logger.h"
 
+#include "../Gfx/Scene/Gfx_MeshBlob.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <stdexcept>
@@ -107,6 +109,21 @@ void Util_VerifyManifest( const Util_EngineConfig& aConfig, const Util_AssetMani
         }
         else {
             UtilLogger::Info( "STARTUP", "OK " + logical + " -> " + resolved );
+            if ( entry.myKind == Util_AssetKind::Mesh && Gfx_MeshBlobIsSmeshPath( logical ) ) {
+                try {
+                    Gfx_MeshBlobVerifyFile( resolved );
+                    UtilLogger::Info( "STARTUP", "OK smesh hash/bounds " + logical );
+                }
+                catch ( const std::exception& e ) {
+                    missing.push_back( logical + " (smesh verify: " + e.what() + ")" );
+                    if ( aPolicy == Util_AssetVerifyPolicy::Warn ) {
+                        UtilLogger::Warn( "STARTUP", std::string( "smesh verify failed: " ) + e.what() );
+                    }
+                    else {
+                        UtilLogger::Error( "STARTUP", std::string( "smesh verify failed: " ) + e.what() );
+                    }
+                }
+            }
         }
     }
 

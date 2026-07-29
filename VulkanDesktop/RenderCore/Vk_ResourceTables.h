@@ -17,6 +17,13 @@ class Vk_ResourceTables {
 public:
     void Clear();
 
+    // Destroys GPU textures only (meshes unchanged). Used by material hot reload (S10).
+    void DestroyTextureGpuResources( VkDevice aDevice, VmaAllocator aAllocator );
+
+    // Reloads textures + materials from manifest; keeps mesh GPU buffers. Caller must wait-idle first.
+    void ReloadTexturesAndMaterials( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext, uint32_t& aTextureMipLevels,
+                                     VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline, VkPipelineLayout aLayout, VkDevice aDevice, VmaAllocator aAllocator );
+
     // Loads unique paths once; registers GPU teardown on aDeletionQueue. Pipeline/layout applied to all materials v0.
     void LoadFromManifest( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext, Vk_DeletionQueue& aSceneDeletionQueue,
                            uint32_t& aTextureMipLevels, VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline, VkPipelineLayout aLayout );
