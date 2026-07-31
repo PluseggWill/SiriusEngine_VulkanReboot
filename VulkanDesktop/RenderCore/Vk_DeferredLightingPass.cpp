@@ -4,6 +4,7 @@
 // mirrors, cross-pass TextureAdopt/BufferAdopt, and Record orchestration (push constants, DDGI CPU state).
 #include "Vk_DeferredLightingPass.h"
 
+#include "../Gfx/Culling/Gfx_Bounds.h"
 #include "../Gfx/Lighting/Gfx_ClusterLighting.h"
 #include "../Gfx/Lighting/Gfx_DdgiPass.h"
 #include "../Gfx/Lighting/Gfx_DeferredLightingPass.h"
@@ -56,6 +57,48 @@ std::vector< char > LoadSpirvBytes( const std::string& aPath ) {
 
 void ClearDdgiCpu( Vk_DeferredLightingState& aState ) {
     aState.myDdgiAtlasReadable = false;
+    aState.myDdgiPrevEnabled   = false;
+    aState.myDdgiFittedScenePath.clear();
+}
+
+bool SceneBoundsValid( const Gfx_Bounds& aBounds ) {
+    return aBounds.myMin.x <= aBounds.myMax.x && aBounds.myMin.y <= aBounds.myMax.y && aBounds.myMin.z <= aBounds.myMax.z;
+}
+
+void FitDdgiVolumeToSceneBounds( Vk_Renderer& aCore ) {
+    const Gfx_Bounds bounds = aCore.GetShadowCasterBounds();
+    if ( !SceneBoundsValid( bounds ) ) {
+        return;
+    }
+
+    const glm::vec3 center  = Gfx_BoundsCenter( bounds );
+    const glm::vec3 halfExt = ( bounds.myMax - bounds.myMin ) * 0.5f;
+    const glm::vec3 pad     = glm::max( halfExt * 0.1f, glm::vec3( 2.0f ) );
+
+    aCore.myLightingSettings.myDdgiVolumeCenter  = center;
+    aCore.myLightingSettings.myDdgiVolumeExtents = halfExt + pad;
+}
+
+void MaybeAutoFitDdgiVolume( Vk_Renderer& aCore, Vk_DeferredLightingState& aState ) {
+    // LASTING policy: one volume per loaded scene, fit to opaque AABB on load / DDGI enable.
+    // Saved user-tuning.json volume overrides apply until the next scene change or DDGI re-toggle.
+    if ( !aCore.myLightingSettings.myDdgiEnabled || !aCore.HasLoadedScene() ) {
+        return;
+    }
+
+    const std::string& scenePath    = aCore.GetLoadedSceneLogicalPath();
+    const bool         ddgiOn       = aCore.myLightingSettings.myDdgiEnabled;
+    const bool         sceneChanged = scenePath != aState.myDdgiFittedScenePath;
+    const bool         toggledOn    = ddgiOn && !aState.myDdgiPrevEnabled;
+    if ( !sceneChanged && !toggledOn ) {
+        return;
+    }
+
+    FitDdgiVolumeToSceneBounds( aCore );
+    aState.myDdgiFittedScenePath   = scenePath;
+    aState.myDdgiHistoryForceReset = true;
+    aState.myDdgiUpdateCursor      = 0u;
+    UtilLogger::Info( "DDGI", "Auto-fit probe volume to scene opaque AABB (center/extents updated)." );
 }
 
 bool CreateGfxPipelines( Vk_Renderer& aCore ) {
@@ -411,16 +454,25 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
     Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
     if ( !state.myInitialized || !aCore.myLightingSettings.myDdgiEnabled || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !state.myDdgiGfx.myPipeline
          || !state.myDdgiGfx.mySets[ aFrameIndex ] || !aCore.myGfxRhiDevice ) {
+        if ( !aCore.myLightingSettings.myDdgiEnabled ) {
+            state.myDdgiPrevEnabled = false;
+        }
         return;
     }
     if ( state.myDdgiTotalProbeCount == 0u ) {
         return;
     }
 
+    MaybeAutoFitDdgiVolume( aCore, state );
+
     Gfx_DdgiPass::ProbePush push{};
-    push.probeGrid           = glm::uvec4( state.myDdgiProbeCountX, state.myDdgiProbeCountY, state.myDdgiProbeCountZ, state.myDdgiTotalProbeCount );
-    const uint32_t budget    = std::max( 1u, std::min( aCore.myLightingSettings.myDdgiUpdateBudget, state.myDdgiTotalProbeCount ) );
-    push.updateInfo          = glm::uvec4( aCore.myFrameCtx.myFrameNumber, budget, state.myDdgiUpdateCursor, aCore.myLightingSettings.myDdgiStaggeredUpdate ? 1u : 0u );
+    push.probeGrid = glm::uvec4( state.myDdgiProbeCountX, state.myDdgiProbeCountY, state.myDdgiProbeCountZ, state.myDdgiTotalProbeCount );
+
+    const bool     forceFullUpdate = state.myDdgiHistoryForceReset || !state.myDdgiAtlasReadable;
+    const bool     useStagger      = aCore.myLightingSettings.myDdgiStaggeredUpdate && !forceFullUpdate;
+    const uint32_t budget =
+        forceFullUpdate ? state.myDdgiTotalProbeCount : std::max( 1u, std::min( aCore.myLightingSettings.myDdgiUpdateBudget, state.myDdgiTotalProbeCount ) );
+    push.updateInfo          = glm::uvec4( aCore.myFrameCtx.myFrameNumber, budget, forceFullUpdate ? 0u : state.myDdgiUpdateCursor, useStagger ? 1u : 0u );
     push.ambient             = glm::vec4( glm::vec3( aCore.myEnvironmentData.myAmbientColor ), aCore.myLightingSettings.myDdgiIntensity );
     const bool volumeChanged = glm::length( aCore.myLightingSettings.myDdgiVolumeCenter - state.myDdgiPrevVolumeCenter ) > 0.01f
                                || glm::length( aCore.myLightingSettings.myDdgiVolumeExtents - state.myDdgiPrevVolumeExtents ) > 0.01f;
@@ -434,7 +486,8 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
     const glm::vec3 volumeMax = aCore.myLightingSettings.myDdgiVolumeCenter + aCore.myLightingSettings.myDdgiVolumeExtents;
     push.volumeMin            = glm::vec4( volumeMin, 0.0f );
     push.volumeMax            = glm::vec4( volumeMax, 0.0f );
-    push.integrateParams      = glm::vec4( 16.0f, 25.0f, 3.0f, 0.12f );  // samples, maxDistance, distanceFalloff, minVisibility
+    const float volumeDiag    = glm::length( volumeMax - volumeMin );
+    push.integrateParams      = glm::vec4( 16.0f, std::max( 25.0f, volumeDiag * 0.12f ), 3.0f, 0.12f );  // samples, maxDistance, falloff, minVisibility
 
     Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
     if ( !frameCmd ) {
@@ -461,8 +514,9 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
     state.myDdgiPrevVolumeCenter  = aCore.myLightingSettings.myDdgiVolumeCenter;
     state.myDdgiPrevVolumeExtents = aCore.myLightingSettings.myDdgiVolumeExtents;
     state.myDdgiPrevCameraEye     = aCore.myPrimaryCamera.myEye;
+    state.myDdgiPrevEnabled       = true;
 
-    if ( aCore.myLightingSettings.myDdgiStaggeredUpdate ) {
+    if ( aCore.myLightingSettings.myDdgiStaggeredUpdate && !forceFullUpdate ) {
         state.myDdgiUpdateCursor = ( state.myDdgiUpdateCursor + budget ) % state.myDdgiTotalProbeCount;
     }
 }

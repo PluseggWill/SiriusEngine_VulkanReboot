@@ -5,6 +5,8 @@
 
 #include <glm/vec3.hpp>
 
+#include <string>
+
 #include "Vk_Types.h"
 
 struct VkCommandBuffer_T;
@@ -16,16 +18,18 @@ struct Vk_DeferredLightingState {
     Gfx_DdgiPass::PassState             myDdgiGfx{};
 
     // DDGI CPU policy / history (probe counts, volume tracking) — not GPU mirrors.
-    uint32_t  myDdgiProbeCountX     = 12u;
-    uint32_t  myDdgiProbeCountY     = 8u;
-    uint32_t  myDdgiProbeCountZ     = 12u;
-    uint32_t  myDdgiTotalProbeCount = 0u;
-    uint32_t  myDdgiUpdateCursor    = 0u;
-    bool      myDdgiAtlasReadable   = false;
-    glm::vec3 myDdgiPrevVolumeCenter{ 0.0f };
-    glm::vec3 myDdgiPrevVolumeExtents{ 0.0f };
-    glm::vec3 myDdgiPrevCameraEye{ 0.0f };
-    bool      myDdgiHistoryForceReset = true;
+    uint32_t    myDdgiProbeCountX     = 12u;
+    uint32_t    myDdgiProbeCountY     = 8u;
+    uint32_t    myDdgiProbeCountZ     = 12u;
+    uint32_t    myDdgiTotalProbeCount = 0u;
+    uint32_t    myDdgiUpdateCursor    = 0u;
+    bool        myDdgiAtlasReadable   = false;
+    glm::vec3   myDdgiPrevVolumeCenter{ 0.0f };
+    glm::vec3   myDdgiPrevVolumeExtents{ 0.0f };
+    glm::vec3   myDdgiPrevCameraEye{ 0.0f };
+    bool        myDdgiHistoryForceReset = true;
+    bool        myDdgiPrevEnabled       = false;
+    std::string myDdgiFittedScenePath{};
 
     bool myInitialized = false;
 };

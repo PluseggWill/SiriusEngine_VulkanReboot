@@ -27,6 +27,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -188,11 +189,11 @@ std::string CopyOrResizeDds( const fs::path& aSrc, const fs::path& aDstDir, cons
 
     // Build argv-style command. On Win32, if any arg is quoted, wrap the whole line in an extra
     // pair of quotes so cmd /C (via std::system) does not mis-parse the executable path.
-    std::string inner = QuoteArg( texconv ) + " -nologo -y -ft dds -f " + TexconvFormatFlag( format ) + " -w " + std::to_string( outW ) + " -h "
-                        + std::to_string( outH ) + " -m 0 -o " + QuoteArg( scratchDir ) + " -- " + QuoteArg( aSrc );
+    std::string inner = QuoteArg( texconv ) + " -nologo -y -ft dds -f " + TexconvFormatFlag( format ) + " -w " + std::to_string( outW ) + " -h " + std::to_string( outH )
+                        + " -m 0 -o " + QuoteArg( scratchDir ) + " -- " + QuoteArg( aSrc );
 #if defined( _WIN32 )
-    const bool needsWrap = inner.find( '"' ) != std::string::npos;
-    const std::string cmd = needsWrap ? ( "\"" + inner + "\"" ) : inner;
+    const bool        needsWrap = inner.find( '"' ) != std::string::npos;
+    const std::string cmd       = needsWrap ? ( "\"" + inner + "\"" ) : inner;
 #else
     const std::string cmd = inner;
 #endif
@@ -480,6 +481,26 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
         else if ( aMat->alpha_mode == cgltf_alpha_mode_mask ) {
             alphaMode = "mask";
             ++maskCount;
+        }
+        // HEURISTIC (content debt): ORCA Bistro foliage often stays glTF OPAQUE while DDS carries cutout.
+        // Prefer explicit alphaMode=mask in authored JSON when available; name match is a last-resort import aid.
+        else if ( aMat->name != nullptr ) {
+            std::string nameLower = aMat->name;
+            for ( char& c : nameLower ) {
+                c = static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) );
+            }
+            const bool exclude = nameLower.find( "trunk" ) != std::string::npos || nameLower.find( "glass" ) != std::string::npos
+                                 || nameLower.find( "metal" ) != std::string::npos || nameLower.find( "pavement" ) != std::string::npos
+                                 || nameLower.find( "cobble" ) != std::string::npos || nameLower.find( "pot" ) != std::string::npos;
+            const bool cutoutHint =
+                !exclude
+                && ( nameLower.find( "foliage" ) != std::string::npos || nameLower.find( "leaf" ) != std::string::npos || nameLower.find( "leaves" ) != std::string::npos
+                     || nameLower.find( "ivy" ) != std::string::npos || nameLower.find( "hedge" ) != std::string::npos || nameLower.find( "flower" ) != std::string::npos
+                     || ( nameLower.find( "plant" ) != std::string::npos && nameLower.find( "doublesided" ) != std::string::npos ) );
+            if ( cutoutHint ) {
+                alphaMode = "mask";
+                ++maskCount;
+            }
         }
 
         if ( texId.empty() && !scene[ "textures" ].empty() ) {

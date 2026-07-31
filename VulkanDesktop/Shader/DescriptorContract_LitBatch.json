@@ -10,7 +10,7 @@
           "binding": 0,
           "name": "CameraData",
           "descriptorType": "UNIFORM_BUFFER",
-          "stages": ["VERTEX"]
+          "stages": ["VERTEX", "FRAGMENT"]
         },
         {
           "binding": 1,

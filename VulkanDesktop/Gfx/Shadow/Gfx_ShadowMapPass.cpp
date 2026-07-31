@@ -1,5 +1,9 @@
 #include "Gfx_ShadowMapPass.h"
 
+#include "../Lighting/Gfx_LightingMath.h"
+
+#include <algorithm>
+
 namespace {
 
 struct ShadowPushConstants {
@@ -20,17 +24,29 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return false;
     }
 
+    const uint32_t cascadeCount = std::max( 1u, std::min( aDesc.myCascadeCount, kMaxCascades ) );
+    const uint32_t mapSize      = aDesc.myMapSize > 0u ? aDesc.myMapSize : kMapSizePreferred;
+
     Rhi::TextureDesc texDesc{};
-    texDesc.myWidth  = kMapSize;
-    texDesc.myHeight = kMapSize;
-    texDesc.myFormat = aDesc.myDepthFormat;
-    texDesc.myUsage  = Rhi_ImageUsage::DepthStencilAttachment | Rhi_ImageUsage::Sampled;
-    texDesc.myMemory = Rhi_MemoryUsage::GpuOnly;
-    aState.myDepth   = Rhi::DeviceCreateTexture( aDevice, texDesc );
+    texDesc.myWidth       = mapSize;
+    texDesc.myHeight      = mapSize;
+    texDesc.myArrayLayers = cascadeCount;
+    texDesc.myFormat      = aDesc.myDepthFormat;
+    texDesc.myUsage       = Rhi_ImageUsage::DepthStencilAttachment | Rhi_ImageUsage::Sampled;
+    texDesc.myMemory      = Rhi_MemoryUsage::GpuOnly;
+    aState.myDepth        = Rhi::DeviceCreateTexture( aDevice, texDesc );
     if ( !aState.myDepth ) {
+        if ( mapSize > kMapSizeFallback ) {
+            ResourcesInitDesc fallbackDesc = aDesc;
+            fallbackDesc.myMapSize         = kMapSizeFallback;
+            return CreateResources( aDevice, fallbackDesc, aState );
+        }
         DestroyResources( aDevice, aState );
         return false;
     }
+
+    aState.myMapSize      = mapSize;
+    aState.myCascadeCount = cascadeCount;
 
     Rhi::AttachmentDesc depthAttachment{};
     depthAttachment.myFormat        = aDesc.myDepthFormat;
@@ -52,17 +68,25 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return false;
     }
 
-    const Rhi_Texture    fbAttachments[] = { aState.myDepth };
-    Rhi::FramebufferDesc fbDesc{};
-    fbDesc.myRenderPass      = aState.myRenderPass;
-    fbDesc.myAttachments     = fbAttachments;
-    fbDesc.myAttachmentCount = 1;
-    fbDesc.myWidth           = kMapSize;
-    fbDesc.myHeight          = kMapSize;
-    aState.myFramebuffer     = Rhi::DeviceCreateFramebuffer( aDevice, fbDesc );
-    if ( !aState.myFramebuffer ) {
-        DestroyResources( aDevice, aState );
-        return false;
+    for ( uint32_t layer = 0; layer < cascadeCount; ++layer ) {
+        aState.myCascadeLayerViews[ layer ] = Rhi::DeviceCreateTextureArrayLayerView( aDevice, aState.myDepth, layer );
+        if ( !aState.myCascadeLayerViews[ layer ] ) {
+            DestroyResources( aDevice, aState );
+            return false;
+        }
+
+        const Rhi_Texture    fbAttachments[] = { aState.myCascadeLayerViews[ layer ] };
+        Rhi::FramebufferDesc fbDesc{};
+        fbDesc.myRenderPass            = aState.myRenderPass;
+        fbDesc.myAttachments           = fbAttachments;
+        fbDesc.myAttachmentCount       = 1;
+        fbDesc.myWidth                 = mapSize;
+        fbDesc.myHeight                = mapSize;
+        aState.myFramebuffers[ layer ] = Rhi::DeviceCreateFramebuffer( aDevice, fbDesc );
+        if ( !aState.myFramebuffers[ layer ] ) {
+            DestroyResources( aDevice, aState );
+            return false;
+        }
     }
 
     Rhi::PushConstantRangeDesc push{};
@@ -157,8 +181,13 @@ void DestroyResources( Rhi_Device& aDevice, PassState& aState ) {
     if ( aState.myDepthReadSampler ) {
         Rhi::DeviceDestroySampler( aDevice, aState.myDepthReadSampler );
     }
-    if ( aState.myFramebuffer ) {
-        Rhi::DeviceDestroyFramebuffer( aDevice, aState.myFramebuffer );
+    for ( uint32_t i = 0; i < kMaxCascades; ++i ) {
+        if ( aState.myFramebuffers[ i ] ) {
+            Rhi::DeviceDestroyFramebuffer( aDevice, aState.myFramebuffers[ i ] );
+        }
+        if ( aState.myCascadeLayerViews[ i ] ) {
+            Rhi::DeviceDestroyTexture( aDevice, aState.myCascadeLayerViews[ i ] );
+        }
     }
     if ( aState.myRenderPass ) {
         Rhi::DeviceDestroyRenderPass( aDevice, aState.myRenderPass );
@@ -179,24 +208,35 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
     Rhi::RenderPassBeginInfo begin{};
     begin.myRenderPass  = aGpu.myRenderPass;
     begin.myFramebuffer = aGpu.myFramebuffer;
-    begin.myWidth       = kMapSize;
-    begin.myHeight      = kMapSize;
     begin.myClears      = &clear;
     begin.myClearCount  = 1;
 
+    const uint32_t mapSize = aInput.myMapSize > 0u ? aInput.myMapSize : kMapSizePreferred;
+    begin.myWidth          = mapSize;
+    begin.myHeight         = mapSize;
+
     if ( aInput.myDebugLabels ) {
-        Rhi::CommandListBeginDebugLabel( aCmd, "Pass=ShadowMap" );
+        if ( aInput.myCascadeDebugName != nullptr ) {
+            Rhi::CommandListBeginDebugLabel( aCmd, aInput.myCascadeDebugName );
+        }
+        else {
+            Rhi::CommandListBeginDebugLabel( aCmd, "Pass=ShadowMap" );
+        }
     }
 
     Rhi::CommandListBeginRenderPass( aCmd, begin );
     Rhi::CommandListBindPipeline( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myPipeline );
-    Rhi::CommandListSetViewport( aCmd, Rhi::Viewport{ 0.f, 0.f, static_cast< float >( kMapSize ), static_cast< float >( kMapSize ), 0.f, 1.f } );
-    Rhi::CommandListSetScissor( aCmd, Rhi::Scissor{ 0, 0, kMapSize, kMapSize } );
+    Rhi::CommandListSetViewport( aCmd, Rhi::Viewport{ 0.f, 0.f, static_cast< float >( mapSize ), static_cast< float >( mapSize ), 0.f, 1.f } );
+    Rhi::CommandListSetScissor( aCmd, Rhi::Scissor{ 0, 0, mapSize, mapSize } );
     Rhi::CommandListSetDepthBias( aCmd, aInput.myDepthBiasConstant, 0.0f, aInput.myDepthBiasSlope );
     Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( aInput.myLightViewProj ), &aInput.myLightViewProj );
 
     for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
         const DrawItem& draw = aInput.myDraws[ i ];
+        // Per-draw light-clip cull: cheap reject only; far cascades still keep most outdoor casters.
+        if ( draw.myHasWorldBounds && !Gfx_LightingMath::Gfx_BoundsOverlapsLightClip( aInput.myLightViewProj, draw.myWorldBounds ) ) {
+            continue;
+        }
         Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
         Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
         Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );

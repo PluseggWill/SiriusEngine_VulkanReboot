@@ -4,9 +4,9 @@
 struct Gpu_PostSettings {
     float myExposure         = 1.2f;
     bool  myTaaEnabled       = false;
-    float myTaaBlend         = 0.875f;  // history weight; lower = sharper / more responsive
-    float myTaaVarianceGamma = 1.25f;   // YCoCg variance clip gamma
-    float myTaaSharpen       = 0.35f;   // post-resolve unsharp amount
+    float myTaaBlend         = 0.93f;   // history weight; higher = more stable / more ghosting
+    float myTaaVarianceGamma = 1.5f;    // YCoCg variance clip gamma (widens further at rest in shader)
+    float myTaaSharpen       = 0.1f;    // post-resolve unsharp; zeroed when static (avoids Halton shimmer)
     bool  myTonemapEnabled   = true;
     bool  myBloomEnabled     = false;
     float myBloomThreshold   = 1.0f;

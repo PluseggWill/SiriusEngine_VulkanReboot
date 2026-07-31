@@ -336,9 +336,66 @@ void TestSunElevationShadowGate() {
     Gfx_LightingSettings settings{};
     settings.myShadowsEnabled         = true;
     settings.myIblEnabled             = true;
-    const Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( settings, glm::mat4( 1.0f ), 0.0f, belowSun, 2048u );
+    const Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( settings, { glm::mat4( 1.0f ) }, glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f ), 0.0f, belowSun, 2048u );
     Expect( globals.myShadowParams.z == 0.0f, "below-horizon sun clears shadow compare flag" );
     Expect( globals.myShadowParams.w > 0.0f, "shadow PCF texel stride uploaded" );
+    Expect( globals.myCascadeSplits.w == 1.0f, "default cascade count uploaded" );
+    Expect( sizeof( Gpu_LightingGlobals ) == 304u, "Gpu_LightingGlobals std140 size" );
+}
+
+void TestCsmSetup() {
+    const glm::vec3 defaultSun = Gfx_LightingMath::Gfx_DefaultSunDirectionTowardLight();
+
+    Gfx_Bounds scene{};
+    scene.myMin = glm::vec3( -8.0f, -4.0f, 0.0f );
+    scene.myMax = glm::vec3( 8.0f, 4.0f, 6.0f );
+
+    Gfx_LightingMath::Gfx_CsmParams params{};
+    params.myCascadeCount = 4u;
+    params.mySplitLambda  = 0.65f;
+    params.myNearPlane    = 0.1f;
+    params.myFarPlane     = 80.0f;
+    params.myAspect       = 16.0f / 9.0f;
+    params.myFovDegrees   = 60.0f;
+
+    const glm::vec3 eye    = glm::vec3( 0.0f, -12.0f, 2.5f );
+    const glm::vec3 center = glm::vec3( 0.0f, 0.0f, 2.0f );
+    const glm::vec3 up     = glm::vec3( 0.0f, 0.0f, 1.0f );
+    const glm::mat4 view   = glm::lookAt( eye, center, up );
+
+    const Gfx_LightingMath::Gfx_CsmSetup setup = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, eye, view, params, 2048u );
+
+    Expect( setup.myCascadeSplits.w == 4.0f, "CSM setup reports 4 cascades" );
+    Expect( setup.myCascadeSplits.x > params.myNearPlane && setup.myCascadeSplits.x < params.myFarPlane, "CSM split0 in (near,far)" );
+    Expect( setup.myCascadeSplits.y > setup.myCascadeSplits.x, "CSM splits monotonic" );
+    Expect( setup.myCascadeSplits.z > setup.myCascadeSplits.y, "CSM splits monotonic z" );
+
+    for ( uint32_t i = 0; i < 4u; ++i ) {
+        Expect( setup.myLightViewProj[ i ] != glm::mat4( 0.0f ), "CSM cascade matrix non-zero" );
+    }
+
+    params.myCascadeCount                       = 1u;
+    const Gfx_LightingMath::Gfx_CsmSetup single = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, eye, view, params, 2048u );
+    Expect( single.myCascadeSplits.w == 1.0f, "single-cascade path valid" );
+    Expect( single.myLightViewProj[ 0 ] != glm::mat4( 0.0f ), "single cascade matrix set" );
+
+    params.myCascadeCount                     = 2u;
+    const Gfx_LightingMath::Gfx_CsmSetup dual = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, eye, view, params, 1024u );
+    Expect( dual.myCascadeSplits.w == 2.0f, "dual-cascade reports count 2" );
+    Expect( dual.myCascadeSplits.x > params.myNearPlane && dual.myCascadeSplits.x < params.myFarPlane, "dual split0 in (near,far)" );
+    Expect( dual.myLightViewProj[ 0 ] != glm::mat4( 0.0f ) && dual.myLightViewProj[ 1 ] != glm::mat4( 0.0f ), "dual cascade matrices set" );
+
+    // OpenGL RH perspective lens extract (camera uses GLM perspective + Y flip only).
+    glm::mat4 proj = glm::perspective( glm::radians( 70.0f ), 16.0f / 9.0f, 0.1f, 256.0f );
+    proj[ 1 ][ 1 ] *= -1.0f;
+    float nearP  = 0.0f;
+    float farP   = 0.0f;
+    float fovD   = 0.0f;
+    float aspect = 0.0f;
+    Gfx_LightingMath::Gfx_ExtractPerspectiveLensFromProj( proj, nearP, farP, fovD, aspect );
+    Expect( std::abs( nearP - 0.1f ) < 0.02f, "lens extract near ~0.1" );
+    Expect( std::abs( farP - 256.0f ) < 2.0f, "lens extract far ~256" );
+    Expect( farP > nearP, "lens extract far > near" );
 }
 
 void TestEntityGpuRecordSync() {
@@ -861,6 +918,7 @@ int main() {
     TestVulkanViewportClipZContract();
     TestDirectionalShadowSetupForSmallScene();
     TestSunElevationShadowGate();
+    TestCsmSetup();
     TestEntityGpuRecordSync();
     TestEntityIndirectSlot();
     TestCpuGpuCullParityDemoViews();

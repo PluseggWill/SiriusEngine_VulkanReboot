@@ -19,6 +19,9 @@ struct Vk_TemporalState {
     uint32_t  myHaltonIndex = 0u;
     glm::vec2 myJitterNdc{ 0.0f };
     glm::vec2 myJitterPixel{ 0.0f };
+    // Previous frame's jitter in pixels (updated end-of-frame with myPrevViewProj). TAA subtracts
+    // (curr - prev) from GBuffer MV so static-camera classify ignores Halton shimmer.
+    glm::vec2 myPrevJitterPixel{ 0.0f };
     // Default off: jitter alone looks like camera shake. TAA path force-enables jitter in PrepareViews.
     bool      myJitterEnabled           = false;
     bool      myHistoryValid            = false;

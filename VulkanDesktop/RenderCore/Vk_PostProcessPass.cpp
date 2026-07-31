@@ -398,6 +398,9 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
     input.myPush.historyValid  = ( aCore.myTemporalState.myHistoryValid && gfx.myTaaHistoryReady ) ? 1.0f : 0.0f;
     input.myPush.varianceGamma = post.myTaaVarianceGamma;
     input.myPush.sharpen       = post.myTaaSharpen;
+    // Unjittered motion for TAA static path: GBuffer MV = camera/object motion + (J_curr - J_prev).
+    input.myPush.jitterDeltaPxX = aCore.myTemporalState.myJitterPixel.x - aCore.myTemporalState.myPrevJitterPixel.x;
+    input.myPush.jitterDeltaPxY = aCore.myTemporalState.myJitterPixel.y - aCore.myTemporalState.myPrevJitterPixel.y;
     input.mySceneLayout        = &sceneLayout;
     input.myResolvedLayout     = &resolvedLayout;
     input.myHistoryReadLayout  = &histReadLayout;

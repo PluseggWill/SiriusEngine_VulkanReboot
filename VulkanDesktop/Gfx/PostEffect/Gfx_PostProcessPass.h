@@ -27,8 +27,13 @@ struct TaaPush {
     float historyValid  = 0.0f;
     float varianceGamma = 0.0f;
     float sharpen       = 0.0f;
+    // currJitterPx - prevJitterPx. GBuffer MV includes Halton frame delta; subtract for static classify.
+    float jitterDeltaPxX = 0.0f;
+    float jitterDeltaPxY = 0.0f;
+    float _pad0         = 0.0f;
+    float _pad1         = 0.0f;
 };
-static_assert( sizeof( TaaPush ) == 16, "TaaPush must match TaaResolve.comp" );
+static_assert( sizeof( TaaPush ) == 32, "TaaPush must match TaaResolve.comp" );
 
 struct BloomGpu {
     Rhi_Pipeline       myThresholdPipeline{};

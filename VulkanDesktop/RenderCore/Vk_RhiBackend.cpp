@@ -24,11 +24,12 @@ struct BufferRecord {
 
 struct TextureRecord {
     Vk_AllocatedImage myAlloc{};
-    VkImageView       myView      = VK_NULL_HANDLE;
-    VkFormat          myFormat    = VK_FORMAT_UNDEFINED;
-    uint32_t          myMipLevels = 1;
-    bool              myOwned     = true;  // owns image (+ view when owned create)
-    bool              myOwnsView  = true;  // destroy view on DeviceDestroyTexture
+    VkImageView       myView        = VK_NULL_HANDLE;
+    VkFormat          myFormat      = VK_FORMAT_UNDEFINED;
+    uint32_t          myMipLevels   = 1;
+    uint32_t          myArrayLayers = 1;
+    bool              myOwned       = true;  // owns image (+ view when owned create)
+    bool              myOwnsView    = true;  // destroy view on DeviceDestroyTexture
 };
 
 struct DeviceImpl;
@@ -931,17 +932,18 @@ Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc )
     }
 
     TextureRecord record{};
-    record.myFormat    = format;
-    record.myMipLevels = aDesc.myMipLevels == 0 ? 1u : aDesc.myMipLevels;
+    record.myFormat      = format;
+    record.myMipLevels   = aDesc.myMipLevels == 0 ? 1u : aDesc.myMipLevels;
+    record.myArrayLayers = aDesc.myArrayLayers == 0 ? 1u : aDesc.myArrayLayers;
     VkExtent2D extent{ aDesc.myWidth, aDesc.myHeight };
     impl->myVk->CreateImage( extent, format, VK_IMAGE_TILING_OPTIMAL, ToVkImageUsage( aDesc.myUsage ), ToVmaMemory( aDesc.myMemory ), record.myMipLevels,
-                             VK_SAMPLE_COUNT_1_BIT, record.myAlloc );
+                             VK_SAMPLE_COUNT_1_BIT, record.myAlloc, record.myArrayLayers );
     if ( record.myAlloc.myImage == VK_NULL_HANDLE ) {
         return {};
     }
 
     const VkImageAspectFlags aspect = IsDepthVkFormat( format ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    record.myView                   = impl->myVk->CreateImageView( record.myAlloc.myImage, format, aspect, record.myMipLevels );
+    record.myView                   = impl->myVk->myResourceContext.CreateArrayImageView( record.myAlloc.myImage, format, aspect, record.myMipLevels, record.myArrayLayers );
     if ( record.myView == VK_NULL_HANDLE ) {
         vmaDestroyImage( impl->myVk->myDeviceCtx.myAllocator, record.myAlloc.myImage, record.myAlloc.myAllocation );
         return {};
@@ -1717,13 +1719,13 @@ Rhi_Texture DeviceCreateTextureMipView( Rhi_Device& aDevice, Rhi_Texture aParent
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image                           = parentIt->second.myAlloc.myImage;
-    viewInfo.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.viewType                        = parentIt->second.myArrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format                          = parentIt->second.myFormat;
     viewInfo.subresourceRange.aspectMask     = IsDepthVkFormat( parentIt->second.myFormat ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     viewInfo.subresourceRange.baseMipLevel   = aBaseMip;
     viewInfo.subresourceRange.levelCount     = 1;
     viewInfo.subresourceRange.baseArrayLayer = 0;
-    viewInfo.subresourceRange.layerCount     = 1;
+    viewInfo.subresourceRange.layerCount     = parentIt->second.myArrayLayers;
     VkImageView view                         = VK_NULL_HANDLE;
     if ( vkCreateImageView( impl->myVk->myDeviceCtx.myDevice, &viewInfo, nullptr, &view ) != VK_SUCCESS ) {
         return {};
@@ -1734,6 +1736,41 @@ Rhi_Texture DeviceCreateTextureMipView( Rhi_Device& aDevice, Rhi_Texture aParent
     record.myView               = view;
     record.myFormat             = parentIt->second.myFormat;
     record.myMipLevels          = 1;
+    record.myArrayLayers        = parentIt->second.myArrayLayers;
+    record.myOwned              = false;
+    record.myOwnsView           = true;
+    const uint64_t id           = impl->myNextResourceId++;
+    impl->myTextures[ id ]      = record;
+    Rhi_Texture out;
+    out.myId = id;
+    return out;
+}
+
+Rhi_Texture DeviceCreateTextureArrayLayerView( Rhi_Device& aDevice, Rhi_Texture aParent, uint32_t aArrayLayer ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( !HasLogicalDevice( impl ) || !aParent ) {
+        return {};
+    }
+    auto parentIt = impl->myTextures.find( aParent.myId );
+    if ( parentIt == impl->myTextures.end() || parentIt->second.myAlloc.myImage == VK_NULL_HANDLE ) {
+        return {};
+    }
+    if ( aArrayLayer >= parentIt->second.myArrayLayers ) {
+        return {};
+    }
+    VkImageView view = impl->myVk->myResourceContext.CreateArrayLayerImageView(
+        parentIt->second.myAlloc.myImage, parentIt->second.myFormat, IsDepthVkFormat( parentIt->second.myFormat ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+        parentIt->second.myMipLevels, aArrayLayer );
+    if ( view == VK_NULL_HANDLE ) {
+        return {};
+    }
+    TextureRecord record{};
+    record.myAlloc              = parentIt->second.myAlloc;
+    record.myAlloc.myAllocation = VK_NULL_HANDLE;
+    record.myView               = view;
+    record.myFormat             = parentIt->second.myFormat;
+    record.myMipLevels          = parentIt->second.myMipLevels;
+    record.myArrayLayers        = 1;
     record.myOwned              = false;
     record.myOwnsView           = true;
     const uint64_t id           = impl->myNextResourceId++;

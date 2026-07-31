@@ -219,6 +219,8 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     input.myPush.screenSize       = glm::vec2( static_cast< float >( extent.width ), static_cast< float >( extent.height ) );
     input.myPush.historyValid     = ( aCore.myTemporalState.myHistoryValid && state.myHistoryReady ) ? 1.0f : 0.0f;
     input.myPush.depthRejectSigma = aCore.myLightingSettings.mySsrHistoryDepthReject;
+    input.myPush.gates            = glm::vec4( aCore.myLightingSettings.mySsrEdgeFadeMargin, aCore.myLightingSettings.mySsrRoughnessFadeStart,
+                                               aCore.myLightingSettings.mySsrDielectricScale, aCore.myLightingSettings.mySsrMinConfidence );
 
     Gfx_SsrPass::RecordTrace( frameCmd.Get(), gpu, input );
 

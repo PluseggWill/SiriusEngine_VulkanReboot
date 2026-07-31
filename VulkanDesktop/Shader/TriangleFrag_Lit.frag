@@ -2,6 +2,15 @@
 
 #include "PbrDirect.glsl"
 #include "PbrIbl.glsl"
+
+layout(set = 0, binding = 0) uniform CameraData {
+    mat4 view;
+    mat4 proj;
+    mat4 currViewProj;
+    mat4 prevViewProj;
+    vec4 temporalJitterAndFlags;
+} cameraData;
+
 #include "LightingBindings.glsl"
 
 layout(set = 0, binding = 1) uniform EnvironmentData {
@@ -35,6 +44,11 @@ const uint kDebugViewDepth = 1u;
 const uint kDebugViewWorldNormal = 2u;
 const uint kDebugViewShadowMap = 3u;
 
+vec3 cameraForwardWorld()
+{
+    return normalize((inverse(cameraData.view) * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
+}
+
 vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, vec3 aWorldPos)
 {
     const uint viewMode = uint(envData.fogDistances.w + 0.5);
@@ -45,7 +59,7 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, vec3 aWorldPos)
         return vec4(normalize(aWorldNormal) * 0.5 + 0.5, 1.0);
     }
     if (viewMode == kDebugViewShadowMap) {
-        const float visibility = Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, aWorldPos, lightingGlobals.shadowParams);
+        const float visibility = Pbr_SceneSunShadow(aWorldPos, envData.viewWorldPos.xyz, cameraForwardWorld());
         return vec4(vec3(visibility), 1.0);
     }
     return aLitColor;
@@ -54,30 +68,30 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, vec3 aWorldPos)
 void main()
 {
     const float textureBlend = clamp(envData.fogDistances.z, 0.0, 1.0);
-    const vec3 texAlbedo = texture(texSampler, inTexCoord).rgb;
-    const vec3 albedo = mix(inColor, texAlbedo, textureBlend) * material.baseColorFactor.rgb;
+    const vec4 texSample = texture(texSampler, inTexCoord);
+    const vec3 albedo = mix(inColor, texSample.rgb, textureBlend) * material.baseColorFactor.rgb;
+    const float opacity = texSample.a * material.alpha * material.baseColorFactor.a;
+    if (material.alphaMode == kAlphaModeMask && opacity < 0.5) {
+        discard;
+    }
+#ifdef ALPHA_CLIP
+    if (opacity < 0.5) {
+        discard;
+    }
+#endif
 
     const vec3 N = normalize(inWorldNormal);
     const vec3 V = normalize(envData.viewWorldPos.xyz - inWorldPos);
     const vec2 mr = Pbr_ClampMetallicRoughness(material.metallic, material.roughness);
 
     vec3 specularIbl;
-    vec3 color = Pbr_EvalSceneAmbient(N, V, albedo, mr.x, mr.y, envData.ambientColor.rgb, inWorldPos, specularIbl);
+    const vec3 camForward = cameraForwardWorld();
+    vec3 color = Pbr_EvalSceneAmbient(N, V, albedo, mr.x, mr.y, envData.ambientColor.rgb, inWorldPos, envData.viewWorldPos.xyz, camForward, specularIbl);
     color += specularIbl;  // specular IBL not AO-attenuated (environment-wide reflections)
 
-    const vec3 sunRadiance = Pbr_EvalSceneSunRadiance(inWorldPos, envData.sunlightColor.rgb * envData.sunlightColor.a);
+    const vec3 sunRadiance = Pbr_EvalSceneSunRadiance(inWorldPos, envData.sunlightColor.rgb * envData.sunlightColor.a, envData.viewWorldPos.xyz, camForward);
     color += Pbr_EvalDirect(N, V, normalize(envData.sunlightDirection.xyz), albedo, mr.x, mr.y, sunRadiance);
 
-    outColor = vec4(color, clamp(material.alpha, 0.0, 1.0));
-
-    if (material.alphaMode == kAlphaModeMask && outColor.a < 0.5) {
-        discard;
-    }
-#ifdef ALPHA_CLIP
-    if (outColor.a < 0.5) {
-        discard;
-    }
-#endif
-
+    outColor = vec4(color, clamp(opacity, 0.0, 1.0));
     outColor = applyDebugView(outColor, N, inWorldPos);
 }

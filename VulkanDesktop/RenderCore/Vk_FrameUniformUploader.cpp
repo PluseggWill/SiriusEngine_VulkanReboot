@@ -9,10 +9,30 @@
 #include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 
 #include "../Gfx/Lighting/Gfx_LightingMath.h"
+#include "../Gfx/Shadow/Gfx_ShadowMapPass.h"
 
 #include <cstring>
 
 #include <glm/glm.hpp>
+
+namespace {
+
+Gfx_LightingMath::Gfx_CsmParams BuildCsmParams( const Vk_Renderer& aCore ) {
+    Gfx_LightingMath::Gfx_CsmParams params{};
+    params.myCascadeCount = std::clamp( aCore.myLightingSettings.myCascadeCount, 1u, Gfx_ShadowMapPass::kMaxCascades );
+    // Match shadow depth array layers (ImGui count can exceed resources until recreate exists).
+    if ( aCore.myShadowMapState.myInitialized && aCore.myShadowMapState.myGfx.myCascadeCount > 0u ) {
+        params.myCascadeCount = std::min( params.myCascadeCount, aCore.myShadowMapState.myGfx.myCascadeCount );
+    }
+    params.mySplitLambda = aCore.myLightingSettings.myCascadeSplitLambda;
+    params.myNearPlane   = std::max( 0.01f, aCore.myPrimaryCamera.myNear );
+    params.myFarPlane    = std::max( params.myNearPlane + 0.01f, aCore.myPrimaryCamera.myFar );
+    params.myFovDegrees  = std::max( 1.0f, aCore.myPrimaryCamera.myFov );
+    params.myAspect      = std::max( 1e-4f, aCore.myPrimaryCamera.myAspect );
+    return params;
+}
+
+}  // namespace
 
 void Vk_FrameUniformUploader::UpdateForView( const Vk_Renderer& aCore, uint32_t aCurrentFrame, uint32_t aViewIndex, const Vk_ActiveRenderView& aView ) {
 
@@ -54,8 +74,6 @@ void Vk_FrameUniformUploader::UpdateEnvironment( const Vk_Renderer& aCore, uint3
         env.mySunlightDirection = glm::vec4( glm::normalize( sunDir ), 0.0f );
     }
 
-    // Env eye follows primary fly camera (not per-view scene cameras).
-
     env.myViewWorldPos = glm::vec4( aCore.myPrimaryCamera.myEye, 1.0f );
 
     char* mapGpuEnvData = nullptr;
@@ -69,13 +87,14 @@ void Vk_FrameUniformUploader::UpdateEnvironment( const Vk_Renderer& aCore, uint3
     vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myEnvDataBuffer.myAllocation );
 }
 
-void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const glm::mat4& aLightViewProj ) {
+void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const Gfx_LightingMath::Gfx_CsmSetup& aCsmSetup ) {
 
     const float prefilterMaxMip = aCore.myIblResourcesState.myInitialized ? aCore.myIblResourcesState.myPrefilterMaxMipLevel : 0.0f;
 
     const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
 
-    Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( aCore.myLightingSettings, aLightViewProj, prefilterMaxMip, sunDir, Vk_ShadowMapState::kMapSize );
+    Gpu_LightingGlobals globals =
+        Gfx_BuildLightingGlobals( aCore.myLightingSettings, aCsmSetup.myLightViewProj, aCsmSetup.myCascadeSplits, prefilterMaxMip, sunDir, aCsmSetup.myMapSize );
 
     char* mapData = nullptr;
 
@@ -94,8 +113,9 @@ void Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( const Vk_Renderer&
 
     const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
 
-    const Gfx_LightingMath::Gfx_DirectionalShadowSetup shadowSetup =
-        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Vk_ShadowMapState::kMapSize );
+    const auto csmParams = BuildCsmParams( aCore );
+    const auto csmSetup  = Gfx_LightingMath::Gfx_ComputeCsmSetup( sunDir, sceneBounds, aCore.myPrimaryCamera.myEye, aCore.myPrimaryCamera.myView, csmParams,
+                                                                  aCore.myShadowMapState.myMapSizeActual );
 
-    UpdateLightingGlobals( aCore, aCurrentFrame, shadowSetup.myLightViewProj );
+    UpdateLightingGlobals( aCore, aCurrentFrame, csmSetup );
 }

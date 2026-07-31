@@ -6,17 +6,20 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(push_constant) uniform PushConstants {
-    vec4 params; // x = raw AO valid (SSAO pass ran), y = unused, z = unused, w = unused
+    vec4 params;           // x = raw AO valid (SSAO pass ran)
+    vec4 cameraEye;        // xyz = world eye
+    vec4 cameraForward;    // xyz = world forward (-view Z)
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D gbufferDepth;
 layout(set = 0, binding = 1) uniform sampler2D gbufferWorldPosition;
 layout(set = 0, binding = 2) uniform sampler2D rawAo;
-layout(set = 0, binding = 3) uniform sampler2DShadow shadowMap;
+layout(set = 0, binding = 3) uniform sampler2DArrayShadow shadowMap;
 layout(set = 0, binding = 4) uniform LightingGlobals {
-    mat4 lightViewProj;
+    mat4 lightViewProj[4];
     vec4 shadowParams;
     vec4 iblParams;
+    vec4 cascadeSplits;
 } lightingGlobals;
 layout(set = 0, binding = 5, rg8) uniform writeonly image2D softOut;
 
@@ -38,7 +41,8 @@ void main() {
     float shadow = 1.0;
     if (depth < 0.999) {
         const vec3 worldPos = texture(gbufferWorldPosition, uv).rgb;
-        shadow = Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams);
+        shadow = Pbr_ShadowVisibilityArray(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams, lightingGlobals.cascadeSplits,
+                                           pc.cameraEye.xyz, pc.cameraForward.xyz);
     }
 
     imageStore(softOut, pix, vec4(ao, shadow, 0.0, 0.0));

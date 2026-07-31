@@ -36,12 +36,13 @@ struct BufferDesc {
 void                     DeviceDestroyBuffer( Rhi_Device& aDevice, Rhi_Buffer& aBuffer );
 
 struct TextureDesc {
-    uint32_t        myWidth     = 1;
-    uint32_t        myHeight    = 1;
-    uint32_t        myMipLevels = 1;
-    Rhi_Format      myFormat    = Rhi_Format::RGBA8_Unorm;
-    Rhi_ImageUsage  myUsage     = Rhi_ImageUsage::Sampled;
-    Rhi_MemoryUsage myMemory    = Rhi_MemoryUsage::GpuOnly;
+    uint32_t        myWidth       = 1;
+    uint32_t        myHeight      = 1;
+    uint32_t        myMipLevels   = 1;
+    uint32_t        myArrayLayers = 1;
+    Rhi_Format      myFormat      = Rhi_Format::RGBA8_Unorm;
+    Rhi_ImageUsage  myUsage       = Rhi_ImageUsage::Sampled;
+    Rhi_MemoryUsage myMemory      = Rhi_MemoryUsage::GpuOnly;
 };
 
 [[nodiscard]] Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc );
@@ -187,6 +188,9 @@ struct GraphicsPipelineDesc {
 
 // Single-mip view of an existing texture (owns the view; does not own the image).
 [[nodiscard]] Rhi_Texture DeviceCreateTextureMipView( Rhi_Device& aDevice, Rhi_Texture aParent, uint32_t aBaseMip );
+
+// Single array layer (2D) view for layered attachments (e.g. CSM cascade framebuffer).
+[[nodiscard]] Rhi_Texture DeviceCreateTextureArrayLayerView( Rhi_Device& aDevice, Rhi_Texture aParent, uint32_t aArrayLayer );
 
 struct DescriptorImageWrite {
     Rhi_DescriptorSet  mySet{};

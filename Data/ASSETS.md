@@ -130,8 +130,9 @@ VulkanDesktop.exe --scene Data/Scenes/sponza.json --config Config/engine.sponza.
 
 | File | Purpose |
 |------|---------|
-| `Data/Scenes/sponza.json` | **Default** indoor lighting benchmark (McGuire Sponza; vendored) |
-| `Data/Scenes/stress.json` | Valley test scene (cull / LOD / batch; CI smoke) |
+| `Data/Scenes/bistro.json` | **Local default dogfood** (ORCA Bistro; generated locally, not in git) |
+| `Data/Scenes/sponza.json` | Indoor lighting benchmark (McGuire Sponza; vendored); **Verify-Smoke** |
+| `Data/Scenes/stress.json` | Valley test scene (cull / LOD / batch; CI soft smoke) |
 | `Data/Scenes/demo.json` | Stage 1 forward golden baseline |
 | `Data/Scenes/smoke.json` | Minimal load (optional) |
 

@@ -41,12 +41,19 @@ layout(location = 1) out vec4 outNormalRoughness;
 layout(location = 2) out vec4 outWorldPosition;
 layout(location = 3) out vec2 outMotionVector;
 
+const uint kAlphaModeMask = 1u;
+
 void main()
 {
     const float textureBlend = clamp(envData.fogDistances.z, 0.0, 1.0);
     const GpuMaterialEntry mat = materials.entries[inMaterialIndex];
-    const vec3 texAlbedo = texture(nonuniformEXT(u_Textures[mat.textureIndex]), inTexCoord).rgb;
-    const vec3 albedo = mix(inColor, texAlbedo, textureBlend) * mat.baseColorFactor.rgb;
+    const vec4 texSample = texture(nonuniformEXT(u_Textures[mat.textureIndex]), inTexCoord);
+    const vec3 albedo = mix(inColor, texSample.rgb, textureBlend) * mat.baseColorFactor.rgb;
+    // Cutout: see GBuffer.frag — MASK + texture A; ShadowMap still lacks alpha discard.
+    const float opacity = texSample.a * mat.alpha * mat.baseColorFactor.a;
+    if (mat.alphaMode == kAlphaModeMask && opacity < 0.5) {
+        discard;
+    }
 
     const vec3 N = normalize(inWorldNormal);
     const vec2 mr = Pbr_ClampMetallicRoughness(mat.metallic, mat.roughness);

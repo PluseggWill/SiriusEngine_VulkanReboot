@@ -180,8 +180,22 @@ void UtilLightingPanel::BuildSunContents( Gpu_EnvironmentData& anEnvironment, bo
 void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingSettings ) {
     ImGui::Checkbox( "Shadows enabled", &aLightingSettings.myShadowsEnabled );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Directional shadow map (2048). Auto-disabled when sun is below horizon (Z-up)." );
+        ImGui::SetTooltip( "Directional CSM (default 2 cascades @ 1024^2/layer). Auto-disabled when sun is below horizon (Z-up)." );
     }
+
+    int cascadeCount = static_cast< int >( aLightingSettings.myCascadeCount );
+    if ( ImGui::SliderInt( "CSM cascades", &cascadeCount, 1, 4 ) ) {
+        aLightingSettings.myCascadeCount = static_cast< uint32_t >( cascadeCount );
+    }
+    ImGui::SliderFloat( "CSM split lambda", &aLightingSettings.myCascadeSplitLambda, 0.0f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Practical split blend: 0=uniform, 1=logarithmic (default 0.65)." );
+    }
+    ImGui::SliderFloat( "CSM debug tint", &aLightingSettings.myCascadeDebugTint, 0.0f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Deferred shadow debug view: tint by cascade index." );
+    }
+
     ImGui::Checkbox( "IBL enabled", &aLightingSettings.myIblEnabled );
     ImGui::SliderFloat( "IBL intensity", &aLightingSettings.myIblIntensity, 0.f, 3.f );
     if ( ImGui::IsItemHovered() ) {
@@ -202,15 +216,34 @@ void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingS
         ImGui::SetTooltip( "Hi-Z screen-space reflections blended over distant prefilter IBL (Frostbite reflection stack v0)." );
     }
     ImGui::SliderFloat( "SSR max roughness", &aLightingSettings.mySsrMaxRoughness, 0.05f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Hard upper roughness; fade begins earlier via roughness fade start." );
+    }
+    ImGui::SliderFloat( "SSR roughness fade start", &aLightingSettings.mySsrRoughnessFadeStart, 0.2f, 0.95f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Smoothstep start as fraction of max roughness (lower = quieter matte surfaces)." );
+    }
     ImGui::SliderFloat( "SSR max distance", &aLightingSettings.mySsrMaxDistance, 5.0f, 120.0f );
     ImGui::SliderFloat( "SSR thickness", &aLightingSettings.mySsrThickness, 0.01f, 0.2f );
     int ssrSteps = static_cast< int >( aLightingSettings.mySsrMaxSteps );
     if ( ImGui::SliderInt( "SSR max steps", &ssrSteps, 8, 64 ) ) {
         aLightingSettings.mySsrMaxSteps = static_cast< uint32_t >( ssrSteps );
     }
+    ImGui::SliderFloat( "SSR edge fade margin", &aLightingSettings.mySsrEdgeFadeMargin, 0.01f, 0.15f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Fade SSR near screen borders (source and hit UV)." );
+    }
+    ImGui::SliderFloat( "SSR dielectric scale", &aLightingSettings.mySsrDielectricScale, 0.0f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Confidence floor for low-metallic surfaces (asphalt/foliage/walls)." );
+    }
+    ImGui::SliderFloat( "SSR min confidence", &aLightingSettings.mySsrMinConfidence, 0.01f, 0.5f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Reject hits below this alpha after roughness/edge/thickness/normal gates." );
+    }
     ImGui::SliderFloat( "SSR history depth reject", &aLightingSettings.mySsrHistoryDepthReject, 0.01f, 0.5f );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Reprojection depth tolerance for temporal lit HDR SSR hits (sigma in NDC depth units)." );
+        ImGui::SetTooltip( "Reprojection depth tolerance for temporal lit HDR SSR hits (world-space sigma)." );
     }
 
     ImGui::Separator();
@@ -230,6 +263,9 @@ void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingS
 void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds ) {
     ImGui::Checkbox( "DDGI enabled", &aLightingSettings.myDdgiEnabled );
     ImGui::SliderFloat( "DDGI intensity", &aLightingSettings.myDdgiIntensity, 0.0f, 2.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Indirect scale (default 0.35). Volume auto-fits opaque scene AABB on scene load / --ddgi toggle." );
+    }
     ImGui::SliderFloat( "DDGI history blend", &aLightingSettings.myDdgiHistoryBlend, 0.0f, 0.99f );
     ImGui::Checkbox( "DDGI staggered update", &aLightingSettings.myDdgiStaggeredUpdate );
     int ddgiBudget = static_cast< int >( aLightingSettings.myDdgiUpdateBudget );

@@ -8,9 +8,9 @@
 |-------|--------|
 | **Gate** | **G5** ✓ · **G3** ✓ · **S10-H** clears all content debt before S11 |
 | **Next sprint** | **S10-H** clear all content debt → then **S11** particles |
-| **WIP task** | _(none)_ |
+| **WIP task** | [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) · [`bistro-quality-dogfood_Progress.md`](bistro-quality-dogfood_Progress.md) |
 | **Last closed** | S10 / G3 MeshImport + DDS BC + Bistro setup · [`content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md) · [`dds-texture-support_Plan.md`](Archived/plans/dds-texture-support_Plan.md) |
-| **Track** | **S10-H** (priority) · S11–S15 VFX/env · S16–S20 scale · **S21** lab ∥ |
+| **Track** | **Bistro quality dogfood** (∥ S10-H) · S11–S15 VFX/env · **S21** lab ∥ |
 
 *On vibe kickoff/close: update this table only (+ Plan/Progress). Queue/gates stay in Active-Plan.*
 

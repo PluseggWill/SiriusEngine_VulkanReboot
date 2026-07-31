@@ -18,4 +18,4 @@
 ```
 
 Scenes: `bistro_interior.json`, `bistro_exterior.json`, `bistro.json` (combined).
-Textures kept as BC DDS (engine DDS path). Raw ORCA zip / gltf / imported blobs are gitignored — regenerate via `setup.ps1 -BistroSourceZip ...` or `Scripts/*Bistro*`.
+Textures kept as BC DDS (engine DDS path). Raw ORCA zip / gltf / imported blobs are gitignored - regenerate via setup.ps1 or Scripts/*Bistro*.

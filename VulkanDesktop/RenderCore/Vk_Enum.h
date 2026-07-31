@@ -11,11 +11,11 @@ enum eDescriptorSet : uint32_t {
 
 // Set 0 (Frame) - TriangleVertex.vert set 0; TriangleFrag_Lit.frag env only (no albedo).
 enum eDescriptorBinding {
-    eVk_CameraBinding          = 0,  // VERTEX | Gpu_CameraData (view, proj)
+    eVk_CameraBinding          = 0,  // VERTEX | FRAGMENT | Gpu_CameraData (view, proj; frag uses view for CSM forward)
     eVk_EnvBinding             = 1,  // FRAGMENT | Gpu_EnvironmentData (myFogDistance: xyz lighting, w debug view)
-    eVk_LightingGlobalsBinding = 2,  // FRAGMENT | Gpu_LightingGlobals (shadow + IBL toggles)
+    eVk_LightingGlobalsBinding = 2,  // FRAGMENT | Gpu_LightingGlobals (CSM matrices + IBL/SSR flags)
 
-    eVk_ShadowMapBinding     = 3,  // FRAGMENT | sampler2DShadow depth compare
+    eVk_ShadowMapBinding     = 3,  // FRAGMENT | sampler2DArrayShadow (CSM layers; compare sampler)
     eVk_IrradianceMapBinding = 4,  // FRAGMENT | samplerCube irradiance
     eVk_PrefilterMapBinding  = 5,  // FRAGMENT | samplerCube prefiltered specular
     eVk_BrdfLutBinding       = 6,  // FRAGMENT | sampler2D BRDF LUT

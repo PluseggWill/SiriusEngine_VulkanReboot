@@ -29,9 +29,9 @@ public:
     void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
                       Vk_AllocatedImage& anImage ) const;
     void CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
+                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, uint32_t aArrayLayers = 1 ) const;
     void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
+                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, uint32_t aArrayLayers = 1 ) const;
 
     VkShaderModule CreateShaderModule( const std::vector< char >& someShaderCode ) const;
 

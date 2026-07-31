@@ -47,17 +47,18 @@ layout(set = 0, binding = 3) readonly buffer ClusterLists {
 };
 layout(set = 0, binding = 4) uniform sampler2D gbufferDepth;
 layout(set = 0, binding = 5) uniform LightingGlobals {
-    mat4 lightViewProj;
+    mat4 lightViewProj[4];
     vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = 1/shadowMapSize
-    vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = unused
+    vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = cascade debug tint
+    vec4 cascadeSplits; // xyz = view-space far splits; w = cascade count
 } lightingGlobals;
-layout(set = 0, binding = 6) uniform sampler2DShadow shadowMap;
+layout(set = 0, binding = 6) uniform sampler2DArrayShadow shadowMap;
 layout(set = 0, binding = 7) uniform samplerCube irradianceMap;
 layout(set = 0, binding = 8) uniform samplerCube prefilterMap;
 layout(set = 0, binding = 9) uniform sampler2D brdfLut;
 layout(set = 0, binding = 10) uniform samplerCube skyMap;
 // binding 11: non-compare depth read (descriptor parity; optional tooling).
-layout(set = 0, binding = 11) uniform sampler2D shadowMapDepth;
+layout(set = 0, binding = 11) uniform sampler2DArray shadowMapDepth;
 layout(set = 0, binding = 12) uniform sampler2D gbufferWorldPosition;
 layout(set = 0, binding = 13) uniform sampler2D aoMap;
 layout(set = 0, binding = 14) uniform sampler2D hiZPyramid;
@@ -78,6 +79,11 @@ vec3 reconstructWorldPos(vec2 aUV, float aDepth)
     return worldH.xyz / worldH.w;
 }
 
+vec3 cameraForwardWorld()
+{
+    return normalize((pc.invViewProj * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
+}
+
 vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorldPos, vec2 aUV, float aAo)
 {
     const uint viewMode = uint(pc.aoAndDebug.z + 0.5);
@@ -91,7 +97,13 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorld
         if (aDepth >= 0.999) {
             return vec4(0.0, 0.0, 0.0, 1.0);
         }
-        const float visibility = Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, aWorldPos, lightingGlobals.shadowParams);
+        const vec3 camForward = cameraForwardWorld();
+        const float visibility = Pbr_ShadowVisibilityArray(shadowMap, lightingGlobals.lightViewProj, aWorldPos, lightingGlobals.shadowParams,
+                                                             lightingGlobals.cascadeSplits, pc.viewWorldPos.xyz, camForward);
+        if (lightingGlobals.iblParams.w > 0.001) {
+            const int cascade = Pbr_ShadowCascadeIndex(aWorldPos, lightingGlobals.cascadeSplits, pc.viewWorldPos.xyz, camForward);
+            return vec4(mix(vec3(visibility), Pbr_CascadeDebugTint(cascade), lightingGlobals.iblParams.w), 1.0);
+        }
         return vec4(vec3(visibility), 1.0);
     }
     if (viewMode == kDebugViewAo) {
@@ -140,7 +152,15 @@ vec3 sampleDdgiIrradiance(vec3 aWorldPos, vec3 aNormal) {
     }
 
     const uvec3 dims = max(pc.ddgiProbeCounts.xyz, uvec3(1u));
-    const vec3 local = clamp((aWorldPos - minP) / extents, 0.0, 1.0);
+    const vec3 localRaw = (aWorldPos - minP) / extents;
+    // Soft exterior falloff — avoid clamp-to-edge blocks outside the fitted volume.
+    const vec3 edgeFade = smoothstep(vec3(0.0), vec3(0.08), localRaw) * smoothstep(vec3(0.0), vec3(0.08), vec3(1.0) - localRaw);
+    const float exteriorFade = edgeFade.x * edgeFade.y * edgeFade.z;
+    if (exteriorFade <= 1e-4) {
+        return vec3(0.0);
+    }
+
+    const vec3 local = clamp(localRaw, 0.0, 1.0);
     const vec3 gridPos = local * vec3(max(dims - uvec3(1u), uvec3(1u)));
     const ivec3 base = ivec3(floor(gridPos));
     const vec3 fracW = fract(gridPos);
@@ -171,7 +191,7 @@ vec3 sampleDdgiIrradiance(vec3 aWorldPos, vec3 aNormal) {
     if (accumW <= 1e-6) {
         return vec3(0.0);
     }
-    return (accum / accumW);
+    return (accum / accumW) * pc.contactSoftParams.z * exteriorFade;
 }
 
 vec3 sampleDdgiDebugView(vec3 aWorldPos, vec3 aNormal) {
@@ -232,7 +252,8 @@ void main()
     const uint tileY = uint(gl_FragCoord.y) / pc.grid.z;
     const uint clusterId = tileX + tileY * pc.grid.x + pc.grid.w * pc.grid.x * pc.grid.y;
 
-    float sunShadow = Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams);
+    float sunShadow = Pbr_ShadowVisibilityArray(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams, lightingGlobals.cascadeSplits,
+                                                pc.viewWorldPos.xyz, cameraForwardWorld());
     float ao = texture(aoMap, vUV).r;
     if (pc.contactSoftParams.x > 0.5) {
         const vec2 contact = texture(aoMap, vUV).rg;
@@ -244,13 +265,13 @@ void main()
     const float iblIntensity = lightingGlobals.iblParams.x;
     const vec3 R = reflect(-V, N);
     const float NdotV = max(dot(N, V), 0.0);
+    const vec3 F0 = mix(vec3(PBR_DIELECTRIC_F0), albedo, metallic);
+    const vec3 F = Pbr_FresnelSchlick(NdotV, F0);
+    const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 diffuseAmbient = vec3(0.0);
     vec3 specularIbl = vec3(0.0);
     if (iblEnabled != 0u) {
         const float clampedRoughness = clamp(max(roughness, PBR_MIN_ROUGHNESS), 0.0, 1.0);
-        const vec3  F0               = mix(vec3(PBR_DIELECTRIC_F0), albedo, metallic);
-        const vec3  F                = Pbr_FresnelSchlick(NdotV, F0);
-        const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
         diffuseAmbient = Pbr_SampleIrradiance(irradianceMap, N) * kD * albedo * iblIntensity;
         const vec3  prefilteredColor = Pbr_SamplePrefilter(prefilterMap, R, clampedRoughness, lightingGlobals.iblParams.z);
         const vec2  brdf             = Pbr_BrdfLut(NdotV, clampedRoughness, brdfLut);
@@ -286,6 +307,12 @@ void main()
     }
 
     vec3 ddgi = sampleDdgiIrradiance(worldPos, N);
+    if (iblEnabled != 0u) {
+        // Match diffuse BRDF so DDGI augments (not duplicates) IBL ambient energy.
+        ddgi *= kD * albedo;
+    } else {
+        ddgi *= albedo;
+    }
     // AO attenuates diffuse IBL + DDGI; specular IBL uses roughness-aware specular occlusion (Frostbite §4.10.2).
     const float specularOccEnabled = lightingGlobals.shadowParams.y;
     float specularOcc = 1.0;

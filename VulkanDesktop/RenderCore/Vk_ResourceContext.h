@@ -31,9 +31,9 @@ struct Vk_ResourceContext {
 
     void CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool aIsExclusive ) const;
     void CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
+                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, uint32_t aArrayLayers = 1 ) const;
     void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
+                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, uint32_t aArrayLayers = 1 ) const;
     void CreateCubemapImage( VkExtent2D anExtent, VkFormat aFormat, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
                              Vk_AllocatedImage& anImage ) const;
     void TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const;
@@ -49,6 +49,8 @@ struct Vk_ResourceContext {
     void        GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const;
     void        GenerateCubemapMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aFaceWidth, int32_t aFaceHeight, uint32_t aMipLevel ) const;
     VkImageView CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel = 1 ) const;
+    VkImageView CreateArrayImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel, uint32_t aArrayLayers ) const;
+    VkImageView CreateArrayLayerImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel, uint32_t aArrayLayer ) const;
     VkImageView CreateCubemapImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel ) const;
 
 private:

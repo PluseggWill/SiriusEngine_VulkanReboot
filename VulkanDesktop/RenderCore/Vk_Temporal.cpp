@@ -80,10 +80,12 @@ void PrepareViews( Vk_Renderer& aCore, std::array< Vk_ActiveRenderView, kGfxMaxR
         state.myCurrViewProj = aViews[ 0 ].myCameraProj * aViews[ 0 ].myCameraView;
         if ( !state.myPrevViewProjValid ) {
             state.myPrevViewProj      = state.myCurrViewProj;
+            state.myPrevJitterPixel   = state.myJitterPixel;
             state.myPrevViewProjValid = true;
         }
         if ( resetReasons != Vk_TemporalResetFlag::None ) {
-            state.myPrevViewProj = state.myCurrViewProj;
+            state.myPrevViewProj    = state.myCurrViewProj;
+            state.myPrevJitterPixel = state.myJitterPixel;
         }
     }
 }

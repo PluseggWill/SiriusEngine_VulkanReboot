@@ -2,7 +2,7 @@
 #include "Vk_ShadowMapPass.h"
 
 #include "../Gfx/Gfx_RenderPacket.h"
-#include "../Gfx/Lighting/Gfx_LightingMath.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 #include "../Gfx/Shadow/Gfx_ShadowMapPass.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
@@ -12,8 +12,11 @@
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
 
+#include "../Gfx/Scene/Gfx_SceneSoA.h"
 #include "../Rhi/Rhi_Enums.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
@@ -63,8 +66,12 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
     const std::vector< char > vertSpv  = LoadSpirvBytes( vertPath );
     const std::vector< char > fragSpv  = LoadSpirvBytes( fragPath );
 
+    const uint32_t cascadeCount = std::clamp( aCore.myLightingSettings.myCascadeCount, 1u, Gfx_ShadowMapPass::kMaxCascades );
+
     Gfx_ShadowMapPass::ResourcesInitDesc desc{};
     desc.myDepthFormat     = depthFormat;
+    desc.myMapSize         = Gfx_ShadowMapPass::kMapSizePreferred;
+    desc.myCascadeCount    = cascadeCount;
     desc.myObjectSetLayout = RhiVulkan::DescriptorSetLayoutAdopt( aCore.mySceneGpuCtx.myObjectSetLayout );
     desc.myVertSpirv       = vertSpv.data();
     desc.myVertSpirvBytes  = vertSpv.size();
@@ -75,15 +82,21 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_ShadowMapPass: Gfx CreateResources failed" );
     }
 
-    UtilLogger::Info( "PIPELINE",
-                      "ShadowMap directional pass created (" + std::to_string( Vk_ShadowMapState::kMapSize ) + "x" + std::to_string( Vk_ShadowMapState::kMapSize ) + ")." );
+    aCore.myShadowMapState.myMapSizeActual = aCore.myShadowMapState.myGfx.myMapSize;
+    UtilLogger::Info( "PIPELINE", "ShadowMap CSM pass created (" + std::to_string( aCore.myShadowMapState.myMapSizeActual ) + "x"
+                                      + std::to_string( aCore.myShadowMapState.myMapSizeActual ) + " x" + std::to_string( cascadeCount ) + " cascades)." );
 }
 
 VkImage ShadowDepthImage( Vk_Renderer& aCore ) {
     return RhiVulkan::TextureGetVkImage( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth );
 }
 
-VkImageMemoryBarrier MakeShadowDepthBarrier( VkImage aImage, VkImageLayout aOldLayout, VkImageLayout aNewLayout, VkAccessFlags aSrcAccess, VkAccessFlags aDstAccess ) {
+uint32_t ShadowArrayLayerCount( Vk_Renderer& aCore ) {
+    return std::max( 1u, aCore.myShadowMapState.myGfx.myCascadeCount );
+}
+
+VkImageMemoryBarrier MakeShadowDepthBarrier( VkImage aImage, VkImageLayout aOldLayout, VkImageLayout aNewLayout, VkAccessFlags aSrcAccess, VkAccessFlags aDstAccess,
+                                             uint32_t aLayerCount ) {
     VkImageMemoryBarrier barrier{};
     barrier.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.oldLayout        = aOldLayout;
@@ -91,7 +104,7 @@ VkImageMemoryBarrier MakeShadowDepthBarrier( VkImage aImage, VkImageLayout aOldL
     barrier.srcAccessMask    = aSrcAccess;
     barrier.dstAccessMask    = aDstAccess;
     barrier.image            = aImage;
-    barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+    barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, aLayerCount };
     return barrier;
 }
 
@@ -100,6 +113,8 @@ void CmdTransitionShadowDepth( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffe
     if ( state.myDepthLayout == aNewLayout && aDstAccess == 0 ) {
         return;
     }
+
+    const uint32_t layerCount = ShadowArrayLayerCount( aCore );
 
     VkPipelineStageFlags srcStage  = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
     VkAccessFlags        srcAccess = 0;
@@ -112,9 +127,25 @@ void CmdTransitionShadowDepth( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffe
         srcAccess = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     }
 
-    const VkImageMemoryBarrier barrier = MakeShadowDepthBarrier( ShadowDepthImage( aCore ), state.myDepthLayout, aNewLayout, srcAccess, aDstAccess );
+    const VkImageMemoryBarrier barrier = MakeShadowDepthBarrier( ShadowDepthImage( aCore ), state.myDepthLayout, aNewLayout, srcAccess, aDstAccess, layerCount );
     vkCmdPipelineBarrier( aCommandBuffer, srcStage, aDstStageMask, 0, 0, nullptr, 0, nullptr, 1, &barrier );
     state.myDepthLayout = aNewLayout;
+}
+
+Gfx_LightingMath::Gfx_CsmParams BuildCsmParams( const Vk_Renderer& aCore ) {
+    Gfx_LightingMath::Gfx_CsmParams params{};
+    params.myCascadeCount = std::clamp( aCore.myLightingSettings.myCascadeCount, 1u, Gfx_ShadowMapPass::kMaxCascades );
+    // ImGui can raise count without recreating the depth array — never sample past allocated layers.
+    if ( aCore.myShadowMapState.myInitialized && aCore.myShadowMapState.myGfx.myCascadeCount > 0u ) {
+        params.myCascadeCount = std::min( params.myCascadeCount, aCore.myShadowMapState.myGfx.myCascadeCount );
+    }
+    params.mySplitLambda = aCore.myLightingSettings.myCascadeSplitLambda;
+    // Prefer explicit fly-camera lens; proj extract is fallback only (and must use OpenGL near/far formulas).
+    params.myNearPlane  = std::max( 0.01f, aCore.myPrimaryCamera.myNear );
+    params.myFarPlane   = std::max( params.myNearPlane + 0.01f, aCore.myPrimaryCamera.myFar );
+    params.myFovDegrees = std::max( 1.0f, aCore.myPrimaryCamera.myFov );
+    params.myAspect     = std::max( 1e-4f, aCore.myPrimaryCamera.myAspect );
+    return params;
 }
 
 }  // namespace
@@ -155,7 +186,7 @@ void CmdBarrierForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuff
 
     if ( state.myDepthLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ) {
         const VkImageMemoryBarrier barrier = MakeShadowDepthBarrier( ShadowDepthImage( aCore ), state.myDepthLayout, state.myDepthLayout,
-                                                                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT );
+                                                                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, ShadowArrayLayerCount( aCore ) );
         vkCmdPipelineBarrier( aCommandBuffer, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, shaderStages, 0, 0, nullptr, 0, nullptr,
                               1, &barrier );
         return;
@@ -177,6 +208,7 @@ void Init( Vk_Renderer& aCore ) {
 }
 
 void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aCasterPass, bool aEmitDebugLabels ) {
+    // PROVISIONAL record path: O(cascades × draws) CPU binds. See Gfx_ShadowMapPass.h cost model.
     if ( !aCore.myShadowMapState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
     }
@@ -187,14 +219,13 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         return;
     }
 
-    const Gfx_Bounds                                   sceneBounds = aCore.GetShadowCasterBounds();
-    const Gfx_LightingMath::Gfx_DirectionalShadowSetup shadowSetup =
-        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Vk_ShadowMapState::kMapSize );
+    const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
+    const auto       csmParams   = BuildCsmParams( aCore );
+    const auto       csmSetup    = Gfx_LightingMath::Gfx_ComputeCsmSetup( sunDir, sceneBounds, aCore.myPrimaryCamera.myEye, aCore.myPrimaryCamera.myView, csmParams,
+                                                                          aCore.myShadowMapState.myMapSizeActual );
 
-    Vk_ShadowMapState& state  = aCore.myShadowMapState;
-    state.myLightViewProj     = shadowSetup.myLightViewProj;
-    state.myDepthBiasConstant = shadowSetup.myDepthBiasConstant;
-    state.myDepthBiasSlope    = shadowSetup.myDepthBiasSlope;
+    Vk_ShadowMapState& state = aCore.myShadowMapState;
+    state.myCsmSetup         = csmSetup;
 
     CmdTransitionShadowDepth( aCore, aCommandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT );
@@ -210,6 +241,10 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
             item.myIndexBuffer   = RhiVulkan::BufferAdopt( mesh.myIndexBuffer.myBuffer );
             item.myIndexCount    = mesh.myIndexCount;
             item.myDynamicOffset = draw.myInstanceDataOffset;
+            if ( aCore.myBoundSceneSoA != nullptr && draw.myEntityIndex < aCore.myBoundSceneSoA->GetSlotCount() ) {
+                item.myWorldBounds    = aCore.myBoundSceneSoA->GetBounds( draw.myEntityIndex );
+                item.myHasWorldBounds = true;
+            }
             draws.push_back( item );
         }
     }
@@ -219,28 +254,41 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         return;
     }
 
-    const auto&                     gfx = state.myGfx;
+    const auto&                     gfx          = state.myGfx;
+    const uint32_t                  cascadeCount = std::clamp( static_cast< uint32_t >( csmSetup.myCascadeSplits.w ), 1u, gfx.myCascadeCount );
     Gfx_ShadowMapPass::GpuResources gpu{};
-    gpu.myPipeline    = gfx.myPipeline;
-    gpu.myLayout      = gfx.myLayout;
-    gpu.myObjectSet   = RhiVulkan::DescriptorSetAdopt( aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
-    gpu.myRenderPass  = gfx.myRenderPass;
-    gpu.myFramebuffer = gfx.myFramebuffer;
+    gpu.myPipeline   = gfx.myPipeline;
+    gpu.myLayout     = gfx.myLayout;
+    gpu.myObjectSet  = RhiVulkan::DescriptorSetAdopt( aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
+    gpu.myRenderPass = gfx.myRenderPass;
 
-    Gfx_ShadowMapPass::RecordInput input{};
-    input.myLightViewProj     = state.myLightViewProj;
-    input.myDepthBiasConstant = state.myDepthBiasConstant;
-    input.myDepthBiasSlope    = state.myDepthBiasSlope;
-    input.myDebugLabels       = aEmitDebugLabels;
-    input.myDraws             = draws.data();
-    input.myDrawCount         = static_cast< uint32_t >( draws.size() );
-    input.myDrawCallsOut      = &aCore.myFrameStats.myDrawCalls;
+    for ( uint32_t cascade = 0; cascade < cascadeCount; ++cascade ) {
+        // One depth-only RP per cascade layer. Same draw list; Record() may skip via light-clip AABB.
+        gpu.myFramebuffer = gfx.myFramebuffers[ cascade ];
 
-    Gfx_ShadowMapPass::Record( frameCmd.Get(), gpu, input );
+        Gfx_ShadowMapPass::RecordInput input{};
+        input.myLightViewProj     = csmSetup.myLightViewProj[ cascade ];
+        input.myDepthBiasConstant = csmSetup.myDepthBiasConstant;
+        input.myDepthBiasSlope    = csmSetup.myDepthBiasSlope;
+        input.myMapSize           = state.myMapSizeActual;
+        input.myDebugLabels       = aEmitDebugLabels;
+        input.myDraws             = draws.data();
+        input.myDrawCount         = static_cast< uint32_t >( draws.size() );
+        input.myDrawCallsOut      = &aCore.myFrameStats.myDrawCalls;
+        input.myCascadeIndex      = cascade;
+
+        char cascadeLabel[ 32 ]{};
+        if ( aEmitDebugLabels ) {
+            snprintf( cascadeLabel, sizeof( cascadeLabel ), "Pass=ShadowMap C%d", cascade );
+            input.myCascadeDebugName = cascadeLabel;
+        }
+
+        Gfx_ShadowMapPass::Record( frameCmd.Get(), gpu, input );
+    }
 
     state.myDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
-    Vk_FrameUniformUploader::UpdateLightingGlobals( aCore, aCore.myFrameCtx.myCurrentFrame, state.myLightViewProj );
+    Vk_FrameUniformUploader::UpdateLightingGlobals( aCore, aCore.myFrameCtx.myCurrentFrame, csmSetup );
 }
 
 }  // namespace Vk_ShadowMapPass

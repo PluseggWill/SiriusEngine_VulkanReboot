@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Gfx/Lighting/Gfx_LightingMath.h"
+
 #include <cstdint>
 
 #include <glm/glm.hpp>
@@ -16,7 +18,7 @@ public:
 
     static void UpdateEnvironment( const Vk_Renderer& aCore, uint32_t aCurrentFrame );
 
-    static void UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const glm::mat4& aLightViewProj );
+    static void UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const Gfx_LightingMath::Gfx_CsmSetup& aCsmSetup );
 
     static void UpdateLightingGlobalsFromScene( const Vk_Renderer& aCore, uint32_t aCurrentFrame );
 };

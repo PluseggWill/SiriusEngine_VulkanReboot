@@ -205,9 +205,13 @@ void Application::RunMainLoop() {
         myFlyCamera.ApplyInput( frameSeconds, myInput.GetSnapshot(), myDebugUI.myCameraSettings );
         {
             Vk_PrimaryCameraState primary{};
-            primary.myView = myFlyCamera.myView;
-            primary.myProj = myFlyCamera.myProj;
-            primary.myEye  = myFlyCamera.GetEye();
+            primary.myView   = myFlyCamera.myView;
+            primary.myProj   = myFlyCamera.myProj;
+            primary.myEye    = myFlyCamera.GetEye();
+            primary.myNear   = myFlyCamera.myNear;
+            primary.myFar    = myFlyCamera.myFar;
+            primary.myFov    = myFlyCamera.myFov;
+            primary.myAspect = myFlyCamera.myAspect;
             renderer.SetPrimaryCameraState( primary );
         }
         if ( myInput.HasLastSampleTime() ) {

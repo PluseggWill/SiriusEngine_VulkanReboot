@@ -33,11 +33,20 @@ layout(location = 1) out vec4 outNormalRoughness;
 layout(location = 2) out vec4 outWorldPosition;
 layout(location = 3) out vec2 outMotionVector;
 
+const uint kAlphaModeMask = 1u;
+
 void main()
 {
     const float textureBlend = clamp(envData.fogDistances.z, 0.0, 1.0);
-    const vec3 texAlbedo = texture(texSampler, inTexCoord).rgb;
-    const vec3 albedo = mix(inColor, texAlbedo, textureBlend) * material.baseColorFactor.rgb;
+    const vec4 texSample = texture(texSampler, inTexCoord);
+    const vec3 albedo = mix(inColor, texSample.rgb, textureBlend) * material.baseColorFactor.rgb;
+    // Cutout: texture A × material.alpha × baseColor.a.
+    // CONTRACT: alphaMode==MASK required; Bistro foliage often needs MeshImport name heuristic or JSON patch
+    // because source glTF leaves alphaMode=OPAQUE. ShadowMap.frag does not discard yet (solid card shadows).
+    const float opacity = texSample.a * material.alpha * material.baseColorFactor.a;
+    if (material.alphaMode == kAlphaModeMask && opacity < 0.5) {
+        discard;
+    }
 
     const vec3 N = normalize(inWorldNormal);
     const vec2 mr = Pbr_ClampMetallicRoughness(material.metallic, material.roughness);

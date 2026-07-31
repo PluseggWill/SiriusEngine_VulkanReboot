@@ -5,6 +5,8 @@
 #include "../../Rhi/Rhi_Enums.h"
 #include "../../Rhi/Rhi_Handles.h"
 
+#include <glm/vec3.hpp>
+
 #include <array>
 #include <cstdint>
 
@@ -33,6 +35,8 @@ struct RecordInput {
     bool             myUseAoRaw    = false;
     float            myBlurRadius  = 1.0f;
     float            myDepthSigma  = 0.04f;
+    glm::vec3        myCameraEye{ 0.0f };
+    glm::vec3        myCameraForward{ 0.0f, 0.0f, -1.0f };
     Rhi_ImageLayout* myPingLayout  = nullptr;
     Rhi_ImageLayout* myPongLayout  = nullptr;
     Rhi_ImageLayout* myAoRawLayout = nullptr;  // optional inout when myUseAoRaw

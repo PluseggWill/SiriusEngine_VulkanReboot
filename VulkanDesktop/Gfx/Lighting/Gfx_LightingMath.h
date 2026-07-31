@@ -31,6 +31,25 @@ struct Gfx_DirectionalShadowSetup {
     float     myDepthBiasSlope       = 0.0f;  // scaled depthBiasSlopeFactor for vkCmdSetDepthBias
 };
 
+struct Gfx_CsmSetup {
+    std::array< glm::mat4, 4 > myLightViewProj{};
+    // xyz = far split distances along camera forward (world units); w = cascade count.
+    // Must match Pbr_SelectCascadeIndex / Gpu_LightingGlobals::myCascadeSplits.
+    glm::vec4 myCascadeSplits{ 0.0f, 0.0f, 0.0f, 1.0f };
+    float     myDepthBiasConstant = -1.4f;
+    float     myDepthBiasSlope    = -1.7f;
+    uint32_t  myMapSize           = 1024u;
+};
+
+struct Gfx_CsmParams {
+    uint32_t myCascadeCount = 2u;
+    float    mySplitLambda  = 0.65f;
+    float    myNearPlane    = 0.1f;
+    float    myFarPlane     = 256.0f;
+    float    myAspect       = 16.0f / 9.0f;
+    float    myFovDegrees   = 60.0f;
+};
+
 struct Gfx_LightSpaceBounds {
     glm::vec3 myMin{ std::numeric_limits< float >::max() };
     glm::vec3 myMax{ std::numeric_limits< float >::lowest() };
@@ -178,6 +197,191 @@ inline Gfx_DirectionalShadowSetup Gfx_ComputeKhronosDirectionalShadowSetup( cons
 
 inline glm::mat4 Gfx_ComputeKhronosDirectionalShadowMatrixFromScene( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds, uint32_t aShadowMapSize ) {
     return Gfx_ComputeKhronosDirectionalShadowSetup( aSunDirectionTowardLight, aSceneBounds, aShadowMapSize ).myLightViewProj;
+}
+
+inline std::array< glm::vec3, 8 > Gfx_ComputeCameraFrustumSliceCorners( const glm::vec3& aEye, const glm::vec3& aForward, const glm::vec3& aRight, const glm::vec3& aUp,
+                                                                        float aAspect, float aTanHalfFov, float aNearDist, float aFarDist ) {
+    const float nearH = aNearDist * aTanHalfFov;
+    const float nearW = nearH * aAspect;
+    const float farH  = aFarDist * aTanHalfFov;
+    const float farW  = farH * aAspect;
+
+    const glm::vec3 nearCenter = aEye + aForward * aNearDist;
+    const glm::vec3 farCenter  = aEye + aForward * aFarDist;
+
+    return {
+        nearCenter - aRight * nearW - aUp * nearH, nearCenter + aRight * nearW - aUp * nearH, nearCenter + aRight * nearW + aUp * nearH,
+        nearCenter - aRight * nearW + aUp * nearH, farCenter - aRight * farW - aUp * farH,    farCenter + aRight * farW - aUp * farH,
+        farCenter + aRight * farW + aUp * farH,    farCenter - aRight * farW + aUp * farH,
+    };
+}
+
+inline void Gfx_ExtractPerspectiveLensFromProj( const glm::mat4& aProj, float& aOutNear, float& aOutFar, float& aOutFovDegrees, float& aOutAspect ) {
+    // GLM/OpenGL RH perspective (clip Z [-1,1]): a=proj[2][2], b=proj[3][2] → near=b/(a-1), far=b/(a+1).
+    // Vulkan Y-flip only changes [1][1] sign; abs() keeps FOV/aspect correct.
+    const float tanHalfFov = std::max( 1e-4f, std::abs( 1.0f / aProj[ 1 ][ 1 ] ) );
+    aOutFovDegrees         = glm::degrees( 2.0f * std::atan( tanHalfFov ) );
+    aOutAspect             = std::max( 1e-4f, std::abs( aProj[ 1 ][ 1 ] / aProj[ 0 ][ 0 ] ) );
+    const float a          = aProj[ 2 ][ 2 ];
+    const float b          = aProj[ 3 ][ 2 ];
+    aOutNear               = std::max( 0.01f, b / ( a - 1.0f ) );
+    aOutFar                = std::max( aOutNear + 0.01f, b / ( a + 1.0f ) );
+}
+
+// True when world AABB overlaps the cascade light clip volume (Vulkan ZO: NDC xy [-1,1], z [0,1]).
+// Conservative: corner-only test can miss rare straddling cases → keep draw (return true) if no valid corners.
+// WARNING: far cascades still cover most of a large outdoor AABB; cull alone will not restore Sponza-class FPS on Bistro.
+inline bool Gfx_BoundsOverlapsLightClip( const glm::mat4& aLightViewProj, const Gfx_Bounds& aWorldBounds ) {
+    glm::vec3 ndcMin( std::numeric_limits< float >::max() );
+    glm::vec3 ndcMax( std::numeric_limits< float >::lowest() );
+    bool      any = false;
+    for ( const glm::vec3& corner : Gfx_BoundsCorners( aWorldBounds ) ) {
+        const glm::vec4 clip = aLightViewProj * glm::vec4( corner, 1.0f );
+        if ( std::abs( clip.w ) < 1e-6f ) {
+            continue;
+        }
+        const glm::vec3 ndc = glm::vec3( clip ) / clip.w;
+        ndcMin              = glm::min( ndcMin, ndc );
+        ndcMax              = glm::max( ndcMax, ndc );
+        any                 = true;
+    }
+    if ( !any ) {
+        return true;  // conservative: keep draw
+    }
+    constexpr float kPad = 0.05f;
+    return !( ndcMax.x < -1.0f - kPad || ndcMin.x > 1.0f + kPad || ndcMax.y < -1.0f - kPad || ndcMin.y > 1.0f + kPad || ndcMax.z < 0.0f - kPad || ndcMin.z > 1.0f + kPad );
+}
+
+inline void Gfx_ComputeCascadeSplitDistances( uint32_t aCascadeCount, float aNearPlane, float aFarPlane, float aSplitLambda, glm::vec4& aOutSplits ) {
+    const uint32_t count = std::clamp( aCascadeCount, 1u, 4u );
+    aOutSplits           = glm::vec4( aFarPlane );
+    if ( count <= 1u ) {
+        return;
+    }
+
+    const float clampedNear = std::max( aNearPlane, 0.01f );
+    const float clampedFar  = std::max( aFarPlane, clampedNear + 0.01f );
+    const float lambda      = std::clamp( aSplitLambda, 0.0f, 1.0f );
+
+    for ( uint32_t i = 1; i < count; ++i ) {
+        const float p            = static_cast< float >( i ) / static_cast< float >( count );
+        const float logSplit     = clampedNear * std::pow( clampedFar / clampedNear, p );
+        const float uniformSplit = clampedNear + ( clampedFar - clampedNear ) * p;
+        const float splitDist    = lambda * logSplit + ( 1.0f - lambda ) * uniformSplit;
+        if ( i == 1 ) {
+            aOutSplits.x = splitDist;
+        }
+        else if ( i == 2 ) {
+            aOutSplits.y = splitDist;
+        }
+        else if ( i == 3 ) {
+            aOutSplits.z = splitDist;
+        }
+    }
+    aOutSplits.w = static_cast< float >( count );
+}
+
+inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowMatrix( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds,
+                                                                  const std::array< glm::vec3, 8 >& aSliceCorners, const glm::vec3& aSnapFocusWorld,
+                                                                  uint32_t aShadowMapSize ) {
+    const glm::vec3 focusCenter = aSnapFocusWorld;
+    const float     sceneReach  = Gfx_ComputeDirectionalLightReach( aSceneBounds );
+    const glm::mat4 lightView   = Gfx_ComputeDirectionalLightView( aSunDirectionTowardLight, focusCenter, sceneReach );
+    const float     padding     = Gfx_ComputeShadowOrthoPadding( aSceneBounds );
+
+    Gfx_LightSpaceBounds sliceLight{};
+    for ( const glm::vec3& corner : aSliceCorners ) {
+        Gfx_ExpandLightSpaceBounds( sliceLight, lightView, corner );
+    }
+
+    Gfx_LightSpaceBounds sceneLight{};
+    for ( const glm::vec3& corner : Gfx_BoundsCorners( aSceneBounds ) ) {
+        Gfx_ExpandLightSpaceBounds( sceneLight, lightView, corner );
+    }
+
+    Gfx_KhronosShadowOrtho ortho{};
+    ortho.myLeft   = std::max( sliceLight.myMin.x - padding, sceneLight.myMin.x - padding );
+    ortho.myRight  = std::min( sliceLight.myMax.x + padding, sceneLight.myMax.x + padding );
+    ortho.myBottom = std::max( sliceLight.myMin.y - padding, sceneLight.myMin.y - padding );
+    ortho.myTop    = std::min( sliceLight.myMax.y + padding, sceneLight.myMax.y + padding );
+    ortho.myNear   = std::max( -sceneLight.myMax.z - padding, -sliceLight.myMax.z - padding );
+    ortho.myFar    = std::min( -sceneLight.myMin.z + padding, -sliceLight.myMin.z + padding );
+
+    if ( ortho.myRight <= ortho.myLeft || ortho.myTop <= ortho.myBottom || ortho.myFar <= ortho.myNear ) {
+        ortho.myLeft   = sceneLight.myMin.x - padding;
+        ortho.myRight  = sceneLight.myMax.x + padding;
+        ortho.myBottom = sceneLight.myMin.y - padding;
+        ortho.myTop    = sceneLight.myMax.y + padding;
+        ortho.myNear   = -sceneLight.myMax.z - padding;
+        ortho.myFar    = -sceneLight.myMin.z + padding;
+    }
+
+    Gfx_SnapKhronosShadowOrthoToTexels( ortho, lightView, aSnapFocusWorld, aShadowMapSize );
+
+    Gfx_DirectionalShadowSetup setup{};
+    setup.myLightViewProj        = Gfx_ComputeKhronosShadowMatrix( lightView, ortho );
+    setup.myLightSpaceDepthRange = std::max( 0.001f, ortho.myFar - ortho.myNear );
+    setup.myDepthBiasConstant    = -1.4f;
+    setup.myDepthBiasSlope       = -1.7f;
+    return setup;
+}
+
+// Camera-frustum CSM v0: practical λ splits + per-cascade ortho clamped to opaque scene AABB.
+// LASTING: split math + ZO reverse-Z matrices (keep).
+// PROVISIONAL: scene-wide clamp + CPU-side multi-pass record (see Gfx_ShadowMapPass cost model).
+inline Gfx_CsmSetup Gfx_ComputeCsmSetup( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds, const glm::vec3& aCameraEye, const glm::mat4& aCameraView,
+                                         const Gfx_CsmParams& aParams, uint32_t aShadowMapSize ) {
+    const uint32_t cascadeCount = std::clamp( aParams.myCascadeCount, 1u, 4u );
+
+    Gfx_CsmSetup setup{};
+    setup.myMapSize           = aShadowMapSize > 0u ? aShadowMapSize : 1024u;
+    setup.myCascadeSplits.w   = static_cast< float >( cascadeCount );
+    setup.myDepthBiasConstant = -1.4f;
+    setup.myDepthBiasSlope    = -1.7f;
+
+    if ( cascadeCount == 1u ) {
+        const Gfx_DirectionalShadowSetup single = Gfx_ComputeKhronosDirectionalShadowSetup( aSunDirectionTowardLight, aSceneBounds, setup.myMapSize );
+        setup.myLightViewProj[ 0 ]              = single.myLightViewProj;
+        setup.myCascadeSplits.x                 = aParams.myFarPlane;
+        return setup;
+    }
+
+    const glm::mat3 viewRot( aCameraView );
+    const glm::vec3 forward = glm::normalize( viewRot * glm::vec3( 0.0f, 0.0f, -1.0f ) );
+    const glm::vec3 right   = glm::normalize( viewRot * glm::vec3( 1.0f, 0.0f, 0.0f ) );
+    const glm::vec3 up      = glm::normalize( viewRot * glm::vec3( 0.0f, 1.0f, 0.0f ) );
+    const float     tanHalf = std::tan( glm::radians( aParams.myFovDegrees ) * 0.5f );
+
+    Gfx_ComputeCascadeSplitDistances( cascadeCount, aParams.myNearPlane, aParams.myFarPlane, aParams.mySplitLambda, setup.myCascadeSplits );
+
+    float prevSplit = aParams.myNearPlane;
+    for ( uint32_t cascade = 0; cascade < cascadeCount; ++cascade ) {
+        // Last cascade always ends at far. Intermediate ends use split distances (xyz); unused
+        // components of myCascadeSplits remain far from Gfx_ComputeCascadeSplitDistances init —
+        // still prefer an explicit last-slice path so count=2/3 never depends on that leftover.
+        float splitFar = aParams.myFarPlane;
+        if ( cascade + 1u < cascadeCount ) {
+            if ( cascade == 0u ) {
+                splitFar = setup.myCascadeSplits.x;
+            }
+            else if ( cascade == 1u ) {
+                splitFar = setup.myCascadeSplits.y;
+            }
+            else {
+                splitFar = setup.myCascadeSplits.z;
+            }
+        }
+
+        const auto      corners = Gfx_ComputeCameraFrustumSliceCorners( aCameraEye, forward, right, up, aParams.myAspect, tanHalf, prevSplit, splitFar );
+        const glm::vec3 sliceCenter =
+            ( corners[ 0 ] + corners[ 1 ] + corners[ 2 ] + corners[ 3 ] + corners[ 4 ] + corners[ 5 ] + corners[ 6 ] + corners[ 7 ] ) * ( 1.0f / 8.0f );
+
+        const Gfx_DirectionalShadowSetup cascadeSetup = Gfx_ComputeCascadeShadowMatrix( aSunDirectionTowardLight, aSceneBounds, corners, sliceCenter, setup.myMapSize );
+        setup.myLightViewProj[ cascade ]              = cascadeSetup.myLightViewProj;
+        prevSplit                                     = splitFar;
+    }
+
+    return setup;
 }
 
 }  // namespace Gfx_LightingMath

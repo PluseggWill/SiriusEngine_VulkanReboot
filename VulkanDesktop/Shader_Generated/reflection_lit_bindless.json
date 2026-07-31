@@ -10,10 +10,12 @@
           "descriptorType": "UNIFORM_BUFFER",
           "name": "cameraData",
           "seenIn": [
-            "TriangleVert.spv"
+            "TriangleVert.spv",
+            "TrianglePix_Bindless.spv"
           ],
           "stages": [
-            "VERTEX"
+            "VERTEX",
+            "FRAGMENT"
           ]
         },
         {

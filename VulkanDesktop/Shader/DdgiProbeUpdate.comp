@@ -93,13 +93,13 @@ void main() {
         const float w = facing * distAtten;
         accumW += w;
         accumVis += clamp((maxDistance - dist) / maxDistance, 0.0, 1.0) * facing;
-        accumIrr += pc.ambient.rgb * (0.35 + 0.65 * facing) * w;
+        accumIrr += pc.ambient.rgb * (0.2 + 0.5 * facing) * w;
     }
 
     float visibilityCurrent = minVisibility;
-    vec3 irradianceCurrent = pc.ambient.rgb * pc.ambient.w * 0.3;
+    vec3 irradianceCurrent = pc.ambient.rgb * pc.ambient.w * 0.08;
     if (accumW > 1e-6) {
-        irradianceCurrent = (accumIrr / accumW) * pc.ambient.w;
+        irradianceCurrent = (accumIrr / accumW) * pc.ambient.w * 0.35;
         visibilityCurrent = max(minVisibility, clamp(accumVis / accumW, 0.0, 1.0));
     }
 

@@ -86,15 +86,16 @@ void Vk_ResourceContext::CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aB
 }
 
 void Vk_ResourceContext::CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
+                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, const uint32_t aArrayLayers ) const {
     const VkExtent3D extent = { anExtent.width, anExtent.height, 1 };
-    CreateImage( extent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
+    CreateImage( extent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage, aArrayLayers );
 }
 
 void Vk_ResourceContext::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
+                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, const uint32_t aArrayLayers ) const {
     VkImageCreateInfo imageInfo = VkInit::ImageCreateInfo( aFormat, anImageUsage, anExtent );
     imageInfo.mipLevels         = aMipLevel;
+    imageInfo.arrayLayers       = std::max( 1u, aArrayLayers );
     imageInfo.tiling            = aTiling;
     imageInfo.samples           = aNumSamples;
     imageInfo.flags             = 0;
@@ -450,11 +451,31 @@ void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImage
 }
 
 VkImageView Vk_ResourceContext::CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel ) const {
-    VkImageViewCreateInfo viewInfo = VkInit::ImageViewCreateInfo( aFormat, anImage, anAspect, aMipLevel );
+    return CreateArrayImageView( anImage, aFormat, anAspect, aMipLevel, 1 );
+}
+
+VkImageView Vk_ResourceContext::CreateArrayImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel, uint32_t aArrayLayers ) const {
+    VkImageViewCreateInfo viewInfo       = VkInit::ImageViewCreateInfo( aFormat, anImage, anAspect, aMipLevel );
+    viewInfo.viewType                    = aArrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.subresourceRange.layerCount = std::max( 1u, aArrayLayers );
 
     VkImageView imageView;
     if ( vkCreateImageView( myDevice, &viewInfo, nullptr, &imageView ) != VK_SUCCESS ) {
         throw std::runtime_error( "Vk_ResourceContext: failed to create image view" );
+    }
+
+    return imageView;
+}
+
+VkImageView Vk_ResourceContext::CreateArrayLayerImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel, uint32_t aArrayLayer ) const {
+    VkImageViewCreateInfo viewInfo           = VkInit::ImageViewCreateInfo( aFormat, anImage, anAspect, aMipLevel );
+    viewInfo.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.subresourceRange.baseArrayLayer = aArrayLayer;
+    viewInfo.subresourceRange.layerCount     = 1;
+
+    VkImageView imageView;
+    if ( vkCreateImageView( myDevice, &viewInfo, nullptr, &imageView ) != VK_SUCCESS ) {
+        throw std::runtime_error( "Vk_ResourceContext: failed to create array layer image view" );
     }
 
     return imageView;

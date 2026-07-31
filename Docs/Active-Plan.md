@@ -16,7 +16,7 @@ Done → Archived-Plan stub; no `[x]` here.
 | **1** | **S10-H** | **Clear all S10 content debt** | S10 / G3 ✓ | Clean MeshImport/DDS/scripts before S11+ |
 | **2** | **S11** | **GPU particles** | Depth + FG ✓; **S10-H** | Soft FX / emitters |
 | **3** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
-| **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
+| **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain · *also in* [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) **W3** |
 | **5** | **S14** | **Terrain** | S13 CSM preferred | Large outdoor scenes |
 | **6** | **S15** | **Hair / fur** | G-buffer ✓; S9 ✓ | Strand/card look; early aniso |
 | **7** | **S16** | Occlusion cull + compaction | S6 Hi-Z ✓, S3 cull ✓ | Dense scenes |
@@ -27,7 +27,9 @@ Done → Archived-Plan stub; no `[x]` here.
 | — | **S21** | Render lab + RHI WSI *(parallel)* | — | Measurement / WSI |
 | — | **P-Sim** | Physics / anim / AI *(parallel)* | **G2** ✓ | Slice interactivity |
 
-**Default benchmark:** `Data/Scenes/sponza_imported.json` (MeshImport blobs; `setup.ps1`). Prefer `Data/Scenes/bistro.json` + `Config/engine.bistro.json` after local ORCA import (`setup.ps1 -BistroSourceZip …` or `Scripts/Fetch-BistroOrca.ps1` + `Generate-BistroScene.ps1`). **CI smoke:** `stress.json` (unchanged).
+**Default dogfood (local):** `Data/Scenes/bistro.json` (`Config/engine.json`; requires local ORCA via `setup.ps1 -BistroSourceZip …` or Fetch+Generate). Optional: `Config/engine.bistro.json`, `sponza_imported.json`. **CI / Verify-Smoke:** `sponza.json` + `stress.json` (**unchanged** — Bistro not vendored).
+
+**WIP quality epic:** [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) — MASK foliage, TAA harden, **S13 CSM early**, SSR gates, DDGI Bistro fit.
 
 ---
 

@@ -57,6 +57,10 @@ namespace {
             { "ssrThickness", aLighting.mySsrThickness },
             { "ssrMaxSteps", aLighting.mySsrMaxSteps },
             { "ssrHistoryDepthReject", aLighting.mySsrHistoryDepthReject },
+            { "ssrEdgeFadeMargin", aLighting.mySsrEdgeFadeMargin },
+            { "ssrRoughnessFadeStart", aLighting.mySsrRoughnessFadeStart },
+            { "ssrDielectricScale", aLighting.mySsrDielectricScale },
+            { "ssrMinConfidence", aLighting.mySsrMinConfidence },
             { "specularOcclusionUseCones", aLighting.mySpecularOcclusionUseCones },
             { "localReflectionProbeEnabled", aLighting.myLocalReflectionProbeEnabled },
             { "localProbeIntensity", aLighting.myLocalProbeIntensity },
@@ -106,6 +110,18 @@ namespace {
         }
         if ( aJson.contains( "ssrHistoryDepthReject" ) ) {
             aOut.mySsrHistoryDepthReject = aJson[ "ssrHistoryDepthReject" ].get< float >();
+        }
+        if ( aJson.contains( "ssrEdgeFadeMargin" ) ) {
+            aOut.mySsrEdgeFadeMargin = aJson[ "ssrEdgeFadeMargin" ].get< float >();
+        }
+        if ( aJson.contains( "ssrRoughnessFadeStart" ) ) {
+            aOut.mySsrRoughnessFadeStart = aJson[ "ssrRoughnessFadeStart" ].get< float >();
+        }
+        if ( aJson.contains( "ssrDielectricScale" ) ) {
+            aOut.mySsrDielectricScale = aJson[ "ssrDielectricScale" ].get< float >();
+        }
+        if ( aJson.contains( "ssrMinConfidence" ) ) {
+            aOut.mySsrMinConfidence = aJson[ "ssrMinConfidence" ].get< float >();
         }
         if ( aJson.contains( "specularOcclusionUseCones" ) ) {
             aOut.mySpecularOcclusionUseCones = aJson[ "specularOcclusionUseCones" ].get< bool >();

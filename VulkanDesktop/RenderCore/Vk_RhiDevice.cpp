@@ -69,13 +69,13 @@ void Vk_RhiDevice::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTi
 }
 
 void Vk_RhiDevice::CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                                VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
+                                VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, const uint32_t aArrayLayers ) const {
+    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage, aArrayLayers );
 }
 
 void Vk_RhiDevice::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                                VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
+                                VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, const uint32_t aArrayLayers ) const {
+    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage, aArrayLayers );
 }
 
 VkShaderModule Vk_RhiDevice::CreateShaderModule( const std::vector< char >& someShaderCode ) const {

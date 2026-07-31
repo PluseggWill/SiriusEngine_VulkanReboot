@@ -15,7 +15,7 @@ void BuildContents( bool aHybridDeferred, Gfx_PostSettings& aPostSettings, Actio
     ImGui::TextDisabled( "HDR scene color -> optional TAA -> optional bloom -> tonemap to swapchain." );
 
     ImGui::Separator();
-    ImGui::Text( "Temporal AA (v0.5)" );
+    ImGui::Text( "Temporal AA (W2)" );
     const bool taaWasEnabled = aPostSettings.myTaaEnabled;
     if ( ImGui::Checkbox( "TAA enabled", &aPostSettings.myTaaEnabled ) ) {
         if ( aPostSettings.myTaaEnabled && !taaWasEnabled ) {
@@ -27,19 +27,19 @@ void BuildContents( bool aHybridDeferred, Gfx_PostSettings& aPostSettings, Actio
         }
     }
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Halton jitter + Catmull-Rom history + YCoCg variance clip + sharpen." );
+        ImGui::SetTooltip( "Halton + Catmull-Rom + YCoCg clip; unjittered MV classify for static rest; Karis current; MV dilation." );
     }
     ImGui::SliderFloat( "TAA history blend", &aPostSettings.myTaaBlend, 0.0f, 0.98f );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Base history weight (velocity increases current-frame weight). Lower = sharper." );
+        ImGui::SetTooltip( "Base history weight. At rest the shader further lowers current weight. Lower = sharper / more flicker." );
     }
     ImGui::SliderFloat( "TAA variance gamma", &aPostSettings.myTaaVarianceGamma, 0.5f, 2.5f );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "YCoCg variance clip AABB = mu +/- gamma*sigma. Lower = less ghosting, more flicker." );
+        ImGui::SetTooltip( "YCoCg clip AABB = mu +/- gamma*sigma. Widens ~2.5x when unjittered motion is below deadzone." );
     }
     ImGui::SliderFloat( "TAA sharpen", &aPostSettings.myTaaSharpen, 0.0f, 1.5f );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Unsharp amount using current-frame high frequencies after resolve." );
+        ImGui::SetTooltip( "Unsharp after resolve; fully off when camera is static (avoids Halton shimmer)." );
     }
 
     ImGui::Separator();
