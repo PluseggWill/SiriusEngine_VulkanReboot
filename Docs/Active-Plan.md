@@ -5,7 +5,7 @@
 
 Done → Archived-Plan stub; no `[x]` here.
 
-**Pivot (2026-07):** Render-first. **S10 / G3 MeshImport complete** → **S11** particles → water → CSM → terrain → hair → scale/geometry.
+**Pivot (2026-07):** Render-first. **S10 / G3 ✓** → **S10-H clear all content debt** → **S11** particles → water → CSM → terrain → hair → scale/geometry.
 
 ---
 
@@ -13,16 +13,17 @@ Done → Archived-Plan stub; no `[x]` here.
 
 | # | Sprint | Focus | Blocked by | Unlocks |
 |---|--------|--------|------------|---------|
-| **1** | **S11** | **GPU particles** | Depth + FG ✓ | Soft FX / emitters |
-| **2** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
-| **3** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
-| **4** | **S14** | **Terrain** | S13 CSM preferred | Large outdoor scenes |
-| **5** | **S15** | **Hair / fur** | G-buffer ✓; S9 ✓ | Strand/card look; early aniso |
-| **6** | **S16** | Occlusion cull + compaction | S6 Hi-Z ✓, S3 cull ✓ | Dense scenes |
-| **7** | **S17** | Meshlets | **G3** ✓ | S18 |
-| **8** | **S18** | Mesh shader + GPU mesh | S17 | Full GPU-driven path |
-| **9** | **S19** | Advanced materials + decals | G-buffer ✓ | Clearcoat / transmission / decals |
-| **10** | **S20** | Volumetrics + cinematic post | S7 ✓, **G5** ✓ | Mood / DOF / MB |
+| **1** | **S10-H** | **Clear all S10 content debt** | S10 / G3 ✓ | Clean MeshImport/DDS/scripts before S11+ |
+| **2** | **S11** | **GPU particles** | Depth + FG ✓; **S10-H** | Soft FX / emitters |
+| **3** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
+| **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
+| **5** | **S14** | **Terrain** | S13 CSM preferred | Large outdoor scenes |
+| **6** | **S15** | **Hair / fur** | G-buffer ✓; S9 ✓ | Strand/card look; early aniso |
+| **7** | **S16** | Occlusion cull + compaction | S6 Hi-Z ✓, S3 cull ✓ | Dense scenes |
+| **8** | **S17** | Meshlets | **G3** ✓; **S10-H** | S18 |
+| **9** | **S18** | Mesh shader + GPU mesh | S17 | Full GPU-driven path |
+| **10** | **S19** | Advanced materials + decals | G-buffer ✓ | Clearcoat / transmission / decals |
+| **11** | **S20** | Volumetrics + cinematic post | S7 ✓, **G5** ✓ | Mood / DOF / MB |
 | — | **S21** | Render lab + RHI WSI *(parallel)* | — | Measurement / WSI |
 | — | **P-Sim** | Physics / anim / AI *(parallel)* | **G2** ✓ | Slice interactivity |
 
@@ -37,6 +38,7 @@ flowchart TB
   S9done[S9 Temporal / G5 — done]
   S10[S10 Content pipeline]
   G3{G3 MeshImport}
+  S10H[S10-H Clear all content debt]
   S11[S11 GPU particles]
   S12[S12 Water]
   S13[S13 CSM]
@@ -55,6 +57,9 @@ flowchart TB
   S9done --> S15
   S9done --> S20
   S10 --> G3
+  G3 --> S10H
+  S10H --> S11
+  S10H --> S17
   S10 -.->|rich scenes| S11
   S10 -.->|rich scenes| S12
   S10 -.->|rich scenes| S14
@@ -70,9 +75,9 @@ flowchart TB
   S13 -.-> S20
 ```
 
-**Next:** **S11** GPU particles. Meshlets unlocked by **G3** ✓ (S17).
+**Next:** **S10-H** — clear **all** remaining S10 content debt (DDS / MeshImport / `.smesh` / scripts / hot-reload sampler / gitignore), then **S11**. Do not start S11+ feature work until S10-H closes.
 
-**Parallel OK:** S11 ∥ S13; S16 ∥ S15; S21 lab ∥ anything; P-Sim ∥ anything.
+**Parallel OK:** S21 lab RHI (unrelated to S10 debt) ∥ S10-H; after S10-H: S11 ∥ S13; S16 ∥ S15; P-Sim ∥ anything.
 
 ---
 
@@ -95,6 +100,7 @@ Pass topology: [`EngineArchitecture.md`](EngineArchitecture.md) §7.
 
 | # | Landing | Where | Plan |
 |---|---------|-------|------|
+| — | **S10-H** clear **all** S10 content debt | **#1 — before S11** | [`Wishlist.md`](Wishlist.md) §S10-H |
 | 18 | Bindless layout codegen | S21 | shader-bindless-policy maint |
 | 41 | WSI maintenance1 | **S21** | vulkan-rhi-hardening §RHI-D |
 

@@ -5,7 +5,7 @@
 
 **Shipped:** S0–S8, G4, RHI-E4 → `[Archived-Plan.md](Archived-Plan.md)`
 
-**Principle:** **S10 / G3 MeshImport ✓** → complex test scenes; then VFX/env (particles → water → terrain → hair); then scale/geometry. Sim / slice stay **parallel**.
+**Principle:** **S10 / G3 ✓** → **S10-H clear all content debt** → VFX/env (particles → water → terrain → hair); then scale/geometry. Sim / slice stay **parallel**.
 
 ---
 
@@ -14,17 +14,18 @@
 | ------------------- | ---------------------------- | ---------------------------------- | --------------------------------------- |
 | **S9**              | Temporal (MV + TAA)          | —                                  | **Done → G5** ✓                         |
 | **S10**             | **Content pipeline**         | —                                  | **Closed → G3 ✓**                       |
-| **S11**             | **GPU particles**            | Depth + FG ✓; S10 scenes preferred | Open                                    |
+| **S10-H**           | **Clear all content debt**   | S10 / G3 ✓                         | **Next (blocks S11)**                   |
+| **S11**             | **GPU particles**            | Depth + FG ✓; **S10-H**            | Open                                    |
 | **S12**             | **Water**                    | Transparent + SSR ✓; S9 preferred  | Open                                    |
 | **S13**             | Cascaded shadows             | S5 ✓                               | Open                                    |
 | **S14**             | **Terrain**                  | S13 CSM preferred                  | Open                                    |
 | **S15**             | **Hair / fur**               | G-buffer ✓; S9 preferred           | Open                                    |
 | **S16**             | Occlusion + compaction       | S6 / S3 ✓                          | Open                                    |
-| **S17**             | Meshlets                     | **G3**                             | After S10                               |
+| **S17**             | Meshlets                     | **G3**; **S10-H**                  | After S10-H                             |
 | **S18**             | Mesh shader + GPU mesh       | S17                                | Deferred                                |
 | **S19**             | Materials + decals           | G-buffer ✓                         | Open                                    |
 | **S20**             | Volumetrics + cinematic post | S7 ✓, **G5**                       | Open                                    |
-| **S21**             | Render lab + RHI             | Ownership epic pulled to Active #1 | Parallel lab / WSI                      |
+| **S21**             | Render lab + RHI             | Parallel (not S10 debt)            | Parallel lab / WSI                      |
 | **P-Sim / P-Slice** | Simulation / slice           | **G2** ✓                           | Parallel                                |
 | **Backlog**         | Unscheduled                  | —                                  | Parking                                 |
 ---
@@ -45,9 +46,55 @@
 
 ## S10 — Content pipeline *(closed 2026-07-24 → G3 ✓)*
 
-**Plan:** [`Archived/plans/content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md)
+**Plan:** [`Archived/plans/content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md) · DDS: [`Archived/plans/dds-texture-support_Plan.md`](Archived/plans/dds-texture-support_Plan.md)
 
 Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root `setup.ps1`. Bistro interior+exterior: local ORCA via `setup.ps1 -BistroSourceZip` (DDS; not in git / not Verify-Smoke).
+
+### S10 follow-up debt → **all in S10-H**
+
+| Priority | Debt | Lands in | Notes |
+|----------|------|----------|-------|
+| High | DDS reject cubemap/volume/bad headers + bound mip counts | **S10-H** | `Util_DdsDecode` |
+| High | BC1 1-bit alpha → `BC1_RGBA_*` (DXT2/4 reject or document) | **S10-H** | After decode harden |
+| High | MeshImport normals (inv-transpose) + neg-scale winding | **S10-H** | Reimport if output changes |
+| Medium | MeshImport unique ID allocator | **S10-H** | With MeshImport pass |
+| Medium | `.smesh` count/index trust + packed LE schema v2 | **S10-H** | May force reimport; unlocks S17/S18 |
+| Medium | texconv `CreateProcessW` + unique scratch dir | **S10-H** | MeshImport tooling |
+| Medium | Hot-reload refresh sampler `maxLod` | **S10-H** | Runtime / Set 1 path |
+| Medium | Bistro Generate unique `%TEMP%` fragment | **S10-H** | Scripts |
+| Medium | Sponza Import verify **all** `.smesh` | **S10-H** | Scripts / G0-friendly |
+| Low | Tighten `.gitignore` (IDE/build leftovers) | **S10-H** | Repo hygiene |
+| Low | Cubemap DDS runtime load | **Backlog** | Feature non-goal of DDS v0 (not a bug debt) |
+| — | Bistro scene JSON not in git | **Accepted** | Process: `setup.ps1 -BistroSourceZip` |
+
+---
+
+
+
+## S10-H — Clear all content debt *(before S11)*
+
+*Queue #1 on [`Active-Plan.md`](Active-Plan.md). Finish this sprint before S11+ feature work so debt does not compound.*
+
+**Deps:** S10 / **G3** ✓. **Blocks** starting S11 (policy: close S10-H first).
+
+**Ordered steps (suggested):**
+
+1. **DDS decode harden**
+   - [ ] `Util_DdsDecode`: reject cubemap / volume / array / `arraySize=0` / bad DX10 dimension; clamp mip count to `1+floor(log2(max(w,h)))`; bound payload vs file size.
+   - [ ] BC1 with 1-bit alpha → `VK_FORMAT_BC1_RGBA_*` (`Util_DdsDecode` + `Vk_TextureLoader`); reject or document DXT2/DXT4 premultiplied.
+2. **MeshImport + `.smesh`**
+   - [ ] MeshImport glTF: inverse-transpose normals; flip winding on negative determinant.
+   - [ ] MeshImport collision-free texture/material/mesh ID allocator (sanitized-name clashes).
+   - [ ] `.smesh` load: reject oversized counts; validate index range / triangle multiples.
+   - [ ] `.smesh` v2 packed little-endian disk structs (`static_assert` sizes; explicit field IO); reimport Sponza (+ local Bistro) after format bump.
+   - [ ] MeshImport texconv via `CreateProcessW` + unique scratch dir (no fixed `.texconv_tmp` race).
+3. **Runtime + scripts**
+   - [ ] After material hot reload, recreate/update shared sampler so `maxLod` matches new mip counts.
+   - [ ] `Generate-BistroScene.ps1` unique `%TEMP%` fragment path; clean on exit.
+   - [ ] `Import-SponzaMeshes.ps1` verify every `.smesh` (not first-3 sample).
+   - [ ] Tighten `.gitignore` for residual IDE/build artifacts if still leaking.
+
+**Acceptance:** [ ] All High+Medium+gitignore checkboxes above done; Verify-CI + Verify-Smoke green; `sponza_imported` (and local Bistro if present) smoke OK after any reimport.
 
 ---
 
@@ -55,9 +102,9 @@ Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root 
 
 ## S11 — GPU particles
 
-*AAA need: GPU emitters. Prefer dogfood on **S10** rich scene.*
+*AAA need: GPU emitters. Dogfood on S10 rich scene **after S10-H**.*
 
-**Deps:** Depth + FG ✓. S10 preferred (not hard block).
+**Deps:** Depth + FG ✓. **S10-H** (close first).
 
 - [ ] `particles_Plan.md`: SoA buffer, emit/simulate compute, billboard VS/FS.
 - [ ] Soft particles vs depth; lit/unlit; additive or sorted v0.
@@ -87,7 +134,7 @@ Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root 
 
 ## S13 — Cascaded shadow maps
 
-**Deps:** S5 ✓. **Preferred before S14.**
+**Deps:** S5 ✓. **Preferred before S14.** (S10-H BC1 alpha expected already landed.)
 
 - [ ] `csm_Plan.md`: 3–4 cascades, splits, matrix upload.
 - [ ] Cascade select + PCF/PCSS v0; debug tint; bias controls.
@@ -141,7 +188,7 @@ Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root 
 
 ## S17 — Meshlets (M3)
 
-**Deps:** **G3** (S10).
+**Deps:** **G3** (S10). **S10-H** (MeshImport / `.smesh` debt cleared).
 
 - [ ] Meshlet builder + asset format + upload + bounds debug.
 - [ ] Optional meshlet LOD — *deps: S1 LOD chains*.
@@ -235,7 +282,10 @@ Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root 
 - [ ] Task shader amplification — *post-S18*.
 - [ ] RHI-E1 / E2 / E3 / E5; VSM / RT shadows research.
 - [ ] Denser strand hair; ocean FFT; virtual texturing terrain.
-- [ ] Bistro exterior full · San Miguel (S10 lands interior only).
+- [ ] Cubemap DDS runtime load (explicit non-goal of DDS v0; IBL stays face PNG / bake path).
+- [ ] San Miguel / additional ORCA packs (Bistro interior+exterior already scripted locally).
 - [ ] Editor, networking, non-Windows, navmesh, full BT, audio.
+
+**Accepted process (not a sprint task):** Bistro `bistro*.json` + `imported/` stay gitignored; regenerate via `setup.ps1 -BistroSourceZip`.
 
 **Parking:** property editor; cross-platform windowing; material graph.

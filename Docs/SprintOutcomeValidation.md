@@ -18,7 +18,8 @@ Close-out runbook for **active** sprints. Queue: [`Active-Plan.md`](Active-Plan.
 | S0–S8, G4, P0–P4 | Lighting + FG + RHI-E4 | **Shipped** |
 | **S9 / G5** | Temporal / TAA | **Shipped** |
 | **gfx-rhi-ownership** | Retire facades + Init→Gfx (O1–O5) | **Queue #1** |
-| **S10** | Content pipeline (**G3** + rich scenes) | After ownership preferred |
+| **S10** | Content pipeline (**G3** + rich scenes) | Closed |
+| **S10-H** | Clear **all** S10 content debt | **Next (blocks S11)** |
 | **S11** | GPU particles | Open |
 | **S12** | Water | Open |
 | **S13** | CSM shadows | Open |
@@ -53,6 +54,13 @@ Close-out runbook for **active** sprints. Queue: [`Active-Plan.md`](Active-Plan.
 - Bistro: `setup.ps1 -BistroSourceZip` / Fetch+Generate → local `bistro.json` (interior+exterior, BC DDS); `engine.bistro.json` + CREDITS (not Verify-Smoke)
 - Caps dogfood: entity slab / bindless textures sized for ~4k entities / ~200 albedo (see `Vk_DescriptorPolicy.h`)
 - Dogfood path documented; **CI smoke unchanged** (`stress.json`)
+- **Follow-up:** **all** remaining debt → **S10-H** (blocks S11) — [`Wishlist.md`](Wishlist.md) §S10-H
+
+<a id="validation-s10-h"></a>
+## S10-H (clear all content debt)
+
+- DDS harden + BC1 alpha · MeshImport normals/IDs/texconv · `.smesh` trust+v2 · hot-reload sampler maxLod · Bistro/Sponza script harden · gitignore
+- Verify-CI + Verify-Smoke green; reimport smoke OK
 
 <a id="validation-s11"></a>
 ## S11 (GPU particles)
@@ -87,7 +95,8 @@ Close-out runbook for **active** sprints. Queue: [`Active-Plan.md`](Active-Plan.
 <a id="validation-s17"></a>
 ## S17 (meshlets)
 
-- ≥1 mesh correct segmentation + bounds viz
+- ≥1 production mesh segmented + bounds viz
+- Assumes **S10-H** MeshImport / `.smesh` debt already closed
 
 <a id="validation-s18"></a>
 ## S18 (mesh shader + GPU mesh)
