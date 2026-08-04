@@ -84,7 +84,7 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
     }
     Rhi_Texture shadowDepth = aCore.myShadowMapState.myGfx.myDepth;
     Rhi_Sampler shadowCmp   = aCore.myShadowMapState.myGfx.myCompareSampler;
-    Rhi_Buffer  lightingBuf = RhiVulkan::BufferAdopt( aCore.myLightingGlobalsBuffer.myBuffer );
+    Rhi_Buffer  lightingBuf = RhiVulkan::BufferAdopt( rhi, aCore.myLightingGlobalsBuffer.myBuffer );
 
     Gfx_ShadowAoSoftPass::DescriptorUpdateDesc desc{};
     desc.myFramesInFlight        = MAX_FRAMES_IN_FLIGHT;
@@ -98,6 +98,7 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
     desc.myLightingGlobalsRange  = sizeof( Gpu_LightingGlobals );
     Gfx_ShadowAoSoftPass::UpdateDescriptors( rhi, desc, state.myGfx );
 
+    Rhi::DeviceDestroyBuffer( rhi, lightingBuf );
     Rhi::DeviceDestroyTexture( rhi, depthTex );
     Rhi::DeviceDestroyTexture( rhi, worldPosTex );
 }

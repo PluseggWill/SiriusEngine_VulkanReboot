@@ -254,12 +254,15 @@ bool CreateGfxTonemapResources( Vk_Renderer& aCore ) {
     desc.myVertSpirvBytes = vertSpv.size();
     desc.myFragSpirv      = fragSpv.data();
     desc.myFragSpirvBytes = fragSpv.size();
-    desc.myRenderPass     = RhiVulkan::RenderPassAdopt( aCore.mySwapchainCtx.myRenderPass );
+    // Swapchain RP borrow, only needed while the tonemap pipeline is (re)created.
+    desc.myRenderPass     = RhiVulkan::RenderPassAdopt( aCore.myGfxRhiDevice, aCore.mySwapchainCtx.myRenderPass );
     desc.mySampleCount    = SwapchainSampleCount( aCore );
     desc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
 
-    return state.myGfx.myTonemapReady ? Gfx_PostProcessPass::CreateOrRecreateTonemapPipeline( aCore.myGfxRhiDevice, desc, state.myGfx )
-                                      : Gfx_PostProcessPass::CreateTonemapResources( aCore.myGfxRhiDevice, desc, state.myGfx );
+    const bool created = state.myGfx.myTonemapReady ? Gfx_PostProcessPass::CreateOrRecreateTonemapPipeline( aCore.myGfxRhiDevice, desc, state.myGfx )
+                                                    : Gfx_PostProcessPass::CreateTonemapResources( aCore.myGfxRhiDevice, desc, state.myGfx );
+    Rhi::DeviceDestroyRenderPass( aCore.myGfxRhiDevice, desc.myRenderPass );
+    return created;
 }
 
 void CreatePipelineResources( Vk_Renderer& aCore ) {
@@ -484,11 +487,12 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
     UpdateTonemapDescriptors( aCore, aFrameIndex );
 
     Gfx_PostProcessPass::TonemapGpu gpu{};
-    gpu.myPipeline    = state.myGfx.myTonemapPipeline;
-    gpu.myLayout      = state.myGfx.myTonemapLayout;
-    gpu.mySet         = state.myGfx.myTonemapSets[ aFrameIndex ];
-    gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.mySwapchainCtx.myRenderPass );
-    gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.mySwapchainCtx.mySwapChainFrameBuffers[ aImageIndex ] );
+    gpu.myPipeline = state.myGfx.myTonemapPipeline;
+    gpu.myLayout   = state.myGfx.myTonemapLayout;
+    gpu.mySet      = state.myGfx.myTonemapSets[ aFrameIndex ];
+    // Per-frame borrow of swapchain WSI objects; released right after RecordTonemap.
+    gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.myGfxRhiDevice, aCore.mySwapchainCtx.myRenderPass );
+    gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.myGfxRhiDevice, aCore.mySwapchainCtx.mySwapChainFrameBuffers[ aImageIndex ] );
     gpu.mySceneColor  = state.myGfx.mySceneColor;
     gpu.myBloomPing   = state.myGfx.myBloomPing;
 
@@ -509,6 +513,9 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
     input.myPush.tonemapMode    = post.myTonemapMode != 0 ? 1u : 0u;
 
     Gfx_PostProcessPass::RecordTonemap( frameCmd.Get(), gpu, input );
+
+    Rhi::DeviceDestroyRenderPass( aCore.myGfxRhiDevice, gpu.myRenderPass );
+    Rhi::DeviceDestroyFramebuffer( aCore.myGfxRhiDevice, gpu.myFramebuffer );
 
     Vk_PostProcessPassDetail::gSceneColorLayout = Vk_FrameCmd::ImageLayoutToVk( sceneLayout );
     Vk_PostProcessPassDetail::gBloomPingLayout  = Vk_FrameCmd::ImageLayoutToVk( pingLayout );

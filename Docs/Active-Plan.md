@@ -7,13 +7,16 @@ Done → Archived-Plan stub; no `[x]` here.
 
 **Pivot (2026-07):** Render-first. **S10 / G3 ✓** → **S10-H clear all content debt** → **S11** particles → water → CSM → terrain → hair → scale/geometry.
 
+**Inserted (2026-08-03):** **FND render-foundation hardening** (arch review P0–P3) lands **before S10-H** — plan: [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md).
+
 ---
 
 ## Queue (execution order)
 
 | # | Sprint | Focus | Blocked by | Unlocks |
 |---|--------|--------|------------|---------|
-| **1** | **S10-H** | **Clear all S10 content debt** | S10 / G3 ✓ | Clean MeshImport/DDS/scripts before S11+ |
+| **0** | **FND** | **Render-foundation hardening** (Rhi handles/surface, geometry→Gfx, layout tracker, hygiene) | — | Solid RenderCore/Rhi/Gfx base for S10-H+ |
+| **1** | **S10-H** | **Clear all S10 content debt** | **FND**; S10 / G3 ✓ | Clean MeshImport/DDS/scripts before S11+ |
 | **2** | **S11** | **GPU particles** | Depth + FG ✓; **S10-H** | Soft FX / emitters |
 | **3** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
 | **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
@@ -38,6 +41,7 @@ flowchart TB
   S9done[S9 Temporal / G5 — done]
   S10[S10 Content pipeline]
   G3{G3 MeshImport}
+  FND[FND Render-foundation hardening]
   S10H[S10-H Clear all content debt]
   S11[S11 GPU particles]
   S12[S12 Water]
@@ -53,6 +57,7 @@ flowchart TB
   S21[S21 Lab + RHI]
 
   OwnDone -.->|done| S10
+  FND --> S10H
   S9done --> S12
   S9done --> S15
   S9done --> S20
@@ -75,7 +80,7 @@ flowchart TB
   S13 -.-> S20
 ```
 
-**Next:** **S10-H** — clear **all** remaining S10 content debt (DDS / MeshImport / `.smesh` / scripts / hot-reload sampler / gitignore), then **S11**. Do not start S11+ feature work until S10-H closes.
+**Next:** **FND** render-foundation hardening (arch review 2026-08-03: P0 robustness → Rhi surface → geometry→Gfx migration → hygiene; full task list in the epic plan). **Then S10-H** — clear **all** remaining S10 content debt (DDS / MeshImport / `.smesh` / scripts / hot-reload sampler / gitignore), then **S11**. Do not start S10-H / S11+ feature work until FND closes.
 
 **Parallel OK:** S21 lab RHI (unrelated to S10 debt) ∥ S10-H; after S10-H: S11 ∥ S13; S16 ∥ S15; P-Sim ∥ anything.
 
@@ -100,7 +105,8 @@ Pass topology: [`EngineArchitecture.md`](EngineArchitecture.md) §7.
 
 | # | Landing | Where | Plan |
 |---|---------|-------|------|
-| — | **S10-H** clear **all** S10 content debt | **#1 — before S11** | [`Wishlist.md`](Wishlist.md) §S10-H |
+| — | **FND** render-foundation hardening | **#0 — before S10-H** | [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) |
+| — | **S10-H** clear **all** S10 content debt | **#1 — after FND** | [`Wishlist.md`](Wishlist.md) §S10-H |
 | 18 | Bindless layout codegen | S21 | shader-bindless-policy maint |
 | 41 | WSI maintenance1 | **S21** | vulkan-rhi-hardening §RHI-D |
 

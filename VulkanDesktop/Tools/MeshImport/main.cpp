@@ -188,11 +188,11 @@ std::string CopyOrResizeDds( const fs::path& aSrc, const fs::path& aDstDir, cons
 
     // Build argv-style command. On Win32, if any arg is quoted, wrap the whole line in an extra
     // pair of quotes so cmd /C (via std::system) does not mis-parse the executable path.
-    std::string inner = QuoteArg( texconv ) + " -nologo -y -ft dds -f " + TexconvFormatFlag( format ) + " -w " + std::to_string( outW ) + " -h "
-                        + std::to_string( outH ) + " -m 0 -o " + QuoteArg( scratchDir ) + " -- " + QuoteArg( aSrc );
+    std::string inner = QuoteArg( texconv ) + " -nologo -y -ft dds -f " + TexconvFormatFlag( format ) + " -w " + std::to_string( outW ) + " -h " + std::to_string( outH )
+                        + " -m 0 -o " + QuoteArg( scratchDir ) + " -- " + QuoteArg( aSrc );
 #if defined( _WIN32 )
-    const bool needsWrap = inner.find( '"' ) != std::string::npos;
-    const std::string cmd = needsWrap ? ( "\"" + inner + "\"" ) : inner;
+    const bool        needsWrap = inner.find( '"' ) != std::string::npos;
+    const std::string cmd       = needsWrap ? ( "\"" + inner + "\"" ) : inner;
 #else
     const std::string cmd = inner;
 #endif

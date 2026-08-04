@@ -4,6 +4,7 @@
 #include "../Rhi/Rhi_CommandList.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Rhi/Rhi_Enums.h"
+#include "../Util/Util_Logger.h"
 #include "Vk_RhiDevice.h"
 
 #include <vk_mem_alloc.h>
@@ -11,7 +12,9 @@
 
 #include <cstddef>
 #include <cstring>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -57,6 +60,9 @@ struct DeviceImpl {
     std::unordered_map< uint64_t, VkRenderPass >                           myRenderPasses;
     std::unordered_map< uint64_t, VkFramebuffer >                          myFramebuffers;
     std::unordered_map< uint64_t, std::pair< VkDescriptorSet, uint64_t > > myDescriptorSets;  // set, poolId
+    // Ids registered by RhiVulkan::*Adopt (single id space, so one set covers all types).
+    // Destroy paths erase the table entry but must never destroy the native handle.
+    std::unordered_set< uint64_t > myNonOwnedIds;
 };
 
 DeviceImpl* AsDevice( const Rhi_Device& aDevice ) {
@@ -65,6 +71,28 @@ DeviceImpl* AsDevice( const Rhi_Device& aDevice ) {
 
 CommandListImpl* AsCmd( const Rhi_CommandList& aList ) {
     return static_cast< CommandListImpl* >( aList.myImpl );
+}
+
+void MarkNonOwned( DeviceImpl* aImpl, uint64_t aId ) {
+    aImpl->myNonOwnedIds.insert( aId );
+}
+
+bool IsNonOwned( const DeviceImpl* aImpl, uint64_t aId ) {
+    return aImpl != nullptr && aImpl->myNonOwnedIds.find( aId ) != aImpl->myNonOwnedIds.end();
+}
+
+void ForgetNonOwned( DeviceImpl* aImpl, uint64_t aId ) {
+    aImpl->myNonOwnedIds.erase( aId );
+}
+
+// One-shot error log for stale/foreign handle ids. Backend is single-render-thread by design,
+// so the static set needs no synchronization. Off hot path (only fires on contract violation).
+void LogUnknownIdOnce( const char* aKind, uint64_t aId ) {
+    static std::unordered_set< std::string > sLoggedKeys;
+    const std::string                        key = std::string( aKind ) + ":" + std::to_string( aId );
+    if ( sLoggedKeys.insert( key ).second ) {
+        UtilLogger::Error( "RHI", "Unknown " + std::string( aKind ) + " id=" + std::to_string( aId ) + " (stale or foreign handle); call ignored." );
+    }
 }
 
 void RetainDevice( DeviceImpl* aImpl ) {
@@ -90,70 +118,63 @@ void DestroyOwnedResources( DeviceImpl* aImpl ) {
         aImpl->myRenderPasses.clear();
         aImpl->myFramebuffers.clear();
         aImpl->myDescriptorSets.clear();
+        aImpl->myNonOwnedIds.clear();
         return;
     }
 
     for ( auto& [ id, fb ] : aImpl->myFramebuffers ) {
-        ( void )id;
-        if ( fb != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && fb != VK_NULL_HANDLE ) {
             vkDestroyFramebuffer( device, fb, nullptr );
         }
     }
     aImpl->myFramebuffers.clear();
 
     for ( auto& [ id, rp ] : aImpl->myRenderPasses ) {
-        ( void )id;
-        if ( rp != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && rp != VK_NULL_HANDLE ) {
             vkDestroyRenderPass( device, rp, nullptr );
         }
     }
     aImpl->myRenderPasses.clear();
 
     for ( auto& [ id, pipeline ] : aImpl->myPipelines ) {
-        ( void )id;
-        if ( pipeline != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && pipeline != VK_NULL_HANDLE ) {
             vkDestroyPipeline( device, pipeline, nullptr );
         }
     }
     aImpl->myPipelines.clear();
 
     for ( auto& [ id, layout ] : aImpl->myPipelineLayouts ) {
-        ( void )id;
-        if ( layout != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && layout != VK_NULL_HANDLE ) {
             vkDestroyPipelineLayout( device, layout, nullptr );
         }
     }
     aImpl->myPipelineLayouts.clear();
 
-    aImpl->myDescriptorSets.clear();  // pool owns set memory
+    aImpl->myDescriptorSets.clear();  // pool owns set memory (adopted sets are external)
 
     for ( auto& [ id, pool ] : aImpl->myPools ) {
-        ( void )id;
-        if ( pool != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && pool != VK_NULL_HANDLE ) {
             vkDestroyDescriptorPool( device, pool, nullptr );
         }
     }
     aImpl->myPools.clear();
 
     for ( auto& [ id, layout ] : aImpl->mySetLayouts ) {
-        ( void )id;
-        if ( layout != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && layout != VK_NULL_HANDLE ) {
             vkDestroyDescriptorSetLayout( device, layout, nullptr );
         }
     }
     aImpl->mySetLayouts.clear();
 
     for ( auto& [ id, sampler ] : aImpl->mySamplers ) {
-        ( void )id;
-        if ( sampler != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && sampler != VK_NULL_HANDLE ) {
             vkDestroySampler( device, sampler, nullptr );
         }
     }
     aImpl->mySamplers.clear();
 
     for ( auto& [ id, shader ] : aImpl->myShaders ) {
-        ( void )id;
-        if ( shader != VK_NULL_HANDLE ) {
+        if ( !IsNonOwned( aImpl, id ) && shader != VK_NULL_HANDLE ) {
             vkDestroyShaderModule( device, shader, nullptr );
         }
     }
@@ -181,6 +202,7 @@ void DestroyOwnedResources( DeviceImpl* aImpl ) {
         }
     }
     aImpl->myBuffers.clear();
+    aImpl->myNonOwnedIds.clear();
 }
 
 void ReleaseDevice( DeviceImpl* aImpl ) {
@@ -448,64 +470,90 @@ bool HasLogicalDevice( const DeviceImpl* aImpl ) {
     return aImpl != nullptr && aImpl->myVk != nullptr && aImpl->myVk->myDeviceCtx.myDevice != VK_NULL_HANDLE;
 }
 
+// Table-only resolution: created and adopted handles live in the device tables. A miss means
+// a stale or foreign handle — log once and fail closed; never reinterpret an id as a pointer.
 VkPipeline ResolvePipeline( DeviceImpl* aDevice, Rhi_Pipeline aPipeline ) {
+    if ( aPipeline.myId == 0 ) {
+        return VK_NULL_HANDLE;
+    }
     if ( aDevice != nullptr ) {
         auto it = aDevice->myPipelines.find( aPipeline.myId );
         if ( it != aDevice->myPipelines.end() ) {
             return it->second;
         }
     }
-    return reinterpret_cast< VkPipeline >( static_cast< uintptr_t >( aPipeline.myId ) );
+    LogUnknownIdOnce( "Rhi_Pipeline", aPipeline.myId );
+    return VK_NULL_HANDLE;
 }
 
 VkPipelineLayout ResolvePipelineLayout( DeviceImpl* aDevice, Rhi_PipelineLayout aLayout ) {
+    if ( aLayout.myId == 0 ) {
+        return VK_NULL_HANDLE;
+    }
     if ( aDevice != nullptr ) {
         auto it = aDevice->myPipelineLayouts.find( aLayout.myId );
         if ( it != aDevice->myPipelineLayouts.end() ) {
             return it->second;
         }
     }
-    return reinterpret_cast< VkPipelineLayout >( static_cast< uintptr_t >( aLayout.myId ) );
+    LogUnknownIdOnce( "Rhi_PipelineLayout", aLayout.myId );
+    return VK_NULL_HANDLE;
 }
 
 VkDescriptorSetLayout ResolveDescriptorSetLayout( DeviceImpl* aDevice, Rhi_DescriptorSetLayout aLayout ) {
+    if ( aLayout.myId == 0 ) {
+        return VK_NULL_HANDLE;
+    }
     if ( aDevice != nullptr ) {
         auto it = aDevice->mySetLayouts.find( aLayout.myId );
         if ( it != aDevice->mySetLayouts.end() ) {
             return it->second;
         }
     }
-    return reinterpret_cast< VkDescriptorSetLayout >( static_cast< uintptr_t >( aLayout.myId ) );
+    LogUnknownIdOnce( "Rhi_DescriptorSetLayout", aLayout.myId );
+    return VK_NULL_HANDLE;
 }
 
 VkDescriptorSet ResolveDescriptorSet( DeviceImpl* aDevice, Rhi_DescriptorSet aSet ) {
+    if ( aSet.myId == 0 ) {
+        return VK_NULL_HANDLE;
+    }
     if ( aDevice != nullptr ) {
         auto it = aDevice->myDescriptorSets.find( aSet.myId );
         if ( it != aDevice->myDescriptorSets.end() ) {
             return it->second.first;
         }
     }
-    return reinterpret_cast< VkDescriptorSet >( static_cast< uintptr_t >( aSet.myId ) );
+    LogUnknownIdOnce( "Rhi_DescriptorSet", aSet.myId );
+    return VK_NULL_HANDLE;
 }
 
 VkRenderPass ResolveRenderPass( DeviceImpl* aDevice, Rhi_RenderPass aRenderPass ) {
+    if ( aRenderPass.myId == 0 ) {
+        return VK_NULL_HANDLE;
+    }
     if ( aDevice != nullptr ) {
         auto it = aDevice->myRenderPasses.find( aRenderPass.myId );
         if ( it != aDevice->myRenderPasses.end() ) {
             return it->second;
         }
     }
-    return reinterpret_cast< VkRenderPass >( static_cast< uintptr_t >( aRenderPass.myId ) );
+    LogUnknownIdOnce( "Rhi_RenderPass", aRenderPass.myId );
+    return VK_NULL_HANDLE;
 }
 
 VkFramebuffer ResolveFramebuffer( DeviceImpl* aDevice, Rhi_Framebuffer aFramebuffer ) {
+    if ( aFramebuffer.myId == 0 ) {
+        return VK_NULL_HANDLE;
+    }
     if ( aDevice != nullptr ) {
         auto it = aDevice->myFramebuffers.find( aFramebuffer.myId );
         if ( it != aDevice->myFramebuffers.end() ) {
             return it->second;
         }
     }
-    return reinterpret_cast< VkFramebuffer >( static_cast< uintptr_t >( aFramebuffer.myId ) );
+    LogUnknownIdOnce( "Rhi_Framebuffer", aFramebuffer.myId );
+    return VK_NULL_HANDLE;
 }
 
 Rhi_Device MakeDeviceHandle( DeviceImpl* aImpl ) {
@@ -617,7 +665,11 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
     for ( uint32_t i = 0; i < aBarrierCount; ++i ) {
         const ImageBarrier& b  = aBarriers[ i ];
         auto                it = impl->myDevice->myTextures.find( b.myTexture.myId );
-        if ( it == impl->myDevice->myTextures.end() || it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
+        if ( it == impl->myDevice->myTextures.end() ) {
+            LogUnknownIdOnce( "Rhi_Texture", b.myTexture.myId );
+            continue;
+        }
+        if ( it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
             continue;
         }
         VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
@@ -658,8 +710,11 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const BufferBarrier* aB
     for ( uint32_t i = 0; i < aBarrierCount; ++i ) {
         const BufferBarrier& b  = aBarriers[ i ];
         auto                 it = impl->myDevice->myBuffers.find( b.myBuffer.myId );
-        const VkBuffer       resolved =
-            ( it != impl->myDevice->myBuffers.end() ) ? it->second.myAlloc.myBuffer : reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( b.myBuffer.myId ) );
+        if ( it == impl->myDevice->myBuffers.end() ) {
+            LogUnknownIdOnce( "Rhi_Buffer", b.myBuffer.myId );
+            continue;
+        }
+        const VkBuffer resolved = it->second.myAlloc.myBuffer;
         if ( resolved == VK_NULL_HANDLE ) {
             continue;
         }
@@ -758,7 +813,8 @@ VkBuffer ResolveVkBuffer( CommandListImpl* aImpl, Rhi_Buffer aBuffer ) {
     if ( it != aImpl->myDevice->myBuffers.end() ) {
         return it->second.myAlloc.myBuffer;
     }
-    return reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( aBuffer.myId ) );
+    LogUnknownIdOnce( "Rhi_Buffer", aBuffer.myId );
+    return VK_NULL_HANDLE;
 }
 
 void CommandListBindVertexBuffer( Rhi_CommandList& aList, uint32_t aBinding, Rhi_Buffer aBuffer, uint64_t aOffsetBytes ) {
@@ -906,6 +962,7 @@ void DeviceDestroyBuffer( Rhi_Device& aDevice, Rhi_Buffer& aBuffer ) {
     }
     auto it = impl->myBuffers.find( aBuffer.myId );
     if ( it == impl->myBuffers.end() ) {
+        LogUnknownIdOnce( "Rhi_Buffer", aBuffer.myId );
         aBuffer.myId = 0;
         return;
     }
@@ -916,6 +973,7 @@ void DeviceDestroyBuffer( Rhi_Device& aDevice, Rhi_Buffer& aBuffer ) {
     if ( it->second.myOwned && HasLogicalDevice( impl ) && it->second.myAlloc.myBuffer != VK_NULL_HANDLE ) {
         vmaDestroyBuffer( impl->myVk->myDeviceCtx.myAllocator, it->second.myAlloc.myBuffer, it->second.myAlloc.myAllocation );
     }
+    ForgetNonOwned( impl, aBuffer.myId );
     impl->myBuffers.erase( it );
     aBuffer.myId = 0;
 }
@@ -961,6 +1019,7 @@ void DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture ) {
     }
     auto it = impl->myTextures.find( aTexture.myId );
     if ( it == impl->myTextures.end() ) {
+        LogUnknownIdOnce( "Rhi_Texture", aTexture.myId );
         aTexture.myId = 0;
         return;
     }
@@ -972,6 +1031,7 @@ void DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture ) {
             vmaDestroyImage( impl->myVk->myDeviceCtx.myAllocator, it->second.myAlloc.myImage, it->second.myAlloc.myAllocation );
         }
     }
+    ForgetNonOwned( impl, aTexture.myId );
     impl->myTextures.erase( it );
     aTexture.myId = 0;
 }
@@ -1047,12 +1107,14 @@ void DeviceDestroyShaderModule( Rhi_Device& aDevice, Rhi_ShaderModule& aModule )
     }
     auto it = impl->myShaders.find( aModule.myId );
     if ( it == impl->myShaders.end() ) {
+        LogUnknownIdOnce( "Rhi_ShaderModule", aModule.myId );
         aModule.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aModule.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyShaderModule( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aModule.myId );
     impl->myShaders.erase( it );
     aModule.myId = 0;
 }
@@ -1133,12 +1195,14 @@ void DeviceDestroySampler( Rhi_Device& aDevice, Rhi_Sampler& aSampler ) {
     }
     auto it = impl->mySamplers.find( aSampler.myId );
     if ( it == impl->mySamplers.end() ) {
+        LogUnknownIdOnce( "Rhi_Sampler", aSampler.myId );
         aSampler.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aSampler.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroySampler( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aSampler.myId );
     impl->mySamplers.erase( it );
     aSampler.myId = 0;
 }
@@ -1177,12 +1241,14 @@ void DeviceDestroyDescriptorSetLayout( Rhi_Device& aDevice, Rhi_DescriptorSetLay
     }
     auto it = impl->mySetLayouts.find( aLayout.myId );
     if ( it == impl->mySetLayouts.end() ) {
+        LogUnknownIdOnce( "Rhi_DescriptorSetLayout", aLayout.myId );
         aLayout.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aLayout.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyDescriptorSetLayout( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aLayout.myId );
     impl->mySetLayouts.erase( it );
     aLayout.myId = 0;
 }
@@ -1220,21 +1286,24 @@ void DeviceDestroyDescriptorPool( Rhi_Device& aDevice, Rhi_DescriptorPool& aPool
     }
     auto it = impl->myPools.find( aPool.myId );
     if ( it == impl->myPools.end() ) {
+        LogUnknownIdOnce( "Rhi_DescriptorPool", aPool.myId );
         aPool.myId = 0;
         return;
     }
-    // Drop sets allocated from this pool only.
+    // Drop sets allocated from this pool only (adopted sets carry poolId 0 and stay).
     for ( auto setIt = impl->myDescriptorSets.begin(); setIt != impl->myDescriptorSets.end(); ) {
         if ( setIt->second.second == aPool.myId ) {
+            ForgetNonOwned( impl, setIt->first );
             setIt = impl->myDescriptorSets.erase( setIt );
         }
         else {
             ++setIt;
         }
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aPool.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyDescriptorPool( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aPool.myId );
     impl->myPools.erase( it );
     aPool.myId = 0;
 }
@@ -1266,6 +1335,24 @@ Rhi_DescriptorSet DeviceAllocateDescriptorSet( Rhi_Device& aDevice, Rhi_Descript
     Rhi_DescriptorSet out;
     out.myId = id;
     return out;
+}
+
+void DeviceDestroyDescriptorSet( Rhi_Device& aDevice, Rhi_DescriptorSet& aSet ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aSet.myId == 0 ) {
+        return;
+    }
+    auto it = impl->myDescriptorSets.find( aSet.myId );
+    if ( it == impl->myDescriptorSets.end() ) {
+        LogUnknownIdOnce( "Rhi_DescriptorSet", aSet.myId );
+        aSet.myId = 0;
+        return;
+    }
+    // Erase-only by design: set storage is owned by its pool (allocated) or by an external
+    // owner (adopted). Pool teardown already scrubs its allocated sets.
+    ForgetNonOwned( impl, aSet.myId );
+    impl->myDescriptorSets.erase( it );
+    aSet.myId = 0;
 }
 
 Rhi_PipelineLayout DeviceCreatePipelineLayout( Rhi_Device& aDevice, const PipelineLayoutDesc& aDesc ) {
@@ -1315,12 +1402,14 @@ void DeviceDestroyPipelineLayout( Rhi_Device& aDevice, Rhi_PipelineLayout& aLayo
     }
     auto it = impl->myPipelineLayouts.find( aLayout.myId );
     if ( it == impl->myPipelineLayouts.end() ) {
+        LogUnknownIdOnce( "Rhi_PipelineLayout", aLayout.myId );
         aLayout.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aLayout.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyPipelineLayout( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aLayout.myId );
     impl->myPipelineLayouts.erase( it );
     aLayout.myId = 0;
 }
@@ -1366,12 +1455,14 @@ void DeviceDestroyPipeline( Rhi_Device& aDevice, Rhi_Pipeline& aPipeline ) {
     }
     auto it = impl->myPipelines.find( aPipeline.myId );
     if ( it == impl->myPipelines.end() ) {
+        LogUnknownIdOnce( "Rhi_Pipeline", aPipeline.myId );
         aPipeline.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aPipeline.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyPipeline( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aPipeline.myId );
     impl->myPipelines.erase( it );
     aPipeline.myId = 0;
 }
@@ -1504,12 +1595,14 @@ void DeviceDestroyRenderPass( Rhi_Device& aDevice, Rhi_RenderPass& aRenderPass )
     }
     auto it = impl->myRenderPasses.find( aRenderPass.myId );
     if ( it == impl->myRenderPasses.end() ) {
+        LogUnknownIdOnce( "Rhi_RenderPass", aRenderPass.myId );
         aRenderPass.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aRenderPass.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyRenderPass( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aRenderPass.myId );
     impl->myRenderPasses.erase( it );
     aRenderPass.myId = 0;
 }
@@ -1560,12 +1653,14 @@ void DeviceDestroyFramebuffer( Rhi_Device& aDevice, Rhi_Framebuffer& aFramebuffe
     }
     auto it = impl->myFramebuffers.find( aFramebuffer.myId );
     if ( it == impl->myFramebuffers.end() ) {
+        LogUnknownIdOnce( "Rhi_Framebuffer", aFramebuffer.myId );
         aFramebuffer.myId = 0;
         return;
     }
-    if ( HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
+    if ( !IsNonOwned( impl, aFramebuffer.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
         vkDestroyFramebuffer( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
     }
+    ForgetNonOwned( impl, aFramebuffer.myId );
     impl->myFramebuffers.erase( it );
     aFramebuffer.myId = 0;
 }
@@ -1750,15 +1845,13 @@ void DeviceUpdateDescriptorImages( Rhi_Device& aDevice, const DescriptorImageWri
     }
     std::vector< VkDescriptorImageInfo > imageInfos( aWriteCount );
     std::vector< VkWriteDescriptorSet >  writes( aWriteCount );
+    uint32_t                             outCount = 0;
     for ( uint32_t i = 0; i < aWriteCount; ++i ) {
         const DescriptorImageWrite& w     = aWrites[ i ];
-        VkDescriptorSet             set   = VK_NULL_HANDLE;
         auto                        setIt = impl->myDescriptorSets.find( w.mySet.myId );
-        if ( setIt != impl->myDescriptorSets.end() ) {
-            set = setIt->second.first;
-        }
-        else {
-            set = reinterpret_cast< VkDescriptorSet >( static_cast< uintptr_t >( w.mySet.myId ) );
+        if ( setIt == impl->myDescriptorSets.end() ) {
+            LogUnknownIdOnce( "Rhi_DescriptorSet", w.mySet.myId );
+            continue;
         }
         VkSampler sampler = VK_NULL_HANDLE;
         if ( w.mySampler ) {
@@ -1767,7 +1860,8 @@ void DeviceUpdateDescriptorImages( Rhi_Device& aDevice, const DescriptorImageWri
                 sampler = sampIt->second;
             }
             else {
-                sampler = reinterpret_cast< VkSampler >( static_cast< uintptr_t >( w.mySampler.myId ) );
+                LogUnknownIdOnce( "Rhi_Sampler", w.mySampler.myId );
+                continue;
             }
         }
         VkImageView view  = VK_NULL_HANDLE;
@@ -1775,19 +1869,27 @@ void DeviceUpdateDescriptorImages( Rhi_Device& aDevice, const DescriptorImageWri
         if ( texIt != impl->myTextures.end() ) {
             view = texIt->second.myView;
         }
-        imageInfos[ i ].sampler     = sampler;
-        imageInfos[ i ].imageView   = view;
-        imageInfos[ i ].imageLayout = ToVkLayout( w.myLayout );
+        else if ( w.myTexture ) {
+            LogUnknownIdOnce( "Rhi_Texture", w.myTexture.myId );
+            continue;
+        }
+        imageInfos[ outCount ].sampler     = sampler;
+        imageInfos[ outCount ].imageView   = view;
+        imageInfos[ outCount ].imageLayout = ToVkLayout( w.myLayout );
 
-        writes[ i ]                 = {};
-        writes[ i ].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[ i ].dstSet          = set;
-        writes[ i ].dstBinding      = w.myBinding;
-        writes[ i ].descriptorCount = 1;
-        writes[ i ].descriptorType  = ToVkDescriptorType( w.myType );
-        writes[ i ].pImageInfo      = &imageInfos[ i ];
+        writes[ outCount ]                 = {};
+        writes[ outCount ].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[ outCount ].dstSet          = setIt->second.first;
+        writes[ outCount ].dstBinding      = w.myBinding;
+        writes[ outCount ].descriptorCount = 1;
+        writes[ outCount ].descriptorType  = ToVkDescriptorType( w.myType );
+        writes[ outCount ].pImageInfo      = &imageInfos[ outCount ];
+        ++outCount;
     }
-    vkUpdateDescriptorSets( impl->myVk->myDeviceCtx.myDevice, aWriteCount, writes.data(), 0, nullptr );
+    if ( outCount == 0 ) {
+        return;
+    }
+    vkUpdateDescriptorSets( impl->myVk->myDeviceCtx.myDevice, outCount, writes.data(), 0, nullptr );
 }
 
 VkBuffer ResolveBufferVk( DeviceImpl* impl, Rhi_Buffer aBuffer ) {
@@ -1798,7 +1900,8 @@ VkBuffer ResolveBufferVk( DeviceImpl* impl, Rhi_Buffer aBuffer ) {
     if ( it != impl->myBuffers.end() ) {
         return it->second.myAlloc.myBuffer;
     }
-    return reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( aBuffer.myId ) );
+    LogUnknownIdOnce( "Rhi_Buffer", aBuffer.myId );
+    return VK_NULL_HANDLE;
 }
 
 void DeviceUpdateDescriptorBuffers( Rhi_Device& aDevice, const DescriptorBufferWrite* aWrites, uint32_t aWriteCount ) {
@@ -1808,29 +1911,35 @@ void DeviceUpdateDescriptorBuffers( Rhi_Device& aDevice, const DescriptorBufferW
     }
     std::vector< VkDescriptorBufferInfo > bufferInfos( aWriteCount );
     std::vector< VkWriteDescriptorSet >   writes( aWriteCount );
+    uint32_t                              outCount = 0;
     for ( uint32_t i = 0; i < aWriteCount; ++i ) {
         const DescriptorBufferWrite& w     = aWrites[ i ];
-        VkDescriptorSet              set   = VK_NULL_HANDLE;
         auto                         setIt = impl->myDescriptorSets.find( w.mySet.myId );
-        if ( setIt != impl->myDescriptorSets.end() ) {
-            set = setIt->second.first;
+        if ( setIt == impl->myDescriptorSets.end() ) {
+            LogUnknownIdOnce( "Rhi_DescriptorSet", w.mySet.myId );
+            continue;
         }
-        else {
-            set = reinterpret_cast< VkDescriptorSet >( static_cast< uintptr_t >( w.mySet.myId ) );
+        const VkBuffer buffer = ResolveBufferVk( impl, w.myBuffer );
+        if ( buffer == VK_NULL_HANDLE ) {
+            continue;
         }
-        bufferInfos[ i ].buffer = ResolveBufferVk( impl, w.myBuffer );
-        bufferInfos[ i ].offset = w.myOffsetBytes;
-        bufferInfos[ i ].range  = w.myRangeBytes == 0 ? VK_WHOLE_SIZE : static_cast< VkDeviceSize >( w.myRangeBytes );
+        bufferInfos[ outCount ].buffer = buffer;
+        bufferInfos[ outCount ].offset = w.myOffsetBytes;
+        bufferInfos[ outCount ].range  = w.myRangeBytes == 0 ? VK_WHOLE_SIZE : static_cast< VkDeviceSize >( w.myRangeBytes );
 
-        writes[ i ]                 = {};
-        writes[ i ].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[ i ].dstSet          = set;
-        writes[ i ].dstBinding      = w.myBinding;
-        writes[ i ].descriptorCount = 1;
-        writes[ i ].descriptorType  = ToVkDescriptorType( w.myType );
-        writes[ i ].pBufferInfo     = &bufferInfos[ i ];
+        writes[ outCount ]                 = {};
+        writes[ outCount ].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[ outCount ].dstSet          = setIt->second.first;
+        writes[ outCount ].dstBinding      = w.myBinding;
+        writes[ outCount ].descriptorCount = 1;
+        writes[ outCount ].descriptorType  = ToVkDescriptorType( w.myType );
+        writes[ outCount ].pBufferInfo     = &bufferInfos[ outCount ];
+        ++outCount;
     }
-    vkUpdateDescriptorSets( impl->myVk->myDeviceCtx.myDevice, aWriteCount, writes.data(), 0, nullptr );
+    if ( outCount == 0 ) {
+        return;
+    }
+    vkUpdateDescriptorSets( impl->myVk->myDeviceCtx.myDevice, outCount, writes.data(), 0, nullptr );
 }
 
 void* DeviceMapBuffer( Rhi_Device& aDevice, Rhi_Buffer aBuffer ) {
@@ -1905,45 +2014,96 @@ VkCommandBuffer CommandListGetVk( const Rhi_CommandList& aList ) {
     return impl != nullptr ? impl->myCmd : VK_NULL_HANDLE;
 }
 
-Rhi_Pipeline PipelineAdopt( VkPipeline aPipeline ) {
+// Adopt registers the native handle in the device tables as a non-owned record and returns a
+// table id (see contract in Vk_RhiBackend.h). Null device or null native handle fails closed.
+Rhi_Pipeline PipelineAdopt( const Rhi_Device& aDevice, VkPipeline aPipeline ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aPipeline == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id       = impl->myNextResourceId++;
+    impl->myPipelines[ id ] = aPipeline;
+    MarkNonOwned( impl, id );
     Rhi_Pipeline out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aPipeline ) );
+    out.myId = id;
     return out;
 }
 
-Rhi_PipelineLayout PipelineLayoutAdopt( VkPipelineLayout aLayout ) {
+Rhi_PipelineLayout PipelineLayoutAdopt( const Rhi_Device& aDevice, VkPipelineLayout aLayout ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aLayout == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id             = impl->myNextResourceId++;
+    impl->myPipelineLayouts[ id ] = aLayout;
+    MarkNonOwned( impl, id );
     Rhi_PipelineLayout out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aLayout ) );
+    out.myId = id;
     return out;
 }
 
-Rhi_DescriptorSet DescriptorSetAdopt( VkDescriptorSet aSet ) {
+Rhi_DescriptorSet DescriptorSetAdopt( const Rhi_Device& aDevice, VkDescriptorSet aSet ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aSet == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id            = impl->myNextResourceId++;
+    impl->myDescriptorSets[ id ] = { aSet, 0 };  // poolId 0: not allocated from any Rhi pool
+    MarkNonOwned( impl, id );
     Rhi_DescriptorSet out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aSet ) );
+    out.myId = id;
     return out;
 }
 
-Rhi_DescriptorSetLayout DescriptorSetLayoutAdopt( VkDescriptorSetLayout aLayout ) {
+Rhi_DescriptorSetLayout DescriptorSetLayoutAdopt( const Rhi_Device& aDevice, VkDescriptorSetLayout aLayout ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aLayout == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id        = impl->myNextResourceId++;
+    impl->mySetLayouts[ id ] = aLayout;
+    MarkNonOwned( impl, id );
     Rhi_DescriptorSetLayout out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aLayout ) );
+    out.myId = id;
     return out;
 }
 
-Rhi_Sampler SamplerAdopt( VkSampler aSampler ) {
+Rhi_Sampler SamplerAdopt( const Rhi_Device& aDevice, VkSampler aSampler ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aSampler == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id      = impl->myNextResourceId++;
+    impl->mySamplers[ id ] = aSampler;
+    MarkNonOwned( impl, id );
     Rhi_Sampler out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aSampler ) );
+    out.myId = id;
     return out;
 }
 
-Rhi_RenderPass RenderPassAdopt( VkRenderPass aRenderPass ) {
+Rhi_RenderPass RenderPassAdopt( const Rhi_Device& aDevice, VkRenderPass aRenderPass ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aRenderPass == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id          = impl->myNextResourceId++;
+    impl->myRenderPasses[ id ] = aRenderPass;
+    MarkNonOwned( impl, id );
     Rhi_RenderPass out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aRenderPass ) );
+    out.myId = id;
     return out;
 }
 
-Rhi_Framebuffer FramebufferAdopt( VkFramebuffer aFramebuffer ) {
+Rhi_Framebuffer FramebufferAdopt( const Rhi_Device& aDevice, VkFramebuffer aFramebuffer ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aFramebuffer == VK_NULL_HANDLE ) {
+        return {};
+    }
+    const uint64_t id          = impl->myNextResourceId++;
+    impl->myFramebuffers[ id ] = aFramebuffer;
+    MarkNonOwned( impl, id );
     Rhi_Framebuffer out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aFramebuffer ) );
+    out.myId = id;
     return out;
 }
 
@@ -1967,9 +2127,20 @@ Rhi_Texture TextureAdopt( const Rhi_Device& aDevice, VkImage aImage, VkImageView
     return texture;
 }
 
-Rhi_Buffer BufferAdopt( VkBuffer aBuffer ) {
+Rhi_Buffer BufferAdopt( const Rhi_Device& aDevice, VkBuffer aBuffer ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aBuffer == VK_NULL_HANDLE ) {
+        return {};
+    }
+    BufferRecord record{};
+    record.myAlloc.myBuffer     = aBuffer;
+    record.myAlloc.myAllocation = VK_NULL_HANDLE;
+    record.myOwned              = false;
+    const uint64_t id           = impl->myNextResourceId++;
+    impl->myBuffers[ id ]       = record;
+    MarkNonOwned( impl, id );
     Rhi_Buffer out;
-    out.myId = static_cast< uint64_t >( reinterpret_cast< uintptr_t >( aBuffer ) );
+    out.myId = id;
     return out;
 }
 
@@ -1985,18 +2156,6 @@ VkDescriptorSet DescriptorSetGetVk( const Rhi_Device& aDevice, Rhi_DescriptorSet
     return ResolveDescriptorSet( AsDevice( aDevice ), aSet );
 }
 
-VkPipeline PipelineGetVk( Rhi_Pipeline aPipeline ) {
-    return ResolvePipeline( nullptr, aPipeline );
-}
-
-VkPipelineLayout PipelineLayoutGetVk( Rhi_PipelineLayout aLayout ) {
-    return ResolvePipelineLayout( nullptr, aLayout );
-}
-
-VkDescriptorSet DescriptorSetGetVk( Rhi_DescriptorSet aSet ) {
-    return ResolveDescriptorSet( nullptr, aSet );
-}
-
 VkRenderPass RenderPassGetVk( const Rhi_Device& aDevice, Rhi_RenderPass aRenderPass ) {
     return ResolveRenderPass( AsDevice( aDevice ), aRenderPass );
 }
@@ -2005,25 +2164,17 @@ VkFramebuffer FramebufferGetVk( const Rhi_Device& aDevice, Rhi_Framebuffer aFram
     return ResolveFramebuffer( AsDevice( aDevice ), aFramebuffer );
 }
 
-VkRenderPass RenderPassGetVk( Rhi_RenderPass aRenderPass ) {
-    return ResolveRenderPass( nullptr, aRenderPass );
-}
-
-VkFramebuffer FramebufferGetVk( Rhi_Framebuffer aFramebuffer ) {
-    return ResolveFramebuffer( nullptr, aFramebuffer );
-}
-
 VkBuffer BufferGetVk( const Rhi_Device& aDevice, Rhi_Buffer aBuffer ) {
     DeviceImpl* impl = AsDevice( aDevice );
-    if ( impl == nullptr ) {
+    if ( impl == nullptr || aBuffer.myId == 0 ) {
         return VK_NULL_HANDLE;
     }
     auto it = impl->myBuffers.find( aBuffer.myId );
-    if ( it != impl->myBuffers.end() ) {
-        return it->second.myAlloc.myBuffer;
+    if ( it == impl->myBuffers.end() ) {
+        LogUnknownIdOnce( "Rhi_Buffer", aBuffer.myId );
+        return VK_NULL_HANDLE;
     }
-    // Non-owned adopt path: id is the VkBuffer pointer bits.
-    return reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( aBuffer.myId ) );
+    return it->second.myAlloc.myBuffer;
 }
 
 VkImage TextureGetVkImage( const Rhi_Device& aDevice, Rhi_Texture aTexture ) {
@@ -2063,14 +2214,7 @@ VkSampler SamplerGetVk( const Rhi_Device& aDevice, Rhi_Sampler aSampler ) {
 }
 
 VkDescriptorSetLayout DescriptorSetLayoutGetVk( const Rhi_Device& aDevice, Rhi_DescriptorSetLayout aLayout ) {
-    DeviceImpl* impl = AsDevice( aDevice );
-    if ( impl != nullptr ) {
-        auto it = impl->mySetLayouts.find( aLayout.myId );
-        if ( it != impl->mySetLayouts.end() ) {
-            return it->second;
-        }
-    }
-    return reinterpret_cast< VkDescriptorSetLayout >( static_cast< uintptr_t >( aLayout.myId ) );
+    return ResolveDescriptorSetLayout( AsDevice( aDevice ), aLayout );
 }
 
 VkDescriptorPool DescriptorPoolGetVk( const Rhi_Device& aDevice, Rhi_DescriptorPool aPool ) {

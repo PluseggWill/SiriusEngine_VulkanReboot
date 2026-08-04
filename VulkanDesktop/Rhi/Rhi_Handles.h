@@ -5,6 +5,8 @@
 // Module: Rhi — opaque GPU handles for Gfx (no vulkan.h).
 // Backend maps these to Vulkan in RenderCore/Vk_RhiBackend.
 // CONTRACT: Device / CommandList are move-only; Destroy nulls the moved-from handle.
+// Resource ids (created or adopted) always index backend tables — a stale or foreign id
+// resolves to null and logs once; ids are never reinterpreted as native pointers.
 
 struct Rhi_Device {
     void* myImpl = nullptr;

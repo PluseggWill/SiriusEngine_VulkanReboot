@@ -173,10 +173,10 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     Rhi_Texture brdfLutTex =
         RhiVulkan::TextureAdopt( rhi, aCore.myIblResourcesState.myBrdfLut.Image(), aCore.myIblResourcesState.myBrdfLut.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
 
-    const Rhi_Sampler iblCubemapSampler = RhiVulkan::SamplerAdopt( aCore.myIblResourcesState.myCubemapSampler );
-    const Rhi_Sampler brdfLutSampler    = RhiVulkan::SamplerAdopt( aCore.myIblResourcesState.myBrdfLutSampler );
+    Rhi_Sampler iblCubemapSampler = RhiVulkan::SamplerAdopt( rhi, aCore.myIblResourcesState.myCubemapSampler );
+    Rhi_Sampler brdfLutSampler    = RhiVulkan::SamplerAdopt( rhi, aCore.myIblResourcesState.myBrdfLutSampler );
 
-    const Rhi_Buffer lightingGlobalsBuf = RhiVulkan::BufferAdopt( aCore.myLightingGlobalsBuffer.myBuffer );
+    Rhi_Buffer lightingGlobalsBuf = RhiVulkan::BufferAdopt( rhi, aCore.myLightingGlobalsBuffer.myBuffer );
 
     Gfx_DeferredLightingPass::DescriptorUpdateDesc desc{};
     desc.myFrameIndex                 = aFrameIndex;
@@ -211,6 +211,10 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     desc.myFallback                   = albedoTex;
     Gfx_DeferredLightingPass::UpdateDescriptors( rhi, desc, state.myDeferredGfx );
 
+    // Release the temporary adopt records (textures below follow the same pattern).
+    Rhi::DeviceDestroySampler( rhi, iblCubemapSampler );
+    Rhi::DeviceDestroySampler( rhi, brdfLutSampler );
+    Rhi::DeviceDestroyBuffer( rhi, lightingGlobalsBuf );
     Rhi::DeviceDestroyTexture( rhi, albedoTex );
     Rhi::DeviceDestroyTexture( rhi, normalTex );
     Rhi::DeviceDestroyTexture( rhi, worldPosTex );

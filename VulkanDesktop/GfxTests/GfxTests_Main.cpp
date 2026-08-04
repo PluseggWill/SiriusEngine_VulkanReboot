@@ -789,12 +789,14 @@ void TestRhiGraphicsRecordingSurface() {
     Rhi_Device      device = Rhi::DeviceCreateHeadless( false );
     Rhi_CommandList list   = Rhi::DeviceCreateCommandList( device );
 
-    const Rhi_RenderPass  rp = RhiVulkan::RenderPassAdopt( reinterpret_cast< VkRenderPass >( static_cast< uintptr_t >( 0x11 ) ) );
-    const Rhi_Framebuffer fb = RhiVulkan::FramebufferAdopt( reinterpret_cast< VkFramebuffer >( static_cast< uintptr_t >( 0x22 ) ) );
+    // Adopts register non-owned table records on the device (FND-A1); fake pointer values are
+    // safe here because nothing destroys the underlying "native" handles.
+    Rhi_RenderPass  rp = RhiVulkan::RenderPassAdopt( device, reinterpret_cast< VkRenderPass >( static_cast< uintptr_t >( 0x11 ) ) );
+    Rhi_Framebuffer fb = RhiVulkan::FramebufferAdopt( device, reinterpret_cast< VkFramebuffer >( static_cast< uintptr_t >( 0x22 ) ) );
     Expect( static_cast< bool >( rp ), "RenderPassAdopt yields handle" );
     Expect( static_cast< bool >( fb ), "FramebufferAdopt yields handle" );
-    Expect( RhiVulkan::RenderPassGetVk( rp ) == reinterpret_cast< VkRenderPass >( static_cast< uintptr_t >( 0x11 ) ), "RenderPassGetVk round-trip" );
-    Expect( RhiVulkan::FramebufferGetVk( fb ) == reinterpret_cast< VkFramebuffer >( static_cast< uintptr_t >( 0x22 ) ), "FramebufferGetVk round-trip" );
+    Expect( RhiVulkan::RenderPassGetVk( device, rp ) == reinterpret_cast< VkRenderPass >( static_cast< uintptr_t >( 0x11 ) ), "RenderPassGetVk table round-trip" );
+    Expect( RhiVulkan::FramebufferGetVk( device, fb ) == reinterpret_cast< VkFramebuffer >( static_cast< uintptr_t >( 0x22 ) ), "FramebufferGetVk table round-trip" );
 
     const Rhi::ClearValue depthClear = Rhi::MakeClearDepthStencil( 0.0f );
 
@@ -812,8 +814,10 @@ void TestRhiGraphicsRecordingSurface() {
 
     const uint32_t dynOffset = 256u;
     Rhi::CommandListBindDescriptorSet( list, Rhi_PipelineBindPoint::Graphics, {}, 0, {}, &dynOffset, 1 );
-    Rhi::CommandListBindVertexBuffer( list, 0, RhiVulkan::BufferAdopt( reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x33 ) ) ), 0 );
-    Rhi::CommandListBindIndexBuffer( list, RhiVulkan::BufferAdopt( reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x44 ) ) ), 0, Rhi_IndexType::Uint32 );
+    Rhi_Buffer vb = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x33 ) ) );
+    Rhi_Buffer ib = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x44 ) ) );
+    Rhi::CommandListBindVertexBuffer( list, 0, vb, 0 );
+    Rhi::CommandListBindIndexBuffer( list, ib, 0, Rhi_IndexType::Uint32 );
     Rhi::CommandListDraw( list, 3, 1, 0, 0 );
     Rhi::CommandListDrawIndexed( list, 3, 1, 0, 0, 0 );
     Rhi::CommandListEndRenderPass( list );
@@ -829,7 +833,46 @@ void TestRhiGraphicsRecordingSurface() {
     Expect( ( static_cast< uint32_t >( depthStages ) & static_cast< uint32_t >( Rhi_PipelineStage::EarlyFragmentTests ) ) != 0, "EarlyFragmentTests flag set" );
     Expect( ( static_cast< uint32_t >( depthStages ) & static_cast< uint32_t >( Rhi_PipelineStage::LateFragmentTests ) ) != 0, "LateFragmentTests flag set" );
 
+    // Adopted handles: erase-only destroys (non-owned, so no native vkDestroy happens).
+    Rhi::DeviceDestroyBuffer( device, vb );
+    Rhi::DeviceDestroyBuffer( device, ib );
+    Rhi::DeviceDestroyRenderPass( device, rp );
+    Rhi::DeviceDestroyFramebuffer( device, fb );
+
     Rhi::CommandListDestroy( list );
+    Rhi::DeviceDestroy( device );
+}
+
+void TestRhiStaleHandleFailsClosed() {
+    // FND-A1: stale or foreign ids must fail closed — resolve to null, destroy is a no-op
+    // (with a one-shot error log by design). No pointer reinterpretation anywhere.
+    Rhi_Device device = Rhi::DeviceCreateHeadless( false );
+
+    Rhi_Buffer buf = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x55 ) ) );
+    Expect( static_cast< bool >( buf ), "BufferAdopt registers a table record" );
+    Expect( RhiVulkan::BufferGetVk( device, buf ) == reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x55 ) ), "BufferGetVk resolves adopted record" );
+
+    Rhi_Buffer stale = buf;  // handles are value types; copy keeps the id alive after destroy
+    Rhi::DeviceDestroyBuffer( device, buf );
+    Expect( !static_cast< bool >( buf ), "DeviceDestroyBuffer clears the live handle" );
+
+    Expect( RhiVulkan::BufferGetVk( device, stale ) == VK_NULL_HANDLE, "Stale buffer id resolves to null (fail closed)" );
+    Rhi::DeviceDestroyBuffer( device, stale );  // one-shot log; must not crash
+    Expect( !static_cast< bool >( stale ), "Stale destroy nulls the handle" );
+
+    Rhi_RenderPass foreign{};
+    foreign.myId = 0xDEAD;  // never registered on this device
+    Expect( RhiVulkan::RenderPassGetVk( device, foreign ) == VK_NULL_HANDLE, "Foreign render-pass id resolves to null" );
+    Rhi::DeviceDestroyRenderPass( device, foreign );
+    Expect( !static_cast< bool >( foreign ), "Foreign destroy nulls the handle" );
+
+    // Double-adopt of the same native handle returns distinct table ids (documented no-dedupe).
+    Rhi_Sampler sa = RhiVulkan::SamplerAdopt( device, reinterpret_cast< VkSampler >( static_cast< uintptr_t >( 0x66 ) ) );
+    Rhi_Sampler sb = RhiVulkan::SamplerAdopt( device, reinterpret_cast< VkSampler >( static_cast< uintptr_t >( 0x66 ) ) );
+    Expect( sa.myId != sb.myId, "Double-adopt yields distinct ids" );
+    Rhi::DeviceDestroySampler( device, sa );
+    Rhi::DeviceDestroySampler( device, sb );
+
     Rhi::DeviceDestroy( device );
 }
 
@@ -877,6 +920,7 @@ int main() {
     TestRhiComputeCreateSurface();
     TestRhiGraphicsCreateSurface();
     TestRhiGraphicsRecordingSurface();
+    TestRhiStaleHandleFailsClosed();
     TestGpuCullSkipsCpuFrustumCull();
     TestDemoCullAndBatch();
 

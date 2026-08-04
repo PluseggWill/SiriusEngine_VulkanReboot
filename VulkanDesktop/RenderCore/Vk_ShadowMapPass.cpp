@@ -64,14 +64,17 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
     const std::vector< char > fragSpv  = LoadSpirvBytes( fragPath );
 
     Gfx_ShadowMapPass::ResourcesInitDesc desc{};
-    desc.myDepthFormat     = depthFormat;
-    desc.myObjectSetLayout = RhiVulkan::DescriptorSetLayoutAdopt( aCore.mySceneGpuCtx.myObjectSetLayout );
+    desc.myDepthFormat = depthFormat;
+    // Object set layout borrow — only referenced while the shadow pipeline layout is built.
+    desc.myObjectSetLayout = RhiVulkan::DescriptorSetLayoutAdopt( aCore.myGfxRhiDevice, aCore.mySceneGpuCtx.myObjectSetLayout );
     desc.myVertSpirv       = vertSpv.data();
     desc.myVertSpirvBytes  = vertSpv.size();
     desc.myFragSpirv       = fragSpv.data();
     desc.myFragSpirvBytes  = fragSpv.size();
 
-    if ( !Gfx_ShadowMapPass::CreateResources( aCore.myGfxRhiDevice, desc, aCore.myShadowMapState.myGfx ) ) {
+    const bool created = Gfx_ShadowMapPass::CreateResources( aCore.myGfxRhiDevice, desc, aCore.myShadowMapState.myGfx );
+    Rhi::DeviceDestroyDescriptorSetLayout( aCore.myGfxRhiDevice, desc.myObjectSetLayout );
+    if ( !created ) {
         throw std::runtime_error( "Vk_ShadowMapPass: Gfx CreateResources failed" );
     }
 
@@ -199,6 +202,13 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
     CmdTransitionShadowDepth( aCore, aCommandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT );
 
+    // Bind before adopting so the early-out path cannot leak per-frame table entries.
+    Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
+    if ( !frameCmd ) {
+        return;
+    }
+
+    // Per-frame borrows of RenderCore-owned mesh buffers; destroyed right after Record.
     std::vector< Gfx_ShadowMapPass::DrawItem > draws;
     draws.reserve( aCasterPass.myDraws.size() );
     for ( const Gfx_BatchRun& batch : aCasterPass.myBatchRuns ) {
@@ -206,24 +216,19 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
             const Gfx_DrawInstance&     draw = aCasterPass.myDraws[ batch.myFirstDrawIndex + drawIndex ];
             const Vk_MeshResource&      mesh = aCore.mySceneGpuCtx.myResourceTables.GetMesh( draw.myMeshId );
             Gfx_ShadowMapPass::DrawItem item{};
-            item.myVertexBuffer  = RhiVulkan::BufferAdopt( mesh.myVertexBuffer.myBuffer );
-            item.myIndexBuffer   = RhiVulkan::BufferAdopt( mesh.myIndexBuffer.myBuffer );
+            item.myVertexBuffer  = RhiVulkan::BufferAdopt( aCore.myGfxRhiDevice, mesh.myVertexBuffer.myBuffer );
+            item.myIndexBuffer   = RhiVulkan::BufferAdopt( aCore.myGfxRhiDevice, mesh.myIndexBuffer.myBuffer );
             item.myIndexCount    = mesh.myIndexCount;
             item.myDynamicOffset = draw.myInstanceDataOffset;
             draws.push_back( item );
         }
     }
 
-    Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
-    if ( !frameCmd ) {
-        return;
-    }
-
     const auto&                     gfx = state.myGfx;
     Gfx_ShadowMapPass::GpuResources gpu{};
     gpu.myPipeline    = gfx.myPipeline;
     gpu.myLayout      = gfx.myLayout;
-    gpu.myObjectSet   = RhiVulkan::DescriptorSetAdopt( aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
+    gpu.myObjectSet   = RhiVulkan::DescriptorSetAdopt( aCore.myGfxRhiDevice, aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
     gpu.myRenderPass  = gfx.myRenderPass;
     gpu.myFramebuffer = gfx.myFramebuffer;
 
@@ -237,6 +242,12 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
     input.myDrawCallsOut      = &aCore.myFrameStats.myDrawCalls;
 
     Gfx_ShadowMapPass::Record( frameCmd.Get(), gpu, input );
+
+    Rhi::DeviceDestroyDescriptorSet( aCore.myGfxRhiDevice, gpu.myObjectSet );
+    for ( Gfx_ShadowMapPass::DrawItem& item : draws ) {
+        Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myVertexBuffer );
+        Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myIndexBuffer );
+    }
 
     state.myDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
