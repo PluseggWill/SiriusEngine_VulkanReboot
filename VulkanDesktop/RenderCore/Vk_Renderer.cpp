@@ -136,6 +136,7 @@ void Vk_Renderer::Clear() {
     // Device-lifetime Gfx resources (ShadowMap Init in InitRenderDevice) must free VMA
     // allocations before the allocator is destroyed via myDeletionQueue.
     Vk_ShadowMapPass::Destroy( *this );
+    Vk_GpuCull::Destroy( *this );
     Rhi::DeviceDestroy( myGfxRhiDevice );
 
     mySwapchainCtx.mySwapChainDeletionQueue.flush();

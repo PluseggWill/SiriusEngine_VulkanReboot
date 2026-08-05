@@ -27,6 +27,7 @@ enum class Rhi_BufferUsage : uint32_t {
     Storage     = 1u << 3,
     Vertex      = 1u << 4,
     Index       = 1u << 5,
+    Indirect    = 1u << 6,
 };
 
 inline Rhi_BufferUsage operator|( Rhi_BufferUsage a, Rhi_BufferUsage b ) {
@@ -58,6 +59,12 @@ enum class Rhi_Format : uint16_t {
     D32_Sfloat,
     D32_Sfloat_S8_Uint,
     D24_Unorm_S8_Uint,
+};
+
+enum class Rhi_VertexFormat : uint16_t {
+    Undefined = 0,
+    R32G32_Sfloat,
+    R32G32B32_Sfloat,
 };
 
 enum class Rhi_ImageLayout : uint8_t {
@@ -98,14 +105,16 @@ inline Rhi_PipelineStage operator|( Rhi_PipelineStage a, Rhi_PipelineStage b ) {
 }
 
 enum class Rhi_Access : uint32_t {
-    None              = 0,
-    ShaderRead        = 1u << 0,
-    ShaderWrite       = 1u << 1,
-    ColorAttachmentRW = 1u << 2,
-    DepthStencilRW    = 1u << 3,
-    TransferRead      = 1u << 4,
-    TransferWrite     = 1u << 5,
-    HostWrite         = 1u << 6,
+    None                = 0,
+    ShaderRead          = 1u << 0,
+    ShaderWrite         = 1u << 1,
+    ColorAttachmentRW   = 1u << 2,
+    DepthStencilRW      = 1u << 3,
+    TransferRead        = 1u << 4,
+    TransferWrite       = 1u << 5,
+    HostWrite           = 1u << 6,
+    IndirectCommandRead = 1u << 7,
+    VertexAttributeRead = 1u << 8,
 };
 
 inline Rhi_Access operator|( Rhi_Access a, Rhi_Access b ) {

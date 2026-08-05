@@ -30,6 +30,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -812,14 +813,28 @@ void TestRhiGraphicsRecordingSurface() {
     Rhi::CommandListSetScissor( list, Rhi::Scissor{ 0, 0, 64, 64 } );
     Rhi::CommandListSetDepthBias( list, 1.0f, 0.0f, 1.5f );
 
+    const std::array< Rhi::ClearAttachment, 2 > clearAttachments = {
+        Rhi::ClearAttachment{ Rhi::MakeClearColor( 0.05f, 0.05f, 0.08f, 1.0f ), 0 },
+        Rhi::ClearAttachment{ Rhi::MakeClearDepthStencil( 1.0f ), 0 },
+    };
+    const Rhi::ClearRect clearRect{ 0, 0, 64, 64, 0, 1 };
+    Rhi::CommandListClearAttachments( list, clearAttachments.data(), static_cast< uint32_t >( clearAttachments.size() ), &clearRect, 1 );
+
     const uint32_t dynOffset = 256u;
     Rhi::CommandListBindDescriptorSet( list, Rhi_PipelineBindPoint::Graphics, {}, 0, {}, &dynOffset, 1 );
-    Rhi_Buffer vb = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x33 ) ) );
-    Rhi_Buffer ib = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x44 ) ) );
+    Rhi_Buffer      vb = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x33 ) ) );
+    Rhi_Buffer      ib = RhiVulkan::BufferAdopt( device, reinterpret_cast< VkBuffer >( static_cast< uintptr_t >( 0x44 ) ) );
+    Rhi::BufferCopy copy{};
+    copy.mySrc       = vb;
+    copy.myDst       = ib;
+    copy.mySizeBytes = 64;
+    Rhi::CommandListFillBuffer( list, vb, 0, 64, 0 );
+    Rhi::CommandListCopyBuffer( list, copy );
     Rhi::CommandListBindVertexBuffer( list, 0, vb, 0 );
     Rhi::CommandListBindIndexBuffer( list, ib, 0, Rhi_IndexType::Uint32 );
     Rhi::CommandListDraw( list, 3, 1, 0, 0 );
     Rhi::CommandListDrawIndexed( list, 3, 1, 0, 0, 0 );
+    Rhi::CommandListDrawIndexedIndirect( list, ib, 0, 1, 20 );
     Rhi::CommandListEndRenderPass( list );
 
     Rhi::MemoryBarrierDesc mem{};
@@ -832,6 +847,12 @@ void TestRhiGraphicsRecordingSurface() {
     const Rhi_PipelineStage depthStages = Rhi_PipelineStage::EarlyFragmentTests | Rhi_PipelineStage::LateFragmentTests;
     Expect( ( static_cast< uint32_t >( depthStages ) & static_cast< uint32_t >( Rhi_PipelineStage::EarlyFragmentTests ) ) != 0, "EarlyFragmentTests flag set" );
     Expect( ( static_cast< uint32_t >( depthStages ) & static_cast< uint32_t >( Rhi_PipelineStage::LateFragmentTests ) ) != 0, "LateFragmentTests flag set" );
+    const Rhi_Access indirectRead = Rhi_Access::IndirectCommandRead | Rhi_Access::VertexAttributeRead;
+    Expect( ( static_cast< uint32_t >( indirectRead ) & static_cast< uint32_t >( Rhi_Access::IndirectCommandRead ) ) != 0, "IndirectCommandRead flag set" );
+    Expect( ( static_cast< uint32_t >( static_cast< Rhi_BufferUsage >( Rhi_BufferUsage::Storage | Rhi_BufferUsage::Indirect ) )
+              & static_cast< uint32_t >( Rhi_BufferUsage::Indirect ) )
+                != 0,
+            "Indirect buffer usage flag set" );
 
     // Adopted handles: erase-only destroys (non-owned, so no native vkDestroy happens).
     Rhi::DeviceDestroyBuffer( device, vb );

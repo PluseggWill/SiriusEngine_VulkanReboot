@@ -1,6 +1,5 @@
 #include "Vk_RhiBackend.h"
 
-#include "../Gfx/Gfx_Vertex.h"
 #include "../Rhi/Rhi_CommandList.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Rhi/Rhi_Enums.h"
@@ -261,6 +260,9 @@ VkBufferUsageFlags ToVkBufferUsage( Rhi_BufferUsage aUsage ) {
     if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Index ) ) {
         flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     }
+    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Indirect ) ) {
+        flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    }
     return flags;
 }
 
@@ -443,6 +445,12 @@ VkAccessFlags ToVkAccess( Rhi_Access aAccess ) {
     }
     if ( bits & static_cast< uint32_t >( Rhi_Access::HostWrite ) ) {
         flags |= VK_ACCESS_HOST_WRITE_BIT;
+    }
+    if ( bits & static_cast< uint32_t >( Rhi_Access::IndirectCommandRead ) ) {
+        flags |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    }
+    if ( bits & static_cast< uint32_t >( Rhi_Access::VertexAttributeRead ) ) {
+        flags |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
     }
     return flags;
 }
@@ -789,6 +797,8 @@ void CommandListDispatch( Rhi_CommandList& aList, uint32_t aGroupCountX, uint32_
     vkCmdDispatch( impl->myCmd, aGroupCountX, aGroupCountY, aGroupCountZ );
 }
 
+VkBuffer ResolveVkBuffer( CommandListImpl* aImpl, Rhi_Buffer aBuffer );
+
 void CommandListDraw( Rhi_CommandList& aList, uint32_t aVertexCount, uint32_t aInstanceCount, uint32_t aFirstVertex, uint32_t aFirstInstance ) {
     CommandListImpl* impl = AsCmd( aList );
     if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE ) {
@@ -803,6 +813,48 @@ void CommandListDrawIndexed( Rhi_CommandList& aList, uint32_t aIndexCount, uint3
         return;
     }
     vkCmdDrawIndexed( impl->myCmd, aIndexCount, aInstanceCount, aFirstIndex, aVertexOffset, aFirstInstance );
+}
+
+void CommandListDrawIndexedIndirect( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint32_t aDrawCount, uint32_t aStrideBytes ) {
+    CommandListImpl* impl = AsCmd( aList );
+    if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE || aDrawCount == 0 || aStrideBytes == 0 ) {
+        return;
+    }
+    const VkBuffer buffer = ResolveVkBuffer( impl, aBuffer );
+    if ( buffer == VK_NULL_HANDLE ) {
+        return;
+    }
+    vkCmdDrawIndexedIndirect( impl->myCmd, buffer, static_cast< VkDeviceSize >( aOffsetBytes ), aDrawCount, aStrideBytes );
+}
+
+void CommandListFillBuffer( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint64_t aSizeBytes, uint32_t aData ) {
+    CommandListImpl* impl = AsCmd( aList );
+    if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE ) {
+        return;
+    }
+    const VkBuffer buffer = ResolveVkBuffer( impl, aBuffer );
+    if ( buffer == VK_NULL_HANDLE ) {
+        return;
+    }
+    const VkDeviceSize size = aSizeBytes == 0 ? VK_WHOLE_SIZE : static_cast< VkDeviceSize >( aSizeBytes );
+    vkCmdFillBuffer( impl->myCmd, buffer, static_cast< VkDeviceSize >( aOffsetBytes ), size, aData );
+}
+
+void CommandListCopyBuffer( Rhi_CommandList& aList, const BufferCopy& aCopy ) {
+    CommandListImpl* impl = AsCmd( aList );
+    if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE || aCopy.mySizeBytes == 0 ) {
+        return;
+    }
+    const VkBuffer src = ResolveVkBuffer( impl, aCopy.mySrc );
+    const VkBuffer dst = ResolveVkBuffer( impl, aCopy.myDst );
+    if ( src == VK_NULL_HANDLE || dst == VK_NULL_HANDLE ) {
+        return;
+    }
+    VkBufferCopy copy{};
+    copy.srcOffset = static_cast< VkDeviceSize >( aCopy.mySrcOffsetBytes );
+    copy.dstOffset = static_cast< VkDeviceSize >( aCopy.myDstOffsetBytes );
+    copy.size      = static_cast< VkDeviceSize >( aCopy.mySizeBytes );
+    vkCmdCopyBuffer( impl->myCmd, src, dst, 1, &copy );
 }
 
 VkBuffer ResolveVkBuffer( CommandListImpl* aImpl, Rhi_Buffer aBuffer ) {
@@ -917,6 +969,52 @@ void CommandListEndRenderPass( Rhi_CommandList& aList ) {
         return;
     }
     vkCmdEndRenderPass( impl->myCmd );
+}
+
+void CommandListClearAttachments( Rhi_CommandList& aList, const ClearAttachment* aAttachments, uint32_t aAttachmentCount, const ClearRect* aRects, uint32_t aRectCount ) {
+    CommandListImpl* impl = AsCmd( aList );
+    if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE || aAttachments == nullptr || aAttachmentCount == 0 || aRects == nullptr || aRectCount == 0 ) {
+        return;
+    }
+
+    std::vector< VkClearAttachment > attachments;
+    attachments.reserve( aAttachmentCount );
+    for ( uint32_t i = 0; i < aAttachmentCount; ++i ) {
+        const ClearAttachment& src = aAttachments[ i ];
+        VkClearAttachment      dst{};
+        if ( src.myValue.myType == Rhi_ClearValueType::DepthStencil ) {
+            dst.aspectMask              = VK_IMAGE_ASPECT_DEPTH_BIT;
+            dst.clearValue.depthStencil = { src.myValue.myDepth, src.myValue.myStencil };
+        }
+        else {
+            dst.aspectMask                    = VK_IMAGE_ASPECT_COLOR_BIT;
+            dst.colorAttachment               = src.myColorAttachmentIndex;
+            dst.clearValue.color.float32[ 0 ] = src.myValue.myColor[ 0 ];
+            dst.clearValue.color.float32[ 1 ] = src.myValue.myColor[ 1 ];
+            dst.clearValue.color.float32[ 2 ] = src.myValue.myColor[ 2 ];
+            dst.clearValue.color.float32[ 3 ] = src.myValue.myColor[ 3 ];
+        }
+        attachments.push_back( dst );
+    }
+
+    std::vector< VkClearRect > rects;
+    rects.reserve( aRectCount );
+    for ( uint32_t i = 0; i < aRectCount; ++i ) {
+        const ClearRect& src = aRects[ i ];
+        if ( src.myWidth == 0 || src.myHeight == 0 || src.myLayerCount == 0 ) {
+            continue;
+        }
+        VkClearRect dst{};
+        dst.rect.offset    = { src.myX, src.myY };
+        dst.rect.extent    = { src.myWidth, src.myHeight };
+        dst.baseArrayLayer = src.myBaseArrayLayer;
+        dst.layerCount     = src.myLayerCount;
+        rects.push_back( dst );
+    }
+    if ( rects.empty() ) {
+        return;
+    }
+    vkCmdClearAttachments( impl->myCmd, static_cast< uint32_t >( attachments.size() ), attachments.data(), static_cast< uint32_t >( rects.size() ), rects.data() );
 }
 
 void CommandListCopyImage( Rhi_CommandList& aList, const ImageCopy& aCopy ) {
@@ -1497,6 +1595,29 @@ VkAttachmentStoreOp ToVkStoreOp( Rhi_AttachmentStoreOp aOp ) {
     return aOp == Rhi_AttachmentStoreOp::DontCare ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
 }
 
+VkFormat ToVkVertexFormat( Rhi_VertexFormat aFormat ) {
+    switch ( aFormat ) {
+    case Rhi_VertexFormat::R32G32_Sfloat:
+        return VK_FORMAT_R32G32_SFLOAT;
+    case Rhi_VertexFormat::R32G32B32_Sfloat:
+        return VK_FORMAT_R32G32B32_SFLOAT;
+    case Rhi_VertexFormat::Undefined:
+    default:
+        return VK_FORMAT_UNDEFINED;
+    }
+}
+
+bool ToVkPrimitiveTopology( Rhi_PrimitiveTopology aTopology, VkPrimitiveTopology& aOut ) {
+    switch ( aTopology ) {
+    case Rhi_PrimitiveTopology::TriangleList:
+        aOut = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        return true;
+    default:
+        UtilLogger::Error( "RHI", "Unsupported graphics pipeline topology; create ignored." );
+        return false;
+    }
+}
+
 VkCullModeFlags ToVkCullMode( Rhi_CullMode aMode ) {
     switch ( aMode ) {
     case Rhi_CullMode::Front:
@@ -1693,27 +1814,51 @@ Rhi_Pipeline DeviceCreateGraphicsPipeline( Rhi_Device& aDevice, const GraphicsPi
 
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    VkVertexInputBindingDescription                    gfxBinding{};
-    std::array< VkVertexInputAttributeDescription, 4 > gfxAttributes{};
-    if ( aDesc.myStandardGfxVertexInput ) {
-        gfxBinding.binding   = 0;
-        gfxBinding.stride    = sizeof( Gfx_Vertex );
-        gfxBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-        // VkVertexInputAttributeDescription: location, binding, format, offset
-        gfxAttributes[ 0 ]                          = { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast< uint32_t >( offsetof( Gfx_Vertex, pos ) ) };
-        gfxAttributes[ 1 ]                          = { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast< uint32_t >( offsetof( Gfx_Vertex, color ) ) };
-        gfxAttributes[ 2 ]                          = { 2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast< uint32_t >( offsetof( Gfx_Vertex, texCoord ) ) };
-        gfxAttributes[ 3 ]                          = { 3, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast< uint32_t >( offsetof( Gfx_Vertex, normal ) ) };
-        vertexInput.vertexBindingDescriptionCount   = 1;
-        vertexInput.pVertexBindingDescriptions      = &gfxBinding;
-        vertexInput.vertexAttributeDescriptionCount = static_cast< uint32_t >( gfxAttributes.size() );
-        vertexInput.pVertexAttributeDescriptions    = gfxAttributes.data();
+    std::vector< VkVertexInputBindingDescription >   vertexBindings;
+    std::vector< VkVertexInputAttributeDescription > vertexAttributes;
+    if ( aDesc.myVertexInput.myBindingCount > 0 || aDesc.myVertexInput.myAttributeCount > 0 ) {
+        if ( aDesc.myVertexInput.myBindings == nullptr || aDesc.myVertexInput.myAttributes == nullptr ) {
+            return {};
+        }
+        vertexBindings.reserve( aDesc.myVertexInput.myBindingCount );
+        for ( uint32_t i = 0; i < aDesc.myVertexInput.myBindingCount; ++i ) {
+            const auto& src = aDesc.myVertexInput.myBindings[ i ];
+            if ( src.myStrideBytes == 0 ) {
+                return {};
+            }
+            VkVertexInputBindingDescription dst{};
+            dst.binding   = src.myBinding;
+            dst.stride    = src.myStrideBytes;
+            dst.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+            vertexBindings.push_back( dst );
+        }
+        vertexAttributes.reserve( aDesc.myVertexInput.myAttributeCount );
+        for ( uint32_t i = 0; i < aDesc.myVertexInput.myAttributeCount; ++i ) {
+            const auto& src    = aDesc.myVertexInput.myAttributes[ i ];
+            const auto  format = ToVkVertexFormat( src.myFormat );
+            if ( format == VK_FORMAT_UNDEFINED ) {
+                return {};
+            }
+            VkVertexInputAttributeDescription dst{};
+            dst.location = src.myLocation;
+            dst.binding  = src.myBinding;
+            dst.format   = format;
+            dst.offset   = src.myOffsetBytes;
+            vertexAttributes.push_back( dst );
+        }
+        vertexInput.vertexBindingDescriptionCount   = static_cast< uint32_t >( vertexBindings.size() );
+        vertexInput.pVertexBindingDescriptions      = vertexBindings.data();
+        vertexInput.vertexAttributeDescriptionCount = static_cast< uint32_t >( vertexAttributes.size() );
+        vertexInput.pVertexAttributeDescriptions    = vertexAttributes.data();
     }
 
+    VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    if ( !ToVkPrimitiveTopology( aDesc.myTopology, topology ) ) {
+        return {};
+    }
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    ( void )aDesc.myTopology;
+    inputAssembly.topology = topology;
 
     VkPipelineViewportStateCreateInfo viewportState{};
     viewportState.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;

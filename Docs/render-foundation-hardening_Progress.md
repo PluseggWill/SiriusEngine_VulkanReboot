@@ -1,7 +1,7 @@
 # Progress — render-foundation-hardening
 
 **Epic plan:** [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) (design reference; task details there)
-**State:** WIP — Track A closed 2026-08-04; next: FND-B1 (indirect + transfer command surface)
+**State:** WIP — Track A, FND-B1/B2, and FND-C1 closed; next: FND-C2 (scene draw record → Gfx)
 
 ---
 
@@ -41,7 +41,81 @@ Deleted (all grep-verified zero references beforehand):
 
 ---
 
+## Track B — Rhi surface completion
+
+### FND-B1 — Indirect + transfer command surface ✅ (2026-08-04)
+
+**Public Rhi surface:**
+
+- `Rhi_BufferUsage::Indirect` → `VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT`.
+- `Rhi_Access::IndirectCommandRead` → `VK_ACCESS_INDIRECT_COMMAND_READ_BIT`.
+- `Rhi_Access::VertexAttributeRead` → `VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT`.
+- `Rhi::CommandListDrawIndexedIndirect` → `vkCmdDrawIndexedIndirect`.
+- `Rhi::CommandListFillBuffer` → `vkCmdFillBuffer` (`mySizeBytes == 0` maps to `VK_WHOLE_SIZE`).
+- `Rhi::CommandListCopyBuffer` → `vkCmdCopyBuffer` with a single `BufferCopy` region.
+- `Rhi::CommandListClearAttachments` → `vkCmdClearAttachments` inside the active render pass, with color/depth clear descriptors and explicit clear rects.
+
+**Backend behavior:**
+
+- All new commands fail closed on missing command buffer, invalid/unknown handles, zero draw counts, or empty copy/clear ranges.
+- Buffer resolution uses the FND-A1 table-only resolver, so stale/foreign ids log once and skip the command.
+- Descriptor-image updates now also skip non-zero stale texture ids rather than writing null image views.
+
+**Tests:** `TestRhiGraphicsRecordingSurface` now compiles and no-ops through the new draw-indirect, fill, copy, clear-attachments, indirect access, vertex-attribute access, and indirect-buffer-usage surfaces on a headless command list.
+
+**Verification:** `MSBuild Debug|x64` ✅ · `GfxTests` ✅ · `Verify-CI.ps1` ✅ · `Verify-Smoke.ps1` ✅ · runtime log has no `[RHI]` unknown-handle errors.
+
+### FND-B2 — Vertex-input description in Rhi ✅ (2026-08-05)
+
+**Rhi surface:**
+
+- Added `Rhi_VertexFormat` (`R32G32_Sfloat`, `R32G32B32_Sfloat`) and `GraphicsPipelineDesc::VertexInputDesc` with binding/attribute arrays.
+- Removed `GraphicsPipelineDesc::myStandardGfxVertexInput`; pipeline creators now pass explicit vertex input data or leave it empty for fullscreen/no-vertex-input passes.
+- `Vk_RhiBackend.cpp` now translates Rhi vertex input descriptions and no longer includes `../Gfx/Gfx_Vertex.h`.
+- `myTopology` is now explicitly mapped through `ToVkPrimitiveTopology`; unsupported values fail closed with a RHI error log.
+
+**Gfx side:**
+
+- `Gfx_Vertex.h` owns `Gfx_MakeStandardVertexInputDesc()` as the single source of the engine vertex layout.
+- `Gfx_ShadowMapPass` uses the helper when creating its graphics pipeline; other graphics passes already use no vertex input.
+
+**Acceptance:**
+
+- `rg "#include.*Gfx|myStandardGfxVertexInput" VulkanDesktop/RenderCore/Vk_RhiBackend.cpp` ✅ zero hits.
+- Full smoke creates scene, shadow, hybrid, bindless, and GPU-cull paths successfully.
+
+**Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`).
+
+---
+
+## Track C — Geometry path migration
+
+### FND-C1 — GpuCull → Gfx/Rhi ✅ (2026-08-05)
+
+**Gfx pass (`Gfx/Culling/Gfx_GpuCull.*`):**
+
+- Added Rhi-backed GPU pass state beside the existing CPU parity helpers: pipeline/layout/set-layout/pool, per-frame descriptor sets, adopted per-frame entity/indirect/counter buffers.
+- Added `CreatePipeline`, `CreateFrameResources`, `Destroy*`, `MakeGpuResources`, and `RecordDispatches` matching the existing Gfx pass pattern.
+- `RecordDispatches` now emits the cull buffer barriers, counter reset (`CommandListFillBuffer`), push constants, dispatches, and final `IndirectCommandRead` barrier through Rhi only.
+
+**Vk shell (`RenderCore/Vk_GpuCull.*`):**
+
+- Shrunk to SPIR-V loading, native frame-buffer allocation/mapping, one-time Rhi buffer adoption, and Rhi command-list binding before delegating record to `Gfx_GpuCull`.
+- Removed native descriptor-set layout/pool/set allocation and native compute pipeline ownership from `Vk_GpuCullState`; the state now embeds `Gfx_GpuCull::PassState`.
+- Added explicit `Vk_GpuCull::Destroy` before `Rhi::DeviceDestroy(myGfxRhiDevice)` so adopted records and Rhi-owned pipeline objects are released before the backend wrapper is destroyed.
+- Removed stale `Vk_FrameData::myGpuCullDescriptorSet` because descriptor sets are now Rhi-owned in the Gfx pass state.
+
+**Acceptance:**
+
+- `rg "vkCmd" VulkanDesktop/RenderCore/Vk_GpuCull.cpp` ✅ zero hits.
+- GPU cull ON smoke logs `GPU cull compute pipeline created (Gfx)` and `GPU cull dispatch: views=1 slots=25`.
+- CPU cull OFF path remains unchanged; runtime still reports CPU indirect path in default smoke.
+
+**Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`).
+
+---
+
 ## Next (per epic kickoff order)
 
-1. **FND-B1** `rhi-indirect-transfer-surface` — `DrawIndexedIndirect` / `FillBuffer` / `CopyBuffer` / `ClearAttachments` + `IndirectCommandRead`/`VertexAttributeRead` access bits.
-2. FND-C1 GpuCull → Gfx/Rhi (pilot for pre-adopt pattern).
+1. **FND-C2** scene draw record → Gfx (bindless + batch parity gate).
+2. FND-C3 GBuffer resources/pipelines to Gfx (after C2; B2 prerequisite already closed).

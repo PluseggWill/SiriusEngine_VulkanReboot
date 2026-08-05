@@ -1,5 +1,7 @@
 #include "Gfx_ShadowMapPass.h"
 
+#include "../Gfx_Vertex.h"
+
 namespace {
 
 struct ShadowPushConstants {
@@ -130,7 +132,7 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     pipeDesc.myBlendEnable            = false;
     pipeDesc.myDynamicViewportScissor = true;
     pipeDesc.myDynamicDepthBias       = true;
-    pipeDesc.myStandardGfxVertexInput = true;
+    pipeDesc.myVertexInput            = Gfx_MakeStandardVertexInputDesc();
 
     aState.myPipeline = Rhi::DeviceCreateGraphicsPipeline( aDevice, pipeDesc );
     Rhi::DeviceDestroyShaderModule( aDevice, vert );

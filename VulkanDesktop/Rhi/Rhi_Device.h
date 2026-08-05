@@ -184,7 +184,27 @@ struct GraphicsPipelineDesc {
     bool                  myBlendEnable            = false;
     bool                  myDynamicViewportScissor = true;
     bool                  myDynamicDepthBias       = false;
-    bool                  myStandardGfxVertexInput = false;
+
+    struct VertexBindingDesc {
+        uint32_t myBinding     = 0;
+        uint32_t myStrideBytes = 0;
+    };
+
+    struct VertexAttributeDesc {
+        uint32_t         myLocation    = 0;
+        uint32_t         myBinding     = 0;
+        Rhi_VertexFormat myFormat      = Rhi_VertexFormat::Undefined;
+        uint32_t         myOffsetBytes = 0;
+    };
+
+    struct VertexInputDesc {
+        const VertexBindingDesc*   myBindings       = nullptr;
+        uint32_t                   myBindingCount   = 0;
+        const VertexAttributeDesc* myAttributes     = nullptr;
+        uint32_t                   myAttributeCount = 0;
+    };
+
+    VertexInputDesc myVertexInput{};
 };
 
 [[nodiscard]] Rhi_Pipeline DeviceCreateGraphicsPipeline( Rhi_Device& aDevice, const GraphicsPipelineDesc& aDesc );
