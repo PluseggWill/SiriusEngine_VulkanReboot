@@ -35,11 +35,9 @@ struct Gfx_FrameExtract {
 // depthBucket: eye-space Z of world bounds center × kDepthBucketScale (see Gfx_ComputeDepthBucket).
 uint64_t Gfx_PackOpaqueSortKey( uint32_t aPermSlot, uint32_t aMaterialId, uint32_t aMeshId, uint16_t aDepthBucket );
 
-void Gfx_SetMaterialTableGenerationForExtract( uint16_t aGeneration );
-
 uint16_t Gfx_ComputeDepthBucket( float aEyeSpaceZ );
 
 // Reads SoA columns; splits opaque vs transparent lists. Does not call Vulkan.
-void Gfx_ExtractDrawInstances( const Gfx_SceneSoA& aScene, const Gfx_CullViewParams& aView, Gfx_FrameExtract& aOut );
+void Gfx_ExtractDrawInstances( const Gfx_SceneSoA& aScene, const Gfx_CullViewParams& aView, uint16_t aMaterialTableGeneration, Gfx_FrameExtract& aOut );
 
 float Gfx_ComputeEyeSpaceZ( const glm::mat4& aView, const glm::vec3& aWorldPosition );

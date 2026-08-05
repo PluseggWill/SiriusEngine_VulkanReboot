@@ -12,10 +12,11 @@ struct Gfx_ViewPacketBuildParams {
     glm::mat4           myView{ 1.0f };
     glm::mat4           myProj{ 1.0f };
     glm::vec3           myCameraEye{};
-    uint32_t            myViewLayerMask         = 0xFFFFFFFFu;
-    bool                myLodEnabled            = false;
-    uint32_t            myLodDebugLogicalMeshId = UINT32_MAX;
-    bool                myGpuCullEnabled        = false;
+    uint32_t            myViewLayerMask           = 0xFFFFFFFFu;
+    bool                myLodEnabled              = false;
+    uint32_t            myLodDebugLogicalMeshId   = UINT32_MAX;
+    bool                myGpuCullEnabled          = false;
+    uint16_t            myMaterialTableGeneration = 0;
 };
 
 // Gfx-owned extract → cull → LOD → sort → batch (no Vulkan, no instance slab).

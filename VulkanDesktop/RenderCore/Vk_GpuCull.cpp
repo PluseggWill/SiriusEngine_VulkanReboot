@@ -37,7 +37,7 @@ std::vector< char > LoadSpirvBytes( const std::string& aPath ) {
 }  // namespace
 
 void Vk_GpuCull::Init( Vk_Renderer& aCore ) {
-    if ( aCore.myGpuCullState.myGfx.myPipelineReady ) {
+    if ( aCore.myPasses.myGpuCullState.myGfx.myPipelineReady ) {
         return;
     }
     if ( !aCore.myGfxRhiDevice ) {
@@ -51,7 +51,7 @@ void Vk_GpuCull::Init( Vk_Renderer& aCore ) {
     pipeDesc.mySpirvCode      = spirv.data();
     pipeDesc.mySpirvBytes     = spirv.size();
     pipeDesc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
-    if ( !Gfx_GpuCull::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myGpuCullState.myGfx ) ) {
+    if ( !Gfx_GpuCull::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myPasses.myGpuCullState.myGfx ) ) {
         throw std::runtime_error( "Vk_GpuCull: Gfx CreatePipeline failed" );
     }
 
@@ -97,8 +97,8 @@ void Vk_GpuCull::CreateFrameBuffers( Vk_Renderer& aCore ) {
     frameDesc.myIndirectBuffers     = indirectBuffers.data();
     frameDesc.myVisibleCountBuffers = counterBuffers.data();
     frameDesc.myFramesInFlight      = MAX_FRAMES_IN_FLIGHT;
-    if ( !Gfx_GpuCull::CreateFrameResources( aCore.myGfxRhiDevice, frameDesc, aCore.myGpuCullState.myGfx ) ) {
-        Gfx_GpuCull::Destroy( aCore.myGfxRhiDevice, aCore.myGpuCullState.myGfx );
+    if ( !Gfx_GpuCull::CreateFrameResources( aCore.myGfxRhiDevice, frameDesc, aCore.myPasses.myGpuCullState.myGfx ) ) {
+        Gfx_GpuCull::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myGpuCullState.myGfx );
         throw std::runtime_error( "Vk_GpuCull: Gfx CreateFrameResources failed" );
     }
 
@@ -111,12 +111,12 @@ void Vk_GpuCull::Destroy( Vk_Renderer& aCore ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_GpuCull::Destroy( aCore.myGfxRhiDevice, aCore.myGpuCullState.myGfx );
+        Gfx_GpuCull::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myGpuCullState.myGfx );
     }
 }
 
 void Vk_GpuCull::RecordDispatches( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Vk_FrameCpuPrepResult& aPrep, bool aGpuCullEnabled ) {
-    if ( !aGpuCullEnabled || aPrep.myFrameData == nullptr || !aCore.myGfxRhiDevice || !aCore.myGpuCullState.myGfx.myInitialized ) {
+    if ( !aGpuCullEnabled || aPrep.myFrameData == nullptr || !aCore.myGfxRhiDevice || !aCore.myPasses.myGpuCullState.myGfx.myInitialized ) {
         return;
     }
 
@@ -127,7 +127,7 @@ void Vk_GpuCull::RecordDispatches( Vk_Renderer& aCore, VkCommandBuffer aCommandB
         return;
     }
 
-    Gfx_GpuCull::GpuResources gpu = Gfx_GpuCull::MakeGpuResources( aCore.myGpuCullState.myGfx, aCore.myFrameCtx.myCurrentFrame );
+    Gfx_GpuCull::GpuResources gpu = Gfx_GpuCull::MakeGpuResources( aCore.myPasses.myGpuCullState.myGfx, aCore.myFrameCtx.myCurrentFrame );
 
     Gfx_GpuCull::RecordInput input{};
     input.myViews           = aPrep.myGpuCullViews.data();

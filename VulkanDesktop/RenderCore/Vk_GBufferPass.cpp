@@ -10,9 +10,9 @@
 #include "Vk_ClusterBuildPass.h"
 #include "Vk_DeferredLightingPass.h"
 #include "Vk_DepthPyramidPass.h"
-#include "Vk_FrameGraph.h"
 #include "Vk_FrameUniformUploader.h"
 #include "Vk_GfxPipelineCache.h"
+#include "Vk_HybridFrameExecutor.h"
 #include "Vk_PostProcessPass.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
@@ -76,7 +76,7 @@ void SyncTextureMirror( const Rhi_Device& aDevice, Rhi_Texture aTexture, Vk_Text
 }
 
 void SyncNativeMirrors( Vk_Renderer& aCore ) {
-    Vk_GBufferState& state = aCore.myGBufferState;
+    Vk_GBufferState& state = aCore.myPasses.myGBufferState;
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myAlbedo, state.myAlbedo );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myNormalRoughness, state.myNormalRoughness );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myWorldPosition, state.myWorldPosition );
@@ -89,7 +89,7 @@ void SyncNativeMirrors( Vk_Renderer& aCore ) {
 }
 
 void RebuildGBufferPipelines( Vk_Renderer& aCore ) {
-    if ( !aCore.myGfxRhiDevice || !aCore.myGBufferState.myGfx.myResourcesReady || aCore.mySceneGpuCtx.myPipelineLayout == VK_NULL_HANDLE ) {
+    if ( !aCore.myGfxRhiDevice || !aCore.myPasses.myGBufferState.myGfx.myResourcesReady || aCore.mySceneGpuCtx.myPipelineLayout == VK_NULL_HANDLE ) {
         return;
     }
 
@@ -118,7 +118,7 @@ void RebuildGBufferPipelines( Vk_Renderer& aCore ) {
     desc.myBindlessFragBytes = bindlessFragSpv.size();
     desc.myCreateBindless    = static_cast< bool >( bindlessLayout );
 
-    if ( !Gfx_GBufferPass::RecreatePipelines( aCore.myGfxRhiDevice, desc, aCore.myGBufferState.myGfx ) ) {
+    if ( !Gfx_GBufferPass::RecreatePipelines( aCore.myGfxRhiDevice, desc, aCore.myPasses.myGBufferState.myGfx ) ) {
         if ( batchLayout ) {
             Rhi::DeviceDestroyPipelineLayout( aCore.myGfxRhiDevice, batchLayout );
         }
@@ -153,7 +153,7 @@ void RebuildResources( Vk_Renderer& aCore ) {
     desc.myWidth       = aCore.mySwapchainCtx.mySwapChainExtent.width;
     desc.myHeight      = aCore.mySwapchainCtx.mySwapChainExtent.height;
     desc.myDepthFormat = depthFormat;
-    if ( !Gfx_GBufferPass::CreateOrRecreateResources( aCore.myGfxRhiDevice, desc, aCore.myGBufferState.myGfx ) ) {
+    if ( !Gfx_GBufferPass::CreateOrRecreateResources( aCore.myGfxRhiDevice, desc, aCore.myPasses.myGBufferState.myGfx ) ) {
         throw std::runtime_error( "Vk_GBufferPass: Gfx CreateOrRecreateResources failed" );
     }
 
@@ -170,22 +170,22 @@ bool IsActive( const Vk_Renderer& aCore ) {
 }
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myGBufferState.myInitialized ) {
+    if ( !aCore.myPasses.myGBufferState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_GBufferPass::Destroy( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx );
+        Gfx_GBufferPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myGBufferState.myGfx );
     }
-    ClearNativeMirrors( aCore.myGBufferState );
-    aCore.myGBufferState.myInitialized = false;
+    ClearNativeMirrors( aCore.myPasses.myGBufferState );
+    aCore.myPasses.myGBufferState.myInitialized = false;
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
     // ForwardLit never calls Init; skip swapchain resize work when hybrid path is inactive.
-    if ( !aCore.myGBufferState.myInitialized ) {
+    if ( !aCore.myPasses.myGBufferState.myInitialized ) {
         return;
     }
     RebuildResources( aCore );
@@ -199,19 +199,19 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
 }
 
 void RecreatePipelines( Vk_Renderer& aCore ) {
-    if ( !aCore.myGBufferState.myInitialized ) {
+    if ( !aCore.myPasses.myGBufferState.myInitialized ) {
         return;
     }
     RebuildGBufferPipelines( aCore );
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myGBufferState.myInitialized ) {
+    if ( aCore.myPasses.myGBufferState.myInitialized ) {
         return;
     }
     UtilLogger::Info( "FG", "Vk_GBufferPass::Init (Gfx create)." );
     RebuildResources( aCore );
-    aCore.myGBufferState.myInitialized = true;
+    aCore.myPasses.myGBufferState.myInitialized = true;
 }
 
 void RecordFrame( Vk_Renderer& aCore, const Gfx_FrameDebugToggles& aToggles, VkCommandBuffer aCommandBuffer, uint32_t anImageIndex,
@@ -222,7 +222,7 @@ void RecordFrame( Vk_Renderer& aCore, const Gfx_FrameDebugToggles& aToggles, VkC
     static bool sIndirectPathLoggedOnce    = false;
     static bool sGpuIndirectPathLoggedOnce = false;
 
-    Vk_FrameGraphContext fgCtx{};
+    Vk_HybridFrameExecutorContext fgCtx{};
     fgCtx.myCore             = &aCore;
     fgCtx.myToggles          = &aToggles;
     fgCtx.myCommandBuffer    = aCommandBuffer;
@@ -238,16 +238,16 @@ void RecordFrame( Vk_Renderer& aCore, const Gfx_FrameDebugToggles& aToggles, VkC
     buildInput.myLighting                  = aCore.myLightingSettings;
     buildInput.myAo                        = aCore.myAoSettings;
     buildInput.mySunDirectionTowardLight   = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
-    buildInput.myReady.myShadowMap         = aCore.myShadowMapState.myInitialized;
-    buildInput.myReady.myDepthPyramid      = aCore.myDepthPyramidState.myInitialized;
-    buildInput.myReady.mySsr               = aCore.mySsrState.myInitialized;
-    buildInput.myReady.myAo                = aCore.myAoState.myInitialized;
-    buildInput.myReady.myShadowAoSoft      = aCore.myShadowAoSoftState.myInitialized;
-    buildInput.myReady.myDeferredLighting  = aCore.myDeferredLightingState.myInitialized;
+    buildInput.myReady.myShadowMap         = aCore.myPasses.myShadowMapState.myInitialized;
+    buildInput.myReady.myDepthPyramid      = aCore.myPasses.myDepthPyramidState.myInitialized;
+    buildInput.myReady.mySsr               = aCore.myPasses.mySsrState.myInitialized;
+    buildInput.myReady.myAo                = aCore.myPasses.myAoState.myInitialized;
+    buildInput.myReady.myShadowAoSoft      = aCore.myPasses.myShadowAoSoftState.myInitialized;
+    buildInput.myReady.myDeferredLighting  = aCore.myPasses.myDeferredLightingState.myInitialized;
     buildInput.myReady.myPostHybridResolve = Vk_PostProcessPass::HasHybridResolve( aCore );
     fgCtx.myEnable                         = Gfx_RenderPipeline::ResolveEnableFlags( buildInput );
 
-    Vk_FrameGraph::Execute( fgCtx );
+    Vk_HybridFrameExecutor::Execute( fgCtx );
 
     constexpr uint32_t           viewIndex        = 0;
     const Gfx_FrameRenderPacket* packet           = viewIndex < aViewCount ? &aViewPackets[ viewIndex ] : nullptr;

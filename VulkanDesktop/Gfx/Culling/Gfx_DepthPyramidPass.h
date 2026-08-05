@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../RenderContract/Gpu_AoSettings.h"
 #include "../../Rhi/Rhi_CommandList.h"
 #include "../../Rhi/Rhi_Device.h"
 #include "../../Rhi/Rhi_Enums.h"
@@ -16,6 +17,10 @@ namespace Gfx_DepthPyramidPass {
 constexpr uint32_t kMaxMipLevels = 8u;
 // Must be >= RenderCore MAX_FRAMES_IN_FLIGHT (currently 3).
 constexpr uint32_t kMaxFramesInFlight = 3u;
+
+inline uint32_t Gfx_ComputeHiZMipLevelCount( uint32_t aWidth, uint32_t aHeight, uint32_t aMaxMips = kMaxMipLevels ) {
+    return Gpu_ComputeHiZMipLevelCount( aWidth, aHeight, aMaxMips );
+}
 
 struct GpuResources {
     Rhi_Pipeline                                   myPipeline{};

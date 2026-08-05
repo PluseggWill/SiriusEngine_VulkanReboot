@@ -49,7 +49,7 @@ VkExtent2D HalfExtent( uint32_t aWidth, uint32_t aHeight ) {
 }
 
 bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
-    Vk_AoState& state = aCore.myAoState;
+    Vk_AoState& state = aCore.myPasses.myAoState;
     Rhi_Device& rhi   = aCore.myGfxRhiDevice;
 
     const uint32_t width  = aCore.mySwapchainCtx.mySwapChainExtent.width;
@@ -99,7 +99,7 @@ void CreatePipelines( Vk_Renderer& aCore ) {
     pipeDesc.myTemporalSpirvCode  = temporalBytes.data();
     pipeDesc.myTemporalSpirvBytes = temporalBytes.size();
     pipeDesc.myFramesInFlight     = MAX_FRAMES_IN_FLIGHT;
-    if ( !Gfx_AoPass::CreatePipelines( aCore.myGfxRhiDevice, pipeDesc, aCore.myAoState.myGfx ) ) {
+    if ( !Gfx_AoPass::CreatePipelines( aCore.myGfxRhiDevice, pipeDesc, aCore.myPasses.myAoState.myGfx ) ) {
         throw std::runtime_error( "Vk_AoPass: Gfx CreatePipelines failed" );
     }
     UtilLogger::Info( "PIPELINE", "AO compute pipelines created (Classic SSAO, HBAO+, GTAO, upsample, blur) — Gfx." );
@@ -153,19 +153,20 @@ struct AoTemporalPushConstants {
 static_assert( sizeof( AoTemporalPushConstants ) == 16, "AoTemporalPushConstants must match AoTemporal.comp push block" );
 
 void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
-    Vk_AoState& state = aCore.myAoState;
+    Vk_AoState& state = aCore.myPasses.myAoState;
     Rhi_Device& rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || !state.myGfx.mySetsAllocated || !state.myGfx.myImagesReady ) {
         return;
     }
 
-    Rhi_Texture depthTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myDepth.Image(), aCore.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
-    Rhi_Texture normalTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myNormalRoughness.Image(), aCore.myGBufferState.myNormalRoughness.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture worldPosTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myWorldPosition.Image(), aCore.myGBufferState.myWorldPosition.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture motionTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myMotionVector.Image(), aCore.myGBufferState.myMotionVector.ImageView(), VK_FORMAT_R16G16_SFLOAT, 1 );
+    Rhi_Texture depthTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+    Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
+                                                     VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
+                                                       VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture motionTex   = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myMotionVector.Image(), aCore.myPasses.myGBufferState.myMotionVector.ImageView(),
+                                                       VK_FORMAT_R16G16_SFLOAT, 1 );
 
     Gfx_AoPass::DescriptorUpdateDesc desc{};
     desc.myFramesInFlight    = MAX_FRAMES_IN_FLIGHT;
@@ -183,14 +184,14 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
 }
 
 void UpdateTemporalDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
-    Vk_AoState& state = aCore.myAoState;
+    Vk_AoState& state = aCore.myPasses.myAoState;
     Rhi_Device& rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || !state.myGfx.mySetsAllocated ) {
         return;
     }
 
-    Rhi_Texture motionTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myMotionVector.Image(), aCore.myGBufferState.myMotionVector.ImageView(), VK_FORMAT_R16G16_SFLOAT, 1 );
+    Rhi_Texture motionTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myMotionVector.Image(), aCore.myPasses.myGBufferState.myMotionVector.ImageView(),
+                                                     VK_FORMAT_R16G16_SFLOAT, 1 );
 
     Gfx_AoPass::DescriptorUpdateDesc desc{};
     desc.myMotionVector      = motionTex;
@@ -205,22 +206,22 @@ void UpdateTemporalDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
 namespace Vk_AoPass {
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myAoState.myInitialized ) {
+    if ( !aCore.myPasses.myAoState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_AoPass::Destroy( aCore.myGfxRhiDevice, aCore.myAoState.myGfx );
+        Gfx_AoPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myAoState.myGfx );
     }
-    aCore.myAoState.myTemporalReadIndex    = 0u;
-    aCore.myAoState.myTemporalHistoryReady = false;
-    aCore.myAoState.myInitialized          = false;
+    aCore.myPasses.myAoState.myTemporalReadIndex    = 0u;
+    aCore.myPasses.myAoState.myTemporalHistoryReady = false;
+    aCore.myPasses.myAoState.myInitialized          = false;
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    if ( !aCore.myAoState.myInitialized || !aCore.myGfxRhiDevice ) {
+    if ( !aCore.myPasses.myAoState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
@@ -229,13 +230,13 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_AoPass: recreate images failed" );
     }
-    aCore.myAoState.myTemporalReadIndex    = 0u;
-    aCore.myAoState.myTemporalHistoryReady = false;
+    aCore.myPasses.myAoState.myTemporalReadIndex    = 0u;
+    aCore.myPasses.myAoState.myTemporalHistoryReady = false;
     UpdateAllDescriptorSets( aCore );
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myAoState.myInitialized ) {
+    if ( aCore.myPasses.myAoState.myInitialized ) {
         return;
     }
     if ( !aCore.myGfxRhiDevice ) {
@@ -244,21 +245,21 @@ void Init( Vk_Renderer& aCore ) {
     UtilLogger::Info( "FG", "Vk_AoPass::Init (Gfx create)." );
     CreatePipelines( aCore );
     if ( !CreateOrRefreshImages( aCore ) ) {
-        Gfx_AoPass::Destroy( aCore.myGfxRhiDevice, aCore.myAoState.myGfx );
+        Gfx_AoPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myAoState.myGfx );
         throw std::runtime_error( "Vk_AoPass: Gfx CreateOrRecreateImages failed" );
     }
     UpdateAllDescriptorSets( aCore );
-    aCore.myAoState.myTemporalReadIndex    = 0u;
-    aCore.myAoState.myTemporalHistoryReady = false;
-    aCore.myAoState.myInitialized          = true;
+    aCore.myPasses.myAoState.myTemporalReadIndex    = 0u;
+    aCore.myPasses.myAoState.myTemporalHistoryReady = false;
+    aCore.myPasses.myAoState.myInitialized          = true;
 }
 
 void NoteRawAoLayout( Vk_Renderer& aCore, VkImageLayout aLayout ) {
-    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myAoState.myGfx.myAoRaw, aLayout );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myPasses.myAoState.myGfx.myAoRaw, aLayout );
 }
 
 VkImageLayout GetRawAoLayout( Vk_Renderer& aCore ) {
-    return RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myAoState.myGfx.myAoRaw );
+    return RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myPasses.myAoState.myGfx.myAoRaw );
 }
 
 namespace {
@@ -271,12 +272,8 @@ namespace {
         return Vk_FrameCmd::ImageLayoutToVk( aLayout );
     }
 
-    void PrepareTemporalDescriptorsThunk( void* aUser, uint32_t aFrameIndex ) {
-        UpdateTemporalDescriptorSet( *static_cast< Vk_Renderer* >( aUser ), aFrameIndex );
-    }
-
     Gfx_AoPass::GpuResources BuildAoGpuResources( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
-        const auto&              gfx = aCore.myAoState.myGfx;
+        const auto&              gfx = aCore.myPasses.myAoState.myGfx;
         Gfx_AoPass::GpuResources gpu{};
 
         gpu.myClassicPipeline  = gfx.myClassicPipeline;
@@ -305,10 +302,10 @@ namespace {
         gpu.myAoBlur          = gfx.myAoBlur;
         gpu.myAoHistory0      = gfx.myAoHistory0;
         gpu.myAoHistory1      = gfx.myAoHistory1;
-        gpu.myGBufferNormal   = RhiVulkan::TextureAdopt( aCore.myGfxRhiDevice, aCore.myGBufferState.myNormalRoughness.Image(),
-                                                         aCore.myGBufferState.myNormalRoughness.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-        gpu.myGBufferWorldPos = RhiVulkan::TextureAdopt( aCore.myGfxRhiDevice, aCore.myGBufferState.myWorldPosition.Image(), aCore.myGBufferState.myWorldPosition.ImageView(),
-                                                         VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+        gpu.myGBufferNormal   = RhiVulkan::TextureAdopt( aCore.myGfxRhiDevice, aCore.myPasses.myGBufferState.myNormalRoughness.Image(),
+                                                         aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+        gpu.myGBufferWorldPos = RhiVulkan::TextureAdopt( aCore.myGfxRhiDevice, aCore.myPasses.myGBufferState.myWorldPosition.Image(),
+                                                         aCore.myPasses.myGBufferState.myWorldPosition.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
         return gpu;
     }
 
@@ -320,7 +317,7 @@ namespace {
 }  // namespace
 
 void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex ) {
-    Vk_AoState& state = aCore.myAoState;
+    Vk_AoState& state = aCore.myPasses.myAoState;
     if ( !state.myInitialized || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !aCore.myGfxRhiDevice ) {
         return;
     }
@@ -338,6 +335,13 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
 
     Gfx_AoPass::GpuResources gpu = BuildAoGpuResources( aCore, aFrameIndex );
 
+    const bool     temporalEnabled = aCore.myAoSettings.myTemporalEnabled;
+    const uint32_t temporalRead    = state.myTemporalReadIndex % 2u;
+    const uint32_t temporalWrite   = ( temporalRead + 1u ) % 2u;
+    if ( temporalEnabled ) {
+        UpdateTemporalDescriptorSet( aCore, aFrameIndex );
+    }
+
     Gfx_AoPass::LayoutState layouts{};
     layouts.myAoRaw    = AoToRhiLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoRaw ) );
     layouts.myAoHalf   = AoToRhiLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoHalf ) );
@@ -352,15 +356,22 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     input.myHeight                     = height;
     input.myFrameIndex                 = aFrameIndex;
     input.myDebugLabels                = aCore.AreCommandDebugLabelsEnabled();
-    input.myContactSoftActive          = aCore.myAoSettings.myContactSoftEnabled && aCore.myShadowAoSoftState.myInitialized;
+    input.myContactSoftActive          = aCore.myAoSettings.myContactSoftEnabled && aCore.myPasses.myShadowAoSoftState.myInitialized;
     input.mySharedTemporalHistoryValid = aCore.myTemporalState.myHistoryValid;
-    input.myTemporalReadIndex          = &state.myTemporalReadIndex;
-    input.myTemporalHistoryReady       = &state.myTemporalHistoryReady;
+    input.myTemporalReadIndex          = temporalRead;
+    input.myTemporalWriteIndex         = temporalWrite;
+    input.myTemporalHistoryReady       = state.myTemporalHistoryReady;
     input.myLayouts                    = &layouts;
-    input.myPrepareTemporalDescriptors = &PrepareTemporalDescriptorsThunk;
-    input.myPrepareTemporalUser        = &aCore;
 
     Gfx_AoPass::Record( frameCmd.Get(), gpu, input );
+
+    if ( temporalEnabled ) {
+        state.myTemporalReadIndex    = temporalWrite;
+        state.myTemporalHistoryReady = true;
+    }
+    else {
+        state.myTemporalHistoryReady = false;
+    }
 
     RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoRaw, AoToVkLayout( layouts.myAoRaw ) );
     RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoHalf, AoToVkLayout( layouts.myAoHalf ) );

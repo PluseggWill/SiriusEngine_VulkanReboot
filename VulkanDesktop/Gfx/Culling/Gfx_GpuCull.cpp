@@ -46,7 +46,7 @@ void Gfx_CollectCpuCullVisibleSlots( const Gfx_SceneSoA& aScene, const Gfx_CullV
     aOutSlots.clear();
 
     Gfx_FrameExtract extract{};
-    Gfx_ExtractDrawInstances( aScene, aView, extract );
+    Gfx_ExtractDrawInstances( aScene, aView, 0, extract );
     Gfx_CullDrawInstancesInPlace( aScene, aView, extract.myOpaque );
     Gfx_CullDrawInstancesInPlace( aScene, aView, extract.myTransparent );
 

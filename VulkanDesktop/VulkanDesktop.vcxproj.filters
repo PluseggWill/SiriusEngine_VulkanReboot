@@ -223,8 +223,8 @@
     <ClCompile Include="Gfx\Scene\Gfx_DemoSceneSim.cpp">
       <Filter>Gfx\Scene</Filter>
     </ClCompile>
-    <ClCompile Include="Gfx\Gfx_ObjectiveRuntime.cpp">
-      <Filter>Gfx</Filter>
+    <ClCompile Include="Gfx\Scene\Gfx_ObjectiveRuntime.cpp">
+      <Filter>Gfx\Scene</Filter>
     </ClCompile>
     <ClCompile Include="Gfx\Gfx_DrawExtract.cpp">
       <Filter>Gfx</Filter>
@@ -331,7 +331,7 @@
     <ClCompile Include="RenderCore\Vk_RenderDevice.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
-    <ClCompile Include="RenderCore\Vk_FrameGraph.cpp">
+    <ClCompile Include="RenderCore\Vk_HybridFrameExecutor.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Vk_FgBarrierCompiler.cpp">
@@ -531,8 +531,8 @@
     <ClInclude Include="Gfx\Scene\Gfx_DemoSceneSim.h">
       <Filter>Gfx\Scene</Filter>
     </ClInclude>
-    <ClInclude Include="Gfx\Gfx_ObjectiveRuntime.h">
-      <Filter>Gfx</Filter>
+    <ClInclude Include="Gfx\Scene\Gfx_ObjectiveRuntime.h">
+      <Filter>Gfx\Scene</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_DrawExtract.h">
       <Filter>Gfx</Filter>
@@ -541,6 +541,9 @@
       <Filter>Gfx</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_RenderPacket.h">
+      <Filter>Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Gfx\Gfx_RenderFlags.h">
       <Filter>Gfx</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Culling\Gfx_Lod.h">
@@ -693,7 +696,10 @@
     <ClInclude Include="RenderCore\Vk_RenderDevice.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
-    <ClInclude Include="RenderCore\Vk_FrameGraph.h">
+    <ClInclude Include="RenderCore\Vk_HybridFrameExecutor.h">
+      <Filter>RenderCore</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Vk_PassStates.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_FrameCmd.h">

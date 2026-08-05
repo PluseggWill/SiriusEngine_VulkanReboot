@@ -33,19 +33,9 @@
 
 #include "Vk_FrameResult.h"
 
-#include "Vk_AoPass.h"
-#include "Vk_ClusterBuildPass.h"
-#include "Vk_DeferredLightingPass.h"
-#include "Vk_DepthPyramidPass.h"
 #include "Vk_FrameDrawPrep.h"
-#include "Vk_FrameGraph.h"
-#include "Vk_GBufferPass.h"
-#include "Vk_GpuCull.h"
-#include "Vk_IblResources.h"
-#include "Vk_PostProcessPass.h"
-#include "Vk_ShadowAoSoftPass.h"
-#include "Vk_ShadowMapPass.h"
-#include "Vk_SsrPass.h"
+#include "Vk_HybridFrameExecutor.h"
+#include "Vk_PassStates.h"
 #include "Vk_TemporalState.h"
 
 #include "Vk_PlatformContext.h"
@@ -120,6 +110,8 @@ public:
     const std::string& GetLoadedSceneLogicalPath() const;
 
     bool HasLoadedScene() const;
+
+    uint16_t GetMaterialTableGeneration() const;
 
     Vk_DeletionQueue& GetSceneDeletionQueue() {
 
@@ -297,26 +289,9 @@ public:
 
     Vk_SceneGpuContext mySceneGpuCtx;
 
-    Vk_GBufferState myGBufferState;
+    Vk_PassStates myPasses;
 
-    Vk_ClusterBuildState myClusterBuildState;
-
-    Vk_DeferredLightingState myDeferredLightingState;
-
-    Vk_DepthPyramidState myDepthPyramidState;
-
-    Vk_AoState           myAoState;
-    Vk_SsrState          mySsrState;
-    Vk_TemporalState     myTemporalState;
-    Vk_ShadowAoSoftState myShadowAoSoftState;
-
-    Vk_PostProcessState myPostProcessState;
-
-    Vk_IblResourcesState myIblResourcesState;
-
-    Vk_ShadowMapState myShadowMapState;
-
-    Vk_GpuCullState myGpuCullState;
+    Vk_TemporalState myTemporalState;
 
     Vk_PlatformContext myPlatformCtx;
 

@@ -240,7 +240,7 @@ void TestTransparentSortStableUnderRotation() {
         viewParams.myView          = view;
         viewParams.myProj          = glm::mat4( 1.0f );
         viewParams.myViewLayerMask = 0xFFFFFFFFu;
-        Gfx_ExtractDrawInstances( scene, viewParams, extract );
+        Gfx_ExtractDrawInstances( scene, viewParams, 1, extract );
         Gfx_SortTransparentDrawInstances( extract.myTransparent, scene, view );
         return extract.myTransparent.myDrawInstances;
     };
@@ -432,7 +432,7 @@ void TestLodGpuEntityRecordParity() {
 
     Gfx_LodState     cpuLodState;
     Gfx_FrameExtract extract{};
-    Gfx_ExtractDrawInstances( scene, view, extract );
+    Gfx_ExtractDrawInstances( scene, view, 1, extract );
     Gfx_ApplyLodToFrameExtract( scene, eye, lodTable, cpuLodState, extract );
 
     Expect( extract.myOpaque.myDrawInstances.size() == 2, "lod gpu parity: two extracted draws" );
@@ -914,8 +914,6 @@ int main() {
         std::cerr << "GfxTests init failed: " << e.what() << '\n';
         return 1;
     }
-
-    Gfx_SetMaterialTableGenerationForExtract( 1 );
 
     TestConfigPrecedence( repoRoot );
     TestSliceSceneAssets( repoRoot );

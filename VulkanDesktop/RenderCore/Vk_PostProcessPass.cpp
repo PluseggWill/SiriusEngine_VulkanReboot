@@ -44,7 +44,7 @@ bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
     if ( !aCore.myGfxRhiDevice ) {
         return false;
     }
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
 
     Gfx_PostProcessPass::ImageInitDesc imageDesc{};
     imageDesc.myWidth  = aCore.mySwapchainCtx.mySwapChainExtent.width;
@@ -56,14 +56,14 @@ bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
 }
 
 void UpdateComputeDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffffffffu ) {
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     Rhi_Device&          rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || !state.myGfx.mySetsAllocated || !state.myGfx.myImagesReady ) {
         return;
     }
 
-    Rhi_Texture motion =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myMotionVector.Image(), aCore.myGBufferState.myMotionVector.ImageView(), VK_FORMAT_R16G16_SFLOAT, 1 );
+    Rhi_Texture motion = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myMotionVector.Image(), aCore.myPasses.myGBufferState.myMotionVector.ImageView(),
+                                                  VK_FORMAT_R16G16_SFLOAT, 1 );
 
     Gfx_PostProcessPass::DescriptorUpdateDesc desc{};
     desc.myFramesInFlight      = MAX_FRAMES_IN_FLIGHT;
@@ -75,7 +75,7 @@ void UpdateComputeDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffff
 }
 
 void UpdateTonemapDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffffffffu ) {
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     Rhi_Device&          rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || !state.myGfx.myTonemapReady || !state.myGfx.myImagesReady ) {
         return;
@@ -162,35 +162,35 @@ void CreateHybridRenderPass( Vk_Renderer& aCore ) {
     rpDesc.myHasDepthStencil             = true;
     rpDesc.myDepthStencilAttachmentIndex = 1;
 
-    aCore.myPostProcessState.myRhiHybridRenderPass = Rhi::DeviceCreateRenderPass( rhi, rpDesc );
-    aCore.myPostProcessState.myHybridRenderPass    = RhiVulkan::RenderPassGetVk( rhi, aCore.myPostProcessState.myRhiHybridRenderPass );
-    if ( !aCore.myPostProcessState.myRhiHybridRenderPass || aCore.myPostProcessState.myHybridRenderPass == VK_NULL_HANDLE ) {
+    aCore.myPasses.myPostProcessState.myRhiHybridRenderPass = Rhi::DeviceCreateRenderPass( rhi, rpDesc );
+    aCore.myPasses.myPostProcessState.myHybridRenderPass    = RhiVulkan::RenderPassGetVk( rhi, aCore.myPasses.myPostProcessState.myRhiHybridRenderPass );
+    if ( !aCore.myPasses.myPostProcessState.myRhiHybridRenderPass || aCore.myPasses.myPostProcessState.myHybridRenderPass == VK_NULL_HANDLE ) {
         throw std::runtime_error( "Vk_PostProcessPass: DeviceCreateRenderPass hybrid failed" );
     }
 }
 
 void CreateHybridFramebuffer( Vk_Renderer& aCore ) {
-    if ( !aCore.myGfxRhiDevice || !aCore.myPostProcessState.myRhiHybridRenderPass || !aCore.myPostProcessState.myGfx.mySceneColor ) {
+    if ( !aCore.myGfxRhiDevice || !aCore.myPasses.myPostProcessState.myRhiHybridRenderPass || !aCore.myPasses.myPostProcessState.myGfx.mySceneColor ) {
         throw std::runtime_error( "Vk_PostProcessPass: hybrid render pass + Gfx scene color required before framebuffer" );
     }
 
     Rhi_Device& rhi      = aCore.myGfxRhiDevice;
-    Rhi_Texture colorTex = aCore.myPostProcessState.myGfx.mySceneColor;
+    Rhi_Texture colorTex = aCore.myPasses.myPostProcessState.myGfx.mySceneColor;
     Rhi_Texture depthTex =
         RhiVulkan::TextureAdopt( rhi, aCore.mySwapchainCtx.myDepthTexture.Image(), aCore.mySwapchainCtx.myDepthTexture.ImageView(), aCore.FindDepthFormat(), 1 );
     const std::array< Rhi_Texture, 2 > attachments = { colorTex, depthTex };
 
     Rhi::FramebufferDesc fbDesc{};
-    fbDesc.myRenderPass      = aCore.myPostProcessState.myRhiHybridRenderPass;
+    fbDesc.myRenderPass      = aCore.myPasses.myPostProcessState.myRhiHybridRenderPass;
     fbDesc.myAttachments     = attachments.data();
     fbDesc.myAttachmentCount = static_cast< uint32_t >( attachments.size() );
     fbDesc.myWidth           = aCore.mySwapchainCtx.mySwapChainExtent.width;
     fbDesc.myHeight          = aCore.mySwapchainCtx.mySwapChainExtent.height;
 
-    aCore.myPostProcessState.myRhiHybridFramebuffer = Rhi::DeviceCreateFramebuffer( rhi, fbDesc );
-    aCore.myPostProcessState.myHybridFramebuffer    = RhiVulkan::FramebufferGetVk( rhi, aCore.myPostProcessState.myRhiHybridFramebuffer );
+    aCore.myPasses.myPostProcessState.myRhiHybridFramebuffer = Rhi::DeviceCreateFramebuffer( rhi, fbDesc );
+    aCore.myPasses.myPostProcessState.myHybridFramebuffer    = RhiVulkan::FramebufferGetVk( rhi, aCore.myPasses.myPostProcessState.myRhiHybridFramebuffer );
     Rhi::DeviceDestroyTexture( rhi, depthTex );
-    if ( !aCore.myPostProcessState.myRhiHybridFramebuffer || aCore.myPostProcessState.myHybridFramebuffer == VK_NULL_HANDLE ) {
+    if ( !aCore.myPasses.myPostProcessState.myRhiHybridFramebuffer || aCore.myPasses.myPostProcessState.myHybridFramebuffer == VK_NULL_HANDLE ) {
         throw std::runtime_error( "Vk_PostProcessPass: DeviceCreateFramebuffer hybrid failed" );
     }
 }
@@ -209,24 +209,24 @@ std::vector< char > LoadSpirvFile( const std::string& aPath ) {
 
 void DestroyHybridResolveRhi( Vk_Renderer& aCore ) {
     if ( !aCore.myGfxRhiDevice ) {
-        aCore.myPostProcessState.myHybridFramebuffer    = VK_NULL_HANDLE;
-        aCore.myPostProcessState.myHybridRenderPass     = VK_NULL_HANDLE;
-        aCore.myPostProcessState.myRhiHybridFramebuffer = {};
-        aCore.myPostProcessState.myRhiHybridRenderPass  = {};
+        aCore.myPasses.myPostProcessState.myHybridFramebuffer    = VK_NULL_HANDLE;
+        aCore.myPasses.myPostProcessState.myHybridRenderPass     = VK_NULL_HANDLE;
+        aCore.myPasses.myPostProcessState.myRhiHybridFramebuffer = {};
+        aCore.myPasses.myPostProcessState.myRhiHybridRenderPass  = {};
         return;
     }
     Rhi_Device& rhi = aCore.myGfxRhiDevice;
-    Rhi::DeviceDestroyFramebuffer( rhi, aCore.myPostProcessState.myRhiHybridFramebuffer );
-    Rhi::DeviceDestroyRenderPass( rhi, aCore.myPostProcessState.myRhiHybridRenderPass );
-    aCore.myPostProcessState.myHybridFramebuffer = VK_NULL_HANDLE;
-    aCore.myPostProcessState.myHybridRenderPass  = VK_NULL_HANDLE;
+    Rhi::DeviceDestroyFramebuffer( rhi, aCore.myPasses.myPostProcessState.myRhiHybridFramebuffer );
+    Rhi::DeviceDestroyRenderPass( rhi, aCore.myPasses.myPostProcessState.myRhiHybridRenderPass );
+    aCore.myPasses.myPostProcessState.myHybridFramebuffer = VK_NULL_HANDLE;
+    aCore.myPasses.myPostProcessState.myHybridRenderPass  = VK_NULL_HANDLE;
 }
 
 bool CreateGfxComputeResources( Vk_Renderer& aCore ) {
     if ( !aCore.myGfxRhiDevice ) {
         return false;
     }
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     if ( state.myGfx.myComputeReady ) {
         return true;
     }
@@ -250,7 +250,7 @@ bool CreateGfxTonemapResources( Vk_Renderer& aCore ) {
     if ( !aCore.myGfxRhiDevice || aCore.mySwapchainCtx.myRenderPass == VK_NULL_HANDLE ) {
         return false;
     }
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
 
     const std::vector< char > vertSpv = LoadSpirvFile( UtilLoader::ResolvePath( aCore.EngineConfig(), kTonemapVertSpv ) );
     const std::vector< char > fragSpv = LoadSpirvFile( UtilLoader::ResolvePath( aCore.EngineConfig(), kTonemapFragSpv ) );
@@ -297,8 +297,8 @@ void RebuildResources( Vk_Renderer& aCore ) {
 
     // Extent-scoped only (RP/FB). Sampler + compute/tonemap layouts live for pass lifetime — never destroy them here.
     DestroyHybridResolveRhi( aCore );
-    aCore.myPostProcessState.myDeletionQueue.flush();
-    Vk_PostProcessState& state         = aCore.myPostProcessState;
+    aCore.myPasses.myPostProcessState.myDeletionQueue.flush();
+    Vk_PostProcessState& state         = aCore.myPasses.myPostProcessState;
     state.myGfx.myTaaHistoryReady      = false;
     state.myGfx.myTaaHistoryWriteIndex = 0u;
 
@@ -325,7 +325,7 @@ void RebuildResources( Vk_Renderer& aCore ) {
 }
 
 void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameIndex ) {
-    Vk_PostProcessState&    state = aCore.myPostProcessState;
+    Vk_PostProcessState&    state = aCore.myPasses.myPostProcessState;
     const auto&             gfx   = state.myGfx;
     const Gfx_PostSettings& post  = aCore.myPostSettings;
     if ( !post.myBloomEnabled ) {
@@ -366,7 +366,7 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
 }
 
 void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameIndex ) {
-    Vk_PostProcessState&    state = aCore.myPostProcessState;
+    Vk_PostProcessState&    state = aCore.myPasses.myPostProcessState;
     auto&                   gfx   = state.myGfx;
     const Gfx_PostSettings& post  = aCore.myPostSettings;
     if ( !post.myTaaEnabled ) {
@@ -425,7 +425,7 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
 namespace Vk_PostProcessPass {
 
 bool HasHybridResolve( const Vk_Renderer& aCore ) {
-    return aCore.myPostProcessState.myInitialized && aCore.myPostProcessState.myHybridRenderPass != VK_NULL_HANDLE;
+    return aCore.myPasses.myPostProcessState.myInitialized && aCore.myPasses.myPostProcessState.myHybridRenderPass != VK_NULL_HANDLE;
 }
 
 void MarkSceneColorShaderRead() {
@@ -433,14 +433,14 @@ void MarkSceneColorShaderRead() {
 }
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myPostProcessState.myInitialized ) {
+    if ( !aCore.myPasses.myPostProcessState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
 
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     state.myDeletionQueue.flush();
     DestroyHybridResolveRhi( aCore );
     if ( aCore.myGfxRhiDevice ) {
@@ -450,14 +450,14 @@ void Destroy( Vk_Renderer& aCore ) {
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    if ( !aCore.myPostProcessState.myInitialized ) {
+    if ( !aCore.myPasses.myPostProcessState.myInitialized ) {
         return;
     }
     RebuildResources( aCore );
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myPostProcessState.myInitialized ) {
+    if ( aCore.myPasses.myPostProcessState.myInitialized ) {
         RebuildResources( aCore );
         return;
     }
@@ -467,11 +467,11 @@ void Init( Vk_Renderer& aCore ) {
     UtilLogger::Info( "FG", "Vk_PostProcessPass::Init." );
     CreatePipelineResources( aCore );
     RebuildResources( aCore );
-    aCore.myPostProcessState.myInitialized = true;
+    aCore.myPasses.myPostProcessState.myInitialized = true;
 }
 
 void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aImageIndex, uint32_t aFrameIndex ) {
-    Vk_PostProcessState& state = aCore.myPostProcessState;
+    Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     if ( !state.myInitialized || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !aCore.myGfxRhiDevice ) {
         return;
     }

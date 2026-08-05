@@ -36,16 +36,17 @@ std::vector< char > LoadSpirvBytes( const std::string& aPath ) {
 }
 
 bool CreateOrRefreshImage( Vk_Renderer& aCore ) {
-    Vk_DepthPyramidState& state = aCore.myDepthPyramidState;
+    Vk_DepthPyramidState& state = aCore.myPasses.myDepthPyramidState;
     Rhi_Device&           rhi   = aCore.myGfxRhiDevice;
 
     const uint32_t width  = aCore.mySwapchainCtx.mySwapChainExtent.width;
     const uint32_t height = aCore.mySwapchainCtx.mySwapChainExtent.height;
-    if ( width == 0 || height == 0 || !aCore.myGBufferState.myDepth.Image() || !aCore.myGBufferState.myDepth.ImageView() ) {
+    if ( width == 0 || height == 0 || !aCore.myPasses.myGBufferState.myDepth.Image() || !aCore.myPasses.myGBufferState.myDepth.ImageView() ) {
         return false;
     }
 
-    Rhi_Texture depthTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myDepth.Image(), aCore.myGBufferState.myDepth.ImageView(), VK_FORMAT_D32_SFLOAT, 1 );
+    Rhi_Texture depthTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), VK_FORMAT_D32_SFLOAT, 1 );
 
     Gfx_DepthPyramidPass::ImageInitDesc imageDesc{};
     imageDesc.myWidth          = width;
@@ -68,20 +69,20 @@ bool CreateOrRefreshImage( Vk_Renderer& aCore ) {
 namespace Vk_DepthPyramidPass {
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myDepthPyramidState.myInitialized ) {
+    if ( !aCore.myPasses.myDepthPyramidState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_DepthPyramidPass::Destroy( aCore.myGfxRhiDevice, aCore.myDepthPyramidState.myGfx );
+        Gfx_DepthPyramidPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDepthPyramidState.myGfx );
     }
-    aCore.myDepthPyramidState.myInitialized = false;
+    aCore.myPasses.myDepthPyramidState.myInitialized = false;
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    if ( !aCore.myDepthPyramidState.myInitialized || !aCore.myGfxRhiDevice ) {
+    if ( !aCore.myPasses.myDepthPyramidState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
@@ -93,7 +94,7 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myDepthPyramidState.myInitialized ) {
+    if ( aCore.myPasses.myDepthPyramidState.myInitialized ) {
         return;
     }
     if ( !aCore.myGfxRhiDevice ) {
@@ -109,20 +110,20 @@ void Init( Vk_Renderer& aCore ) {
     pipeDesc.mySpirvCode      = spirv.data();
     pipeDesc.mySpirvBytes     = spirv.size();
     pipeDesc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
-    if ( !Gfx_DepthPyramidPass::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myDepthPyramidState.myGfx ) ) {
+    if ( !Gfx_DepthPyramidPass::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myPasses.myDepthPyramidState.myGfx ) ) {
         throw std::runtime_error( "Vk_DepthPyramidPass: Gfx CreatePipeline failed" );
     }
     if ( !CreateOrRefreshImage( aCore ) ) {
-        Gfx_DepthPyramidPass::Destroy( aCore.myGfxRhiDevice, aCore.myDepthPyramidState.myGfx );
+        Gfx_DepthPyramidPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDepthPyramidState.myGfx );
         throw std::runtime_error( "Vk_DepthPyramidPass: Gfx CreateOrRecreateImage failed" );
     }
 
-    aCore.myDepthPyramidState.myInitialized = true;
+    aCore.myPasses.myDepthPyramidState.myInitialized = true;
     UtilLogger::Info( "PIPELINE", "DepthPyramid compute pipeline created (Gfx)." );
 }
 
 void RecordBuild( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex ) {
-    Vk_DepthPyramidState& state = aCore.myDepthPyramidState;
+    Vk_DepthPyramidState& state = aCore.myPasses.myDepthPyramidState;
     if ( !state.myInitialized || state.myGfx.myMipLevelCount == 0 || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !aCore.myGfxRhiDevice ) {
         return;
     }
@@ -150,7 +151,7 @@ void RecordBuild( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t a
 }
 
 uint32_t GetMipLevelCount( const Vk_Renderer& aCore ) {
-    return aCore.myDepthPyramidState.myGfx.myMipLevelCount;
+    return aCore.myPasses.myDepthPyramidState.myGfx.myMipLevelCount;
 }
 
 }  // namespace Vk_DepthPyramidPass

@@ -144,7 +144,7 @@ void LoadPrefilterCubemap( const Util_EngineConfig& aConfig, const PrefilterMani
 namespace Vk_IblResources {
 
 void Destroy( Vk_Renderer& aCore ) {
-    Vk_IblResourcesState& state = aCore.myIblResourcesState;
+    Vk_IblResourcesState& state = aCore.myPasses.myIblResourcesState;
     if ( !state.myInitialized ) {
         return;
     }
@@ -153,31 +153,31 @@ void Destroy( Vk_Renderer& aCore ) {
 }
 
 void Init( Vk_Renderer& aCore, const std::string& aEnvironmentLogicalPath ) {
-    if ( aCore.myIblResourcesState.myInitialized ) {
+    if ( aCore.myPasses.myIblResourcesState.myInitialized ) {
         return;
     }
 
     const EnvironmentManifest manifest = LoadManifest( aCore.EngineConfig(), aEnvironmentLogicalPath );
 
     Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.myIrradianceDir, aCore.GetResourceContext(), kLinearCubemapFormat,
-                                                    aCore.myIblResourcesState.myIrradiance, 1 );
-    LoadPrefilterCubemap( aCore.EngineConfig(), manifest.myPrefilter, aCore.GetResourceContext(), aCore.myIblResourcesState.myPrefilter,
-                          aCore.myIblResourcesState.myPrefilterMaxMipLevel );
-    Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.mySkyDir, aCore.GetResourceContext(), kSkyCubemapFormat, aCore.myIblResourcesState.mySky,
-                                                    1 );
-    Vk_TextureLoader::LoadImage2D( aCore.EngineConfig(), manifest.myBrdfLutPath, aCore.GetResourceContext(), kBrdfLutFormat, aCore.myIblResourcesState.myBrdfLut );
+                                                    aCore.myPasses.myIblResourcesState.myIrradiance, 1 );
+    LoadPrefilterCubemap( aCore.EngineConfig(), manifest.myPrefilter, aCore.GetResourceContext(), aCore.myPasses.myIblResourcesState.myPrefilter,
+                          aCore.myPasses.myIblResourcesState.myPrefilterMaxMipLevel );
+    Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.mySkyDir, aCore.GetResourceContext(), kSkyCubemapFormat,
+                                                    aCore.myPasses.myIblResourcesState.mySky, 1 );
+    Vk_TextureLoader::LoadImage2D( aCore.EngineConfig(), manifest.myBrdfLutPath, aCore.GetResourceContext(), kBrdfLutFormat, aCore.myPasses.myIblResourcesState.myBrdfLut );
 
-    RegisterTextureDeletion( aCore, aCore.myIblResourcesState.myIrradiance );
-    RegisterTextureDeletion( aCore, aCore.myIblResourcesState.myPrefilter );
-    RegisterTextureDeletion( aCore, aCore.myIblResourcesState.mySky );
-    RegisterTextureDeletion( aCore, aCore.myIblResourcesState.myBrdfLut );
+    RegisterTextureDeletion( aCore, aCore.myPasses.myIblResourcesState.myIrradiance );
+    RegisterTextureDeletion( aCore, aCore.myPasses.myIblResourcesState.myPrefilter );
+    RegisterTextureDeletion( aCore, aCore.myPasses.myIblResourcesState.mySky );
+    RegisterTextureDeletion( aCore, aCore.myPasses.myIblResourcesState.myBrdfLut );
 
-    const VkDevice device                      = aCore.myRhi.myDeviceCtx.myDevice;
-    aCore.myIblResourcesState.myCubemapSampler = CreateCubemapSampler( device );
-    aCore.myIblResourcesState.myBrdfLutSampler = CreateBrdfLutSampler( device );
+    const VkDevice device                               = aCore.myRhi.myDeviceCtx.myDevice;
+    aCore.myPasses.myIblResourcesState.myCubemapSampler = CreateCubemapSampler( device );
+    aCore.myPasses.myIblResourcesState.myBrdfLutSampler = CreateBrdfLutSampler( device );
 
-    const VkSampler cubemapSampler = aCore.myIblResourcesState.myCubemapSampler;
-    const VkSampler brdfSampler    = aCore.myIblResourcesState.myBrdfLutSampler;
+    const VkSampler cubemapSampler = aCore.myPasses.myIblResourcesState.myCubemapSampler;
+    const VkSampler brdfSampler    = aCore.myPasses.myIblResourcesState.myBrdfLutSampler;
     aCore.myRhi.myDeviceCtx.myDeletionQueue.pushFunction( [ device, cubemapSampler, brdfSampler ]() {
         if ( cubemapSampler != VK_NULL_HANDLE ) {
             vkDestroySampler( device, cubemapSampler, nullptr );
@@ -187,8 +187,9 @@ void Init( Vk_Renderer& aCore, const std::string& aEnvironmentLogicalPath ) {
         }
     } );
 
-    aCore.myIblResourcesState.myInitialized = true;
-    UtilLogger::Info( "IBL", "Loaded environment '" + aEnvironmentLogicalPath + "' prefilterMaxMip=" + std::to_string( aCore.myIblResourcesState.myPrefilterMaxMipLevel ) );
+    aCore.myPasses.myIblResourcesState.myInitialized = true;
+    UtilLogger::Info( "IBL",
+                      "Loaded environment '" + aEnvironmentLogicalPath + "' prefilterMaxMip=" + std::to_string( aCore.myPasses.myIblResourcesState.myPrefilterMaxMipLevel ) );
 }
 
 }  // namespace Vk_IblResources

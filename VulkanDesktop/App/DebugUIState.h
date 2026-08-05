@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Gfx/Gfx_ObjectiveRuntime.h"
+#include "../Gfx/Scene/Gfx_ObjectiveRuntime.h"
 #include "../Util/Util_InputSnapshot.h"
 #include "../Util/Util_RenderDebugPanel.h"
 #include "../Util/Util_ScenePanel.h"

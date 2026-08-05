@@ -13,8 +13,6 @@ struct Vk_ShadowMapState {
     Gfx_ShadowMapPass::PassState myGfx{};
     bool                         myInitialized = false;
 
-    static constexpr uint32_t kMapSize = 2048u;
-
     glm::mat4 myLightViewProj{ 1.0f };
     float     myDepthBiasConstant = 0.0f;
     float     myDepthBiasSlope    = 0.0f;

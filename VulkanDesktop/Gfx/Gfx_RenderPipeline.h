@@ -10,7 +10,7 @@ namespace Gfx_RenderPipeline {
 // Policy: settings + resource readiness → enable flags (sun elevation / AO toggles / DDGI, etc.).
 Gfx_PipelineEnableFlags ResolveEnableFlags( const Gfx_PipelineBuildInput& aInput );
 
-// HybridDeferred topology (matches historical Vk_FrameGraph BuildHybridDeferredNodes deps).
+// HybridDeferred topology consumed by RenderCore's hybrid frame executor.
 Gfx_FramePlan BuildHybridDeferred( const Gfx_PipelineEnableFlags& aEnable );
 Gfx_FramePlan BuildHybridDeferred( const Gfx_PipelineBuildInput& aInput );
 

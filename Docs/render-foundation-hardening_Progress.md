@@ -1,7 +1,7 @@
 # Progress — render-foundation-hardening
 
 **Epic plan:** [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) (design reference; task details there)
-**State:** WIP — Track A, FND-B1/B2, FND-C1–C3, and FND-D1 closed; next: Track E hygiene
+**State:** WIP — Track A, FND-B1/B2, FND-C1–C3, FND-D1, and FND-E1–E4 closed; optional E5/B3 or close FND
 
 ---
 
@@ -189,7 +189,47 @@ Deleted (all grep-verified zero references beforehand):
 
 ---
 
+## Track E — Layer hygiene & naming
+
+### FND-E1 — ObjectiveRuntime relocation ✅ (2026-08-05)
+
+- Moved `Gfx_ObjectiveRuntime.{h,cpp}` from `Gfx/` to `Gfx/Scene/`, beside `Gfx_SceneObjectiveDesc`.
+- Updated App/Util includes and VS project/filter entries.
+- Kept `Gfx/VFX/` untouched for S11 particles.
+
+### FND-E2 — Gfx hygiene pack ✅ (2026-08-05)
+
+- Removed duplicate shadow-map size constant from `Vk_ShadowMapPass`; RenderCore now uses `Gfx_ShadowMapPass::kMapSize` as the single source.
+- Moved `Gfx_ComputeHiZMipLevelCount` into `Gfx_DepthPyramidPass.h` and removed the cross-dir dependency on `Gfx_AoSettings.h`.
+- Extracted `Gfx_RenderFlags` into `Gfx/Gfx_RenderFlags.h`; `Gfx_SceneDesc.h` no longer includes runtime `Gfx_SceneSoA.h` just for flags.
+- Removed `Gfx_DrawExtract.cpp`'s material-table-generation global and setter. Material table generation now flows through `Gfx_FramePrepInput` → `Gfx_ViewPacketBuildParams` → `Gfx_FrameDrawStreamParams` → `Gfx_ExtractDrawInstances`.
+
+### FND-E3 — `Vk_Renderer` pass-state aggregation ✅ (2026-08-05)
+
+- Added `RenderCore/Vk_PassStates.h` as the single include site for pass-state headers.
+- Replaced individual public pass-state members on `Vk_Renderer` with `Vk_PassStates myPasses`.
+- Mechanically migrated pass-state references to `aCore.myPasses.myXxxState`; settings DTOs and contexts remain separate as planned.
+- `Vk_Renderer.h` pass-state header includes now collapse to `Vk_PassStates.h`.
+
+### FND-E4 — Naming + pairing cleanup ✅ (2026-08-05)
+
+- Renamed `Vk_FrameGraph.{h,cpp}` to `Vk_HybridFrameExecutor.{h,cpp}` and migrated context/namespace/type names.
+- Updated Gfx frame-plan/pass-id/render-pipeline comments to describe frame planning and the RenderCore hybrid executor without stale `Vk_FrameGraph` references.
+- Inverted AO temporal callback ownership: RenderCore precomputes temporal read/write indices and updates temporal descriptors before `Gfx_AoPass::Record`; Gfx `RecordInput` now carries plain indices/history state and no function pointer back into RenderCore.
+- Added clip-convention comments to `Gfx_VulkanStyleProjection` and `Gfx_MakeVulkanOrthoReverseZ` clarifying the names describe the viewport/depth contract, not a backend dependency.
+
+**Acceptance:**
+
+- `rg "Vk_FrameGraph|FrameGraph|myPrepareTemporalDescriptors|myPrepareTemporalUser|Gfx_SetMaterialTableGenerationForExtract|Vk_ShadowMapState::kMapSize|#include \"\.\./PostEffect/Gfx_AoSettings.h\"" VulkanDesktop` ✅ zero hits.
+- `rg "#include \"Vk_(AoPass|ClusterBuildPass|DeferredLightingPass|DepthPyramidPass|GBufferPass|GpuCull|IblResources|PostProcessPass|ShadowAoSoftPass|ShadowMapPass|SsrPass)\\.h\"" VulkanDesktop/RenderCore/Vk_Renderer.h` ✅ zero hits.
+
+**Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`) · `FORCE_MATERIAL_BATCH=1 Verify-Smoke.ps1 -SkipGpuCull -SmokeFrames 60 -SmokeSeconds 3` ✅.
+
+**Optional:** FND-E5 descriptor adopt cache remains unstarted; per plan it is measurement-gated and not required for Track E hygiene closure.
+
+---
+
 ## Next (per epic kickoff order)
 
-1. Track E hygiene items interleaved as smaller follow-ups.
-2. Optional B3/E5 follow-ups if profiling or resize work justifies them.
+1. Optional B3/E5 follow-ups if profiling or resize work justifies them.
+2. Close FND epic and hand queue back to S10-H if optional items are deferred.

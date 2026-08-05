@@ -209,7 +209,7 @@
     <ClCompile Include="Gfx\PostEffect\Gfx_SsrPass.cpp" />
     <ClCompile Include="Gfx\Culling\Gfx_Bounds.cpp" />
     <ClCompile Include="Gfx\Scene\Gfx_DemoSceneSim.cpp" />
-    <ClCompile Include="Gfx\Gfx_ObjectiveRuntime.cpp" />
+    <ClCompile Include="Gfx\Scene\Gfx_ObjectiveRuntime.cpp" />
     <ClCompile Include="Gfx\Gfx_DrawBatch.cpp" />
     <ClCompile Include="Gfx\Gfx_DrawTemplate.cpp" />
     <ClCompile Include="Gfx\Gfx_EntityGpuRecord.cpp" />
@@ -250,7 +250,7 @@
     <ClCompile Include="RenderCore\Vk_Pipeline.cpp" />
     <ClCompile Include="RenderCore\Vk_PipelineDiagnostics.cpp" />
     <ClCompile Include="RenderCore\Vk_RenderDevice.cpp" />
-    <ClCompile Include="RenderCore\Vk_FrameGraph.cpp" />
+    <ClCompile Include="RenderCore\Vk_HybridFrameExecutor.cpp" />
     <ClCompile Include="RenderCore\Vk_FgBarrierCompiler.cpp" />
     <ClCompile Include="RenderCore\Vk_SceneResourceTypes.cpp" />
     <ClCompile Include="RenderCore\Vk_ClusterBuildPass.cpp" />
@@ -317,13 +317,14 @@
     <ClInclude Include="Gfx\Culling\Gfx_DrawCullSort.h" />
     <ClInclude Include="Gfx\Culling\Gfx_Bounds.h" />
     <ClInclude Include="Gfx\Scene\Gfx_DemoSceneSim.h" />
-    <ClInclude Include="Gfx\Gfx_ObjectiveRuntime.h" />
+    <ClInclude Include="Gfx\Scene\Gfx_ObjectiveRuntime.h" />
     <ClInclude Include="Gfx\Gfx_DrawBatch.h" />
     <ClInclude Include="Gfx\Gfx_DrawTemplate.h" />
     <ClInclude Include="Gfx\Gfx_EntityGpuRecord.h" />
     <ClInclude Include="Gfx\Gfx_DrawExtract.h" />
     <ClInclude Include="Gfx\Gfx_FrameDrawStream.h" />
     <ClInclude Include="Gfx\Gfx_RenderPacket.h" />
+    <ClInclude Include="Gfx\Gfx_RenderFlags.h" />
     <ClInclude Include="Gfx\Culling\Gfx_Lod.h" />
     <ClInclude Include="Gfx\Gfx_ResourceManifest.h" />
     <ClInclude Include="Gfx\Scene\Gfx_SceneApply.h" />
@@ -376,7 +377,8 @@
     <ClInclude Include="RenderCore\Vk_PipelineDiagnostics.h" />
     <ClInclude Include="RenderCore\Vk_RenderDevice.h" />
     <ClInclude Include="Gfx\Gfx_FramePacketValidation.h" />
-    <ClInclude Include="RenderCore\Vk_FrameGraph.h" />
+    <ClInclude Include="RenderCore\Vk_HybridFrameExecutor.h" />
+    <ClInclude Include="RenderCore\Vk_PassStates.h" />
     <ClInclude Include="RenderCore\Vk_FrameCmd.h" />
     <ClInclude Include="RenderCore\Vk_FgBarrierCompiler.h" />
     <ClInclude Include="RenderCore\Vk_AllocatedResource.h" />

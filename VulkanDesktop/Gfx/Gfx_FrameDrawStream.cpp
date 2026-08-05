@@ -12,7 +12,7 @@ void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_Fra
     aOut.myTransparentBatchRuns.clear();
     aOut.myShadowCasterBatchRuns.clear();
 
-    Gfx_ExtractDrawInstances( *aParams.myScene, aParams.myView, aOut.myExtract );
+    Gfx_ExtractDrawInstances( *aParams.myScene, aParams.myView, aParams.myMaterialTableGeneration, aOut.myExtract );
 
     aOut.myDrawCountBeforeCull = aOut.myExtract.myOpaque.myDrawInstances.size() + aOut.myExtract.myTransparent.myDrawInstances.size();
     aOut.myUnculledOpaque      = aOut.myExtract.myOpaque;

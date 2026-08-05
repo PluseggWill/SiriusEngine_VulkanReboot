@@ -16,9 +16,9 @@ using VkCommandBuffer = VkCommandBuffer_T*;
 class Vk_Renderer;
 
 // Historical name retained for call sites; ordinals match Gfx_PassId.
-using Vk_FrameGraphPassId = Gfx_PassId;
+using Vk_HybridFrameExecutorPassId = Gfx_PassId;
 
-struct Vk_FrameGraphContext {
+struct Vk_HybridFrameExecutorContext {
     Vk_Renderer*                 myCore    = nullptr;
     const Gfx_FrameDebugToggles* myToggles = nullptr;
     Gfx_PipelineEnableFlags      myEnable{};
@@ -34,8 +34,8 @@ struct Vk_FrameGraphContext {
     const std::array< Gfx_FrameRenderPacket, kGfxMaxRenderViews >* myViewPackets      = nullptr;
 };
 
-namespace Vk_FrameGraph {
+namespace Vk_HybridFrameExecutor {
 
-void Execute( Vk_FrameGraphContext& aCtx );
+void Execute( Vk_HybridFrameExecutorContext& aCtx );
 
-}  // namespace Vk_FrameGraph
+}  // namespace Vk_HybridFrameExecutor

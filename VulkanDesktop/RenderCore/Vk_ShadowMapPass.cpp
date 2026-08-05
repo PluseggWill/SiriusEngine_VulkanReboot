@@ -72,26 +72,26 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
     desc.myFragSpirv       = fragSpv.data();
     desc.myFragSpirvBytes  = fragSpv.size();
 
-    const bool created = Gfx_ShadowMapPass::CreateResources( aCore.myGfxRhiDevice, desc, aCore.myShadowMapState.myGfx );
+    const bool created = Gfx_ShadowMapPass::CreateResources( aCore.myGfxRhiDevice, desc, aCore.myPasses.myShadowMapState.myGfx );
     Rhi::DeviceDestroyDescriptorSetLayout( aCore.myGfxRhiDevice, desc.myObjectSetLayout );
     if ( !created ) {
         throw std::runtime_error( "Vk_ShadowMapPass: Gfx CreateResources failed" );
     }
 
     UtilLogger::Info( "PIPELINE",
-                      "ShadowMap directional pass created (" + std::to_string( Vk_ShadowMapState::kMapSize ) + "x" + std::to_string( Vk_ShadowMapState::kMapSize ) + ")." );
+                      "ShadowMap directional pass created (" + std::to_string( Gfx_ShadowMapPass::kMapSize ) + "x" + std::to_string( Gfx_ShadowMapPass::kMapSize ) + ")." );
 }
 
 VkImage ShadowDepthImage( Vk_Renderer& aCore ) {
-    return RhiVulkan::TextureGetVkImage( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth );
+    return RhiVulkan::TextureGetVkImage( aCore.myGfxRhiDevice, aCore.myPasses.myShadowMapState.myGfx.myDepth );
 }
 
 VkImageLayout ShadowDepthLayout( Vk_Renderer& aCore ) {
-    return RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth );
+    return RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myPasses.myShadowMapState.myGfx.myDepth );
 }
 
 void NoteShadowDepthLayout( Vk_Renderer& aCore, VkImageLayout aLayout ) {
-    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth, aLayout );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myPasses.myShadowMapState.myGfx.myDepth, aLayout );
 }
 
 VkImageMemoryBarrier MakeShadowDepthBarrier( VkImage aImage, VkImageLayout aOldLayout, VkImageLayout aNewLayout, VkAccessFlags aSrcAccess, VkAccessFlags aDstAccess ) {
@@ -133,20 +133,20 @@ void CmdTransitionShadowDepth( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffe
 namespace Vk_ShadowMapPass {
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myShadowMapState.myInitialized ) {
+    if ( !aCore.myPasses.myShadowMapState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_ShadowMapPass::DestroyResources( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx );
+        Gfx_ShadowMapPass::DestroyResources( aCore.myGfxRhiDevice, aCore.myPasses.myShadowMapState.myGfx );
     }
-    aCore.myShadowMapState.myInitialized = false;
+    aCore.myPasses.myShadowMapState.myInitialized = false;
 }
 
 void CmdBarrierForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
-    if ( !aCore.myShadowMapState.myInitialized || !aCore.myGfxRhiDevice ) {
+    if ( !aCore.myPasses.myShadowMapState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
     }
 
@@ -175,18 +175,18 @@ void CmdBarrierForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuff
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myShadowMapState.myInitialized ) {
+    if ( aCore.myPasses.myShadowMapState.myInitialized ) {
         return;
     }
     if ( aCore.mySceneGpuCtx.myObjectSetLayout == VK_NULL_HANDLE ) {
         throw std::runtime_error( "Vk_ShadowMapPass::Init requires object descriptor layout" );
     }
     CreateShadowResources( aCore );
-    aCore.myShadowMapState.myInitialized = true;
+    aCore.myPasses.myShadowMapState.myInitialized = true;
 }
 
 void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aCasterPass, bool aEmitDebugLabels ) {
-    if ( !aCore.myShadowMapState.myInitialized || !aCore.myGfxRhiDevice ) {
+    if ( !aCore.myPasses.myShadowMapState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
     }
 
@@ -198,9 +198,9 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
 
     const Gfx_Bounds                                   sceneBounds = aCore.GetShadowCasterBounds();
     const Gfx_LightingMath::Gfx_DirectionalShadowSetup shadowSetup =
-        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Vk_ShadowMapState::kMapSize );
+        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Gfx_ShadowMapPass::kMapSize );
 
-    Vk_ShadowMapState& state  = aCore.myShadowMapState;
+    Vk_ShadowMapState& state  = aCore.myPasses.myShadowMapState;
     state.myLightViewProj     = shadowSetup.myLightViewProj;
     state.myDepthBiasConstant = shadowSetup.myDepthBiasConstant;
     state.myDepthBiasSlope    = shadowSetup.myDepthBiasSlope;

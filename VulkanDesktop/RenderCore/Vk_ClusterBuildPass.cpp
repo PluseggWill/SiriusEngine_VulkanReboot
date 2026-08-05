@@ -46,7 +46,7 @@ void WriteSunLightFromEnvironment( Gpu_ClusterLight& aOut, const Gpu_Environment
 }
 
 bool CreateOrRefreshLists( Vk_Renderer& aCore ) {
-    Vk_ClusterBuildState& state = aCore.myClusterBuildState;
+    Vk_ClusterBuildState& state = aCore.myPasses.myClusterBuildState;
     Rhi_Device&           rhi   = aCore.myGfxRhiDevice;
 
     const uint32_t width  = aCore.mySwapchainCtx.mySwapChainExtent.width;
@@ -74,20 +74,20 @@ bool CreateOrRefreshLists( Vk_Renderer& aCore ) {
 namespace Vk_ClusterBuildPass {
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myClusterBuildState.myInitialized ) {
+    if ( !aCore.myPasses.myClusterBuildState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_ClusterBuildPass::Destroy( aCore.myGfxRhiDevice, aCore.myClusterBuildState.myGfx );
+        Gfx_ClusterBuildPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myClusterBuildState.myGfx );
     }
-    aCore.myClusterBuildState.myInitialized = false;
+    aCore.myPasses.myClusterBuildState.myInitialized = false;
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    if ( !aCore.myClusterBuildState.myInitialized || !aCore.myGfxRhiDevice ) {
+    if ( !aCore.myPasses.myClusterBuildState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
@@ -101,7 +101,7 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myClusterBuildState.myInitialized ) {
+    if ( aCore.myPasses.myClusterBuildState.myInitialized ) {
         return;
     }
     if ( !aCore.myGfxRhiDevice ) {
@@ -117,20 +117,20 @@ void Init( Vk_Renderer& aCore ) {
     pipeDesc.mySpirvCode      = spirv.data();
     pipeDesc.mySpirvBytes     = spirv.size();
     pipeDesc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
-    if ( !Gfx_ClusterBuildPass::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myClusterBuildState.myGfx ) ) {
+    if ( !Gfx_ClusterBuildPass::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myPasses.myClusterBuildState.myGfx ) ) {
         throw std::runtime_error( "Vk_ClusterBuildPass: Gfx CreatePipeline failed" );
     }
     if ( !CreateOrRefreshLists( aCore ) ) {
-        Gfx_ClusterBuildPass::Destroy( aCore.myGfxRhiDevice, aCore.myClusterBuildState.myGfx );
+        Gfx_ClusterBuildPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myClusterBuildState.myGfx );
         throw std::runtime_error( "Vk_ClusterBuildPass: Gfx CreateOrRecreateLists failed" );
     }
 
-    aCore.myClusterBuildState.myInitialized = true;
+    aCore.myPasses.myClusterBuildState.myInitialized = true;
     UtilLogger::Info( "PIPELINE", "ClusterBuild compute pipeline created (Gfx)." );
 }
 
 void RecordDispatch( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex ) {
-    Vk_ClusterBuildState& state = aCore.myClusterBuildState;
+    Vk_ClusterBuildState& state = aCore.myPasses.myClusterBuildState;
     if ( !state.myInitialized || state.myGfx.myClusterCount == 0 || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !aCore.myGfxRhiDevice ) {
         return;
     }

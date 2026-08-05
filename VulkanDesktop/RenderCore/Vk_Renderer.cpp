@@ -95,6 +95,10 @@ bool Vk_Renderer::HasLoadedScene() const {
     return mySceneGpuLoaded;
 }
 
+uint16_t Vk_Renderer::GetMaterialTableGeneration() const {
+    return mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration();
+}
+
 void Vk_Renderer::SetSize( const uint32_t aWidth, const uint32_t aHeight ) {
     myPlatformCtx.myWidth  = aWidth;
     myPlatformCtx.myHeight = aHeight;
@@ -250,7 +254,6 @@ void Vk_Renderer::LoadSceneGpuResources( const Gfx_SceneGpuLoadParams& aLoadPara
     }
 
     Vk_DescriptorSystem::InitSceneDescriptors( *this );
-    Gfx_SetMaterialTableGenerationForExtract( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() );
     InitImGui();
     mySceneGpuLoaded = true;
     Vk_Temporal::NotifySceneSwap( *this );
@@ -298,7 +301,6 @@ void Vk_Renderer::UnloadSceneGpuResources() {
 
     mySceneGpuCtx.myDrawPrep.ClearFrameOutputs();
     mySceneGpuCtx.myDrawPrep.ResetLogState();
-    Gfx_SetMaterialTableGenerationForExtract( 0 );
 
     myLoadedSceneLogicalPath.clear();
     myBoundSceneSoA  = nullptr;
@@ -336,7 +338,6 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     // Sampler maxLod is created once at scene load; mip growth after hot reload is uncommon for DDS packs.
 
     Vk_DescriptorSystem::RecreateMaterialDescriptors( *this );
-    Gfx_SetMaterialTableGenerationForExtract( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() );
 
     UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources completed." );
 }

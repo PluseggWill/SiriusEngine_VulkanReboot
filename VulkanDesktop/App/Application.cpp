@@ -2,12 +2,12 @@
 
 #include "../Gfx/Gfx_FrameDebugToggles.h"
 #include "../Gfx/Gfx_FramePrepInput.h"
-#include "../Gfx/Gfx_ObjectiveRuntime.h"
 #include "../Gfx/Gfx_RenderCamera.h"
 #include "../Gfx/Gfx_RenderPreset.h"
 #include "../Gfx/Gfx_ShaderPermutation.h"
 #include "../Gfx/Gfx_ViewPacketBuild.h"
 #include "../Gfx/Scene/Gfx_DemoSceneSim.h"
+#include "../Gfx/Scene/Gfx_ObjectiveRuntime.h"
 #include "../Gfx/Scene/Gfx_SceneGpuLoadParams.h"
 #include "../Gfx/Scene/Gfx_SceneLoader.h"
 #include "../Gfx/Scene/Gfx_SceneTransform.h"
@@ -222,7 +222,8 @@ void Application::RunMainLoop() {
         auto     gfxViews  = BuildActiveRenderViews( viewCount, myWorld, myDebugUI, myFlyCamera );
         auto     views     = Vk_ResolveActiveRenderViews( gfxViews, viewCount, renderer.GetSwapChainExtent() );
         Vk_Temporal::PrepareViews( renderer, views, viewCount );
-        Gfx_FramePrepInput          prepInput = BuildFramePrepInput( myWorld );
+        Gfx_FramePrepInput prepInput        = BuildFramePrepInput( myWorld );
+        prepInput.myMaterialTableGeneration = renderer.GetMaterialTableGeneration();
         const Gfx_FrameDebugToggles toggles =
             Gfx_FrameDebugTogglesFromApp( myDebugUI.myRenderDebug.mySkipOpaquePass, myDebugUI.myRenderDebug.mySkipTransparentPass, myDebugUI.myRenderDebug.myLodEnabled,
                                           myConfig.GetGpuCullEnabled(), myConfig.GetLegacyDirectDraw(), Gfx_RenderPreset::IsHybridDeferred( myConfig.GetRenderPresetName() ) );
@@ -236,17 +237,18 @@ void Application::RunMainLoop() {
                 lodStateForView       = &secondaryViewLodState;
             }
             Gfx_ViewPacketBuildParams packetParams{};
-            packetParams.myScene                 = prepInput.myScene;
-            packetParams.myView                  = views[ viewIndex ].myCameraView;
-            packetParams.myProj                  = views[ viewIndex ].myCameraProj;
-            packetParams.myCameraEye             = views[ viewIndex ].myCameraEye;
-            packetParams.myViewLayerMask         = views[ viewIndex ].myView.myLayerMask;
-            packetParams.myLodTable              = prepInput.myLodTable;
-            packetParams.myLodState              = lodStateForView;
-            packetParams.myLodEnabled            = toggles.myLodEnabled;
-            packetParams.myLodDebugLogicalMeshId = prepInput.myLodDebugLogicalMeshId;
-            packetParams.myGpuCullEnabled        = toggles.myGpuCullEnabled;
-            size_t drawCountBeforeCull           = 0;
+            packetParams.myScene                   = prepInput.myScene;
+            packetParams.myView                    = views[ viewIndex ].myCameraView;
+            packetParams.myProj                    = views[ viewIndex ].myCameraProj;
+            packetParams.myCameraEye               = views[ viewIndex ].myCameraEye;
+            packetParams.myViewLayerMask           = views[ viewIndex ].myView.myLayerMask;
+            packetParams.myLodTable                = prepInput.myLodTable;
+            packetParams.myLodState                = lodStateForView;
+            packetParams.myLodEnabled              = toggles.myLodEnabled;
+            packetParams.myLodDebugLogicalMeshId   = prepInput.myLodDebugLogicalMeshId;
+            packetParams.myGpuCullEnabled          = toggles.myGpuCullEnabled;
+            packetParams.myMaterialTableGeneration = prepInput.myMaterialTableGeneration;
+            size_t drawCountBeforeCull             = 0;
             Gfx_BuildViewFramePacket( packetParams, myStreamLogs, viewPackets[ viewIndex ], drawCountBeforeCull );
         }
         Vk_FrameCpuPrepResult prep{};

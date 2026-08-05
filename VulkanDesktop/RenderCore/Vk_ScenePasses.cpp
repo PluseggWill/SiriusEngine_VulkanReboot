@@ -194,7 +194,7 @@ void Vk_ScenePasses::RecordScene( Vk_RendererContexts& aContexts, const Gfx_Fram
     Vk_Renderer& aCore = aContexts.myRenderer;
 
     if ( Vk_GBufferPass::IsActive( aCore ) ) {
-        if ( !aCore.myGBufferState.myInitialized ) {
+        if ( !aCore.myPasses.myGBufferState.myInitialized ) {
             Vk_GBufferPass::Init( aCore );
             Vk_ClusterBuildPass::Init( aCore );
             Vk_DeferredLightingPass::Init( aCore );
@@ -246,7 +246,7 @@ void Vk_ScenePasses::RecordForwardLit( Vk_Renderer& aCore, const Gfx_FrameDebugT
     const Gfx_FrameRenderPacket* shadowPacket    = shadowViewIndex < aViewCount ? &aViewPackets[ shadowViewIndex ] : nullptr;
     const glm::vec3              sunDir          = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
     const bool                   recordShadowPass =
-        aCore.myShadowMapState.myInitialized && Gfx_LightingMath::Gfx_ShouldCompareDirectionalShadows( aCore.myLightingSettings.myShadowsEnabled, sunDir );
+        aCore.myPasses.myShadowMapState.myInitialized && Gfx_LightingMath::Gfx_ShouldCompareDirectionalShadows( aCore.myLightingSettings.myShadowsEnabled, sunDir );
     if ( recordShadowPass ) {
         if ( shadowPacket != nullptr && !shadowPacket->myShadowCasterPass.myDraws.empty() ) {
             Vk_ShadowMapPass::RecordDraw( aCore, aCommandBuffer, shadowPacket->myShadowCasterPass, emitDebugLabels );

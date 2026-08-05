@@ -71,11 +71,11 @@ void Vk_FrameUniformUploader::UpdateEnvironment( const Vk_Renderer& aCore, uint3
 
 void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const glm::mat4& aLightViewProj ) {
 
-    const float prefilterMaxMip = aCore.myIblResourcesState.myInitialized ? aCore.myIblResourcesState.myPrefilterMaxMipLevel : 0.0f;
+    const float prefilterMaxMip = aCore.myPasses.myIblResourcesState.myInitialized ? aCore.myPasses.myIblResourcesState.myPrefilterMaxMipLevel : 0.0f;
 
     const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
 
-    Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( aCore.myLightingSettings, aLightViewProj, prefilterMaxMip, sunDir, Vk_ShadowMapState::kMapSize );
+    Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( aCore.myLightingSettings, aLightViewProj, prefilterMaxMip, sunDir, Gfx_ShadowMapPass::kMapSize );
 
     char* mapData = nullptr;
 
@@ -95,7 +95,7 @@ void Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( const Vk_Renderer&
     const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
 
     const Gfx_LightingMath::Gfx_DirectionalShadowSetup shadowSetup =
-        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Vk_ShadowMapState::kMapSize );
+        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Gfx_ShadowMapPass::kMapSize );
 
     UpdateLightingGlobals( aCore, aCurrentFrame, shadowSetup.myLightViewProj );
 }
