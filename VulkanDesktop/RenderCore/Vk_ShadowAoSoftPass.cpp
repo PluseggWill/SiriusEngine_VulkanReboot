@@ -15,7 +15,9 @@
 #include "Vk_RhiBackend.h"
 #include "Vk_ShadowMapPass.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -49,8 +51,11 @@ bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
     Vk_ShadowAoSoftState& state = aCore.myPasses.myShadowAoSoftState;
     Rhi_Device&           rhi   = aCore.myGfxRhiDevice;
 
-    const uint32_t width  = aCore.mySwapchainCtx.mySwapChainExtent.width;
-    const uint32_t height = aCore.mySwapchainCtx.mySwapChainExtent.height;
+    const float    scale      = std::clamp( aCore.myAoSettings.myContactSoftScale, 0.25f, 1.0f );
+    const uint32_t fullWidth  = aCore.mySwapchainCtx.mySwapChainExtent.width;
+    const uint32_t fullHeight = aCore.mySwapchainCtx.mySwapChainExtent.height;
+    const uint32_t width      = std::max( 1u, static_cast< uint32_t >( std::ceil( static_cast< float >( fullWidth ) * scale ) ) );
+    const uint32_t height     = std::max( 1u, static_cast< uint32_t >( std::ceil( static_cast< float >( fullHeight ) * scale ) ) );
 
     Gfx_ShadowAoSoftPass::ImageInitDesc imageDesc{};
     imageDesc.myWidth          = width;
@@ -63,7 +68,8 @@ bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
     if ( state.myGfx.myImagesReady ) {
         Vk_ShadowAoSoftPassDetail::gSoftPingLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         Vk_ShadowAoSoftPassDetail::gSoftPongLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        UtilLogger::Info( "SHADOW-AO-SOFT", "contact soft targets: extent=" + std::to_string( width ) + "x" + std::to_string( height ) + " format=RG8_UNORM (Gfx)" );
+        UtilLogger::Info( "SHADOW-AO-SOFT", "contact soft targets: extent=" + std::to_string( width ) + "x" + std::to_string( height ) + " scale=" + std::to_string( scale )
+                                                + " format=RG8_UNORM (Gfx)" );
     }
     return true;
 }
@@ -179,8 +185,8 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
         return;
     }
 
-    const uint32_t width  = aCore.mySwapchainCtx.mySwapChainExtent.width;
-    const uint32_t height = aCore.mySwapchainCtx.mySwapChainExtent.height;
+    const uint32_t width  = state.myGfx.myWidth;
+    const uint32_t height = state.myGfx.myHeight;
     if ( width == 0 || height == 0 ) {
         return;
     }

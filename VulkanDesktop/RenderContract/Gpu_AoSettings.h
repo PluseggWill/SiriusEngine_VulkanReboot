@@ -25,6 +25,7 @@ struct Gpu_AoSettings {
     bool         myContactSoftEnabled    = true;
     float        myContactSoftBlurRadius = 1.0f;   // ±2 texels with 5-tap kernel (was 2.0 = ±4, dissolved hard contact shadows)
     float        myContactSoftDepthSigma = 0.04f;  // tighter depth-edge rejection (was 0.025, leaked across depth discontinuities)
+    float        myContactSoftScale      = 0.5f;   // full-screen fraction; 0.5 = quarter dispatch pixels.
 };
 
 inline uint32_t Gpu_ComputeHiZMipLevelCount( uint32_t aWidth, uint32_t aHeight, uint32_t aMaxMips = 8u ) {

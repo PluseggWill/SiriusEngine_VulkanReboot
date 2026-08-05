@@ -1,6 +1,6 @@
 // PbrShadow.glsl — directional shadow compare (direct sun only). No #version.
 // CONTRACT: shadowParams.x = SSR enabled; shadowParams.y = specular occlusion enabled;
-// shadowParams.z = compare active (0/1); shadowParams.w = 1/shadowMapSize for PCF texel stride.
+// shadowParams.z = compare active (0/1); shadowParams.w = active cascade count.
 // IBL diffuse is not modulated by sun shadow; specular IBL uses sunShadow in deferred/forward.
 // lightViewProj must be Vulkan ZO clip Z [0,1] (Gfx_MakeVulkanOrthoReverseZ). See ClipDepth.glsl.
 #include "ClipDepth.glsl"
@@ -28,16 +28,26 @@ float Pbr_ShadowCompareTap(sampler2DShadow shadowMap, vec2 shadowUv, float compa
     return texture(shadowMap, vec3(shadowUv, compareDepth));
 }
 
-uint Pbr_SelectShadowCascade(vec3 worldPos, vec3 viewWorldPos, vec4 cascadeSplits, vec4 shadowParams)
+float Pbr_ShadowViewDepth(vec3 worldPos, vec3 viewWorldPos, vec3 viewForward)
+{
+    const vec3 safeForward = dot(viewForward, viewForward) > 1e-6 ? normalize(viewForward) : vec3(0.0, 0.0, -1.0);
+    return max(dot(worldPos - viewWorldPos, safeForward), 0.0);
+}
+
+uint Pbr_SelectShadowCascadeByDepth(float viewDepth, vec4 cascadeSplits, vec4 shadowParams)
 {
     const uint cascadeCount = clamp(uint(shadowParams.w + 0.5), 1u, 4u);
-    const float viewDistance = length(worldPos - viewWorldPos);
     for (uint i = 0u; i < cascadeCount - 1u; ++i) {
-        if (viewDistance <= cascadeSplits[i]) {
+        if (viewDepth <= cascadeSplits[i]) {
             return i;
         }
     }
     return cascadeCount - 1u;
+}
+
+uint Pbr_SelectShadowCascade(vec3 worldPos, vec3 viewWorldPos, vec3 viewForward, vec4 cascadeSplits, vec4 shadowParams)
+{
+    return Pbr_SelectShadowCascadeByDepth(Pbr_ShadowViewDepth(worldPos, viewWorldPos, viewForward), cascadeSplits, shadowParams);
 }
 
 float Pbr_ShadowCompareCascade(sampler2DShadow shadowMap, mat4 lightViewProj, vec4 atlasScaleOffset, vec3 worldPos, float atlasTexelSize)
@@ -63,15 +73,15 @@ float Pbr_ShadowCompareCascade(sampler2DShadow shadowMap, mat4 lightViewProj, ve
 }
 
 float Pbr_ShadowVisibilityCsm(sampler2DShadow shadowMap, mat4 lightViewProj[4], vec4 cascadeSplits, vec4 cascadeTexelSize, vec4 cascadeAtlasScaleOffset[4], vec3 worldPos,
-                              vec3 worldNormal, vec3 viewWorldPos, vec4 shadowParams, vec4 shadowExtra)
+                              vec3 worldNormal, vec3 viewWorldPos, vec3 viewForward, vec4 shadowParams, vec4 shadowExtra)
 {
     if (shadowParams.z < 0.5) {
         return 1.0;
     }
 
     const uint cascadeCount = clamp(uint(shadowParams.w + 0.5), 1u, 4u);
-    const uint cascadeIndex = Pbr_SelectShadowCascade(worldPos, viewWorldPos, cascadeSplits, shadowParams);
-    const float viewDistance = length(worldPos - viewWorldPos);
+    const float viewDepth = Pbr_ShadowViewDepth(worldPos, viewWorldPos, viewForward);
+    const uint cascadeIndex = Pbr_SelectShadowCascadeByDepth(viewDepth, cascadeSplits, shadowParams);
     const vec3 safeNormal = dot(worldNormal, worldNormal) > 1e-6 ? normalize(worldNormal) : vec3(0.0);
     const vec3 normalOffset = safeNormal * cascadeTexelSize[cascadeIndex] * shadowExtra.y;
     const float visibility = Pbr_ShadowCompareCascade(shadowMap, lightViewProj[cascadeIndex], cascadeAtlasScaleOffset[cascadeIndex], worldPos + normalOffset, shadowExtra.x);
@@ -79,13 +89,13 @@ float Pbr_ShadowVisibilityCsm(sampler2DShadow shadowMap, mat4 lightViewProj[4], 
     if (cascadeIndex + 1u >= cascadeCount) {
         const float farSplit = cascadeSplits[cascadeIndex];
         const float farFadeWidth = max(farSplit * shadowExtra.z, 0.001);
-        const float farFade = smoothstep(farSplit - farFadeWidth, farSplit, viewDistance);
+        const float farFade = smoothstep(farSplit - farFadeWidth, farSplit, viewDepth);
         return mix(visibility, 1.0, farFade);
     }
 
     const float splitEnd = cascadeSplits[cascadeIndex];
     const float fadeWidth = max(splitEnd * shadowExtra.z, 0.001);
-    const float fade = smoothstep(splitEnd - fadeWidth, splitEnd, viewDistance);
+    const float fade = smoothstep(splitEnd - fadeWidth, splitEnd, viewDepth);
     if (fade <= 0.0) {
         return visibility;
     }

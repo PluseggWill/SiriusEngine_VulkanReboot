@@ -3,6 +3,7 @@
 #include "../Gfx/PostEffect/Gfx_AoMethod.h"
 #include "Util_Logger.h"
 
+#include <algorithm>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -48,6 +49,11 @@ namespace {
     nlohmann::json LightingToJson( const Gfx_LightingSettings& aLighting ) {
         return nlohmann::json{
             { "shadowsEnabled", aLighting.myShadowsEnabled },
+            { "shadowCascadeCount", aLighting.myShadowCascadeCount },
+            { "shadowMaxDistance", aLighting.myShadowMaxDistance },
+            { "shadowSplitLambda", aLighting.myShadowSplitLambda },
+            { "shadowNormalBiasTexels", aLighting.myShadowNormalBiasTexels },
+            { "shadowCascadeFadeFraction", aLighting.myShadowCascadeFadeFraction },
             { "iblEnabled", aLighting.myIblEnabled },
             { "iblIntensity", aLighting.myIblIntensity },
             { "specularOcclusionEnabled", aLighting.mySpecularOcclusionEnabled },
@@ -79,6 +85,21 @@ namespace {
     void LightingFromJson( const nlohmann::json& aJson, Gfx_LightingSettings& aOut ) {
         if ( aJson.contains( "shadowsEnabled" ) ) {
             aOut.myShadowsEnabled = aJson[ "shadowsEnabled" ].get< bool >();
+        }
+        if ( aJson.contains( "shadowCascadeCount" ) ) {
+            aOut.myShadowCascadeCount = std::clamp( aJson[ "shadowCascadeCount" ].get< uint32_t >(), 1u, 4u );
+        }
+        if ( aJson.contains( "shadowMaxDistance" ) ) {
+            aOut.myShadowMaxDistance = std::clamp( aJson[ "shadowMaxDistance" ].get< float >(), 20.0f, 400.0f );
+        }
+        if ( aJson.contains( "shadowSplitLambda" ) ) {
+            aOut.myShadowSplitLambda = std::clamp( aJson[ "shadowSplitLambda" ].get< float >(), 0.0f, 1.0f );
+        }
+        if ( aJson.contains( "shadowNormalBiasTexels" ) ) {
+            aOut.myShadowNormalBiasTexels = std::clamp( aJson[ "shadowNormalBiasTexels" ].get< float >(), 0.0f, 4.0f );
+        }
+        if ( aJson.contains( "shadowCascadeFadeFraction" ) ) {
+            aOut.myShadowCascadeFadeFraction = std::clamp( aJson[ "shadowCascadeFadeFraction" ].get< float >(), 0.0f, 0.25f );
         }
         if ( aJson.contains( "iblEnabled" ) ) {
             aOut.myIblEnabled = aJson[ "iblEnabled" ].get< bool >();
@@ -175,7 +196,8 @@ namespace {
                                { "temporalBlend", aAo.myTemporalBlend },
                                { "contactSoftEnabled", aAo.myContactSoftEnabled },
                                { "contactSoftBlurRadius", aAo.myContactSoftBlurRadius },
-                               { "contactSoftDepthSigma", aAo.myContactSoftDepthSigma } };
+                               { "contactSoftDepthSigma", aAo.myContactSoftDepthSigma },
+                               { "contactSoftScale", aAo.myContactSoftScale } };
     }
 
     void AoFromJson( const nlohmann::json& aJson, Gfx_AoSettings& aOut ) {
@@ -232,6 +254,9 @@ namespace {
         }
         if ( aJson.contains( "contactSoftDepthSigma" ) ) {
             aOut.myContactSoftDepthSigma = aJson[ "contactSoftDepthSigma" ].get< float >();
+        }
+        if ( aJson.contains( "contactSoftScale" ) ) {
+            aOut.myContactSoftScale = std::clamp( aJson[ "contactSoftScale" ].get< float >(), 0.25f, 1.0f );
         }
     }
 

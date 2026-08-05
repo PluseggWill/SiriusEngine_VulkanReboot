@@ -9,6 +9,7 @@ layout(set = 0, binding = 2) uniform LightingGlobals {
     vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = cascade count
     vec4 shadowExtra;   // x = 1/atlasSize, y = normalBiasTexels, z = cascade fade fraction, w = unused
     vec4 shadowViewWorldPos;
+    vec4 shadowViewForward;
     vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = unused
 } lightingGlobals;
 
@@ -22,8 +23,8 @@ layout(set = 0, binding = 8) uniform sampler2D aoMap;  // reserved; forward path
 float Pbr_SceneSunShadow(vec3 worldPos, vec3 worldNormal)
 {
     return Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
-                                   lightingGlobals.cascadeAtlasScaleOffset, worldPos, worldNormal, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowParams,
-                                   lightingGlobals.shadowExtra);
+                                   lightingGlobals.cascadeAtlasScaleOffset, worldPos, worldNormal, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowViewForward.xyz,
+                                   lightingGlobals.shadowParams, lightingGlobals.shadowExtra);
 }
 
 vec3 Pbr_EvalSceneSunRadiance(vec3 worldPos, vec3 worldNormal, vec3 sunColor)

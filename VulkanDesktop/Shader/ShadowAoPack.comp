@@ -21,6 +21,7 @@ layout(set = 0, binding = 4) uniform LightingGlobals {
     vec4 shadowParams;
     vec4 shadowExtra;
     vec4 shadowViewWorldPos;
+    vec4 shadowViewForward;
     vec4 iblParams;
 } lightingGlobals;
 layout(set = 0, binding = 5, rg8) uniform writeonly image2D softOut;
@@ -44,8 +45,8 @@ void main() {
     if (depth < 0.999) {
         const vec3 worldPos = texture(gbufferWorldPosition, uv).rgb;
         shadow = Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
-                                         lightingGlobals.cascadeAtlasScaleOffset, worldPos, vec3(0.0), lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowParams,
-                                         lightingGlobals.shadowExtra);
+                                         lightingGlobals.cascadeAtlasScaleOffset, worldPos, vec3(0.0), lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowViewForward.xyz,
+                                         lightingGlobals.shadowParams, lightingGlobals.shadowExtra);
     }
 
     imageStore(softOut, pix, vec4(ao, shadow, 0.0, 0.0));

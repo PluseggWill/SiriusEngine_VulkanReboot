@@ -512,27 +512,108 @@ The exact Vulkan depth-bias unit conversion must be documented after testing. If
 
 **Why:** CPU conservative culling should land first. After semantics are stable, move shadow recording toward existing GPU cull/indirect infrastructure.
 
-### SHD-F1 — Shadow indirect draw path
+**Detailed prerequisite plan:** [`shadow-indirectgpu-prereqs_Plan.md`](shadow-indirectgpu-prereqs_Plan.md).
+
+**2026-08-05 assessment:** This track is worth landing, but only in layers. `indirectCpu` is worthwhile after the shadow vertex path stops depending on per-draw dynamic UBO offsets; it can reduce repeated CPU draw recording across 4 cascades and reuse the engine's existing indexed-indirect command contract. `indirectGpu` is also worthwhile for large scenes, but it is a later step because it needs shadow-specific GPU compaction, per-cascade/group counters, and indirect-count/barrier support. Do not attempt `indirectGpu` before `indirectCpu` has visual parity.
+
+**Current blocker:** `Shader/ShadowMap.vert` reads object transforms through a per-draw dynamic UBO descriptor:
+
+```glsl
+layout(set = 0, binding = 0) uniform ObjectData {
+    mat4 model;
+    uint materialIndex;
+} objectData;
+```
+
+`vkCmdDrawIndexedIndirect` cannot change dynamic descriptor offsets per indirect command. A correct shadow indirect path must first move shadow object transforms to a GPU-visible object table and select the object by `firstInstance` or an equivalent draw/object index.
+
+### F Value Decision
+
+| Path | Worth landing? | Reason | Earliest safe target |
+|------|----------------|--------|----------------------|
+| Direct bind-cache baseline | Yes, already useful | Reduces redundant VB/IB/object binds without changing shader contract | Track E/F stopgap |
+| `indirectCpu` | Yes | Cuts CPU draw command work and enables mesh-grouped replays across cascades | After shadow object SSBO parity |
+| `indirectGpu` shared caster compact | Conditional yes | Useful for Bistro/large scenes after CPU path proves bottleneck remains | After indirect-count/barrier support |
+| `indirectGpu` per-cascade compact | Yes, later | Best long-term perf because each cascade uses its own caster set | After shared GPU compact is stable |
+
+**Do not land:** A fake indirect path that still binds a different dynamic UBO offset per draw and calls `DrawIndexedIndirect(..., drawCount=1)` for each draw. That keeps the CPU bottleneck and does not solve the object transform contract.
+
+### SHD-F1a — Shadow object table parity
+
+**Problem:** Shadow indirect cannot safely express per-draw transforms while `ShadowMap.vert` depends on dynamic UBO offsets.
+
+**Touch:**
+
+- `VulkanDesktop/RenderContract/Gpu_ShadowObjectData.h` or similar — std430 shadow object struct.
+- `VulkanDesktop/Shader/ShadowMap.vert` — object transform lookup from SSBO/table.
+- `VulkanDesktop/Gfx/Shadow/Gfx_ShadowMapPass.{h,cpp}` — descriptor layout/pipeline variant for object-table path.
+- `VulkanDesktop/RenderCore/Vk_ShadowMapPass.{h,cpp}` — per-frame object table population and descriptor update.
+- `VulkanDesktop/RenderCore/Vk_FrameData.h` — per-frame shadow object buffer and mapped pointer.
+- `VulkanDesktop/GfxTests/GfxTests_Main.cpp` — struct size and first-instance/object-index tests.
+
+**Contract:** Prefer `firstInstance` as the object-table index for shadow draws. It is available in `Gpu_DrawIndirectCommand` and does not require relying on `gl_DrawID` feature behavior.
+
+```glsl
+struct ShadowObjectData {
+    mat4 model;
+};
+
+layout(set = 0, binding = 0) readonly buffer ShadowObjects {
+    ShadowObjectData objects[];
+};
+
+void main() {
+    const uint objectIndex = gl_InstanceIndex;
+    const vec4 worldPosition = objects[objectIndex].model * vec4(inPosition, 1.0);
+    gl_Position = pc.lightViewProj * worldPosition;
+}
+```
+
+**Steps:**
+
+1. Add a std430-compatible `Gpu_ShadowObjectData` containing at least `mat4 model` and any required padding.
+2. Allocate per-frame shadow object buffers sized to the maximum shadow caster count used by the direct path.
+3. Populate a dense shadow object table from `Gfx_PassDrawPacket myShadowCasterPass` after Track B cull/LOD.
+4. Change the direct shadow fallback to draw with `firstInstance = shadowObjectIndex` instead of binding per-draw dynamic UBO offsets.
+5. Keep the old dynamic-UBO shadow path behind a temporary debug fallback until object-table parity is proven.
+6. Validate that direct object-table output matches current direct dynamic-UBO output on Sponza/Bistro.
+
+**Acceptance:**
+
+| ID | Criterion |
+|----|-----------|
+| F1a-V1 | Shadow direct path can render without per-draw dynamic UBO offsets. |
+| F1a-V2 | Visual parity with previous direct path on Sponza/Bistro. |
+| F1a-V3 | `firstInstance`/`gl_InstanceIndex` object lookup is covered by a test or a minimal render smoke. |
+| F1a-V4 | Validation clean for shadow toggles, resize, and 1-4 cascades. |
+
+**Risk:** `gl_InstanceIndex` semantics must be verified with `instanceCount=1` and non-zero `firstInstance`. If backend/shader behavior is ambiguous, use a tiny shader smoke or fall back to `gl_DrawID` only after feature checks.
+
+---
+
+### SHD-F1b — CPU-built mesh-grouped indirect shadow path
 
 **Problem:** Shadow pass records one direct draw per caster and repeatedly binds vertex/index buffers and object descriptors. This becomes worse with multiple cascades.
 
-**Depends:** `render-foundation-hardening` Rhi indirect command surface if not already landed.
+**Depends:** SHD-F1a object table parity. Existing RHI `CommandListDrawIndexedIndirect` and `Gpu_DrawIndirectCommand` are already present.
 
 **Touch:**
 
 - `VulkanDesktop/Gfx/Shadow/Gfx_ShadowMapPass.{h,cpp}` — indirect record variant.
 - `VulkanDesktop/RenderCore/Vk_FrameDrawPrep.cpp` — shadow indirect buffer prep/offsets.
-- `VulkanDesktop/RenderCore/Vk_GpuCull.cpp` or future `Gfx_GpuCull` — shadow cull/compact variant.
 - `VulkanDesktop/RenderCore/Vk_FrameData.h` — per-frame shadow indirect buffers if separate from main opaque.
+- `VulkanDesktop/Gfx/Gfx_RenderPacket.*` — expose mesh-group ranges or draw-group metadata if needed.
 - `VulkanDesktop/GfxTests/GfxTests_Main.cpp` — CPU/GPU cull parity where possible.
 
 **Steps:**
 
-1. Add a shadow-specific indirect command buffer layout that references shadow caster instances after CPU policy/cull.
-2. For v1, build indirect commands on CPU but record via `DrawIndexedIndirect` to reduce command count. Then migrate cull/compaction to GPU.
-3. Group by mesh/index buffer where practical. Do not break object dynamic offset correctness.
-4. Add path toggle: `shadowRecordMode = direct | indirectCpu | indirectGpu`.
-5. Keep direct path as debug fallback until indirect has parity across Sponza/Bistro.
+1. Add `shadowRecordMode = direct | indirectCpu | indirectGpu` config/debug UI. Only `direct` and `indirectCpu` are functional in this task.
+2. Define a shadow indirect command stream using `Gpu_DrawIndirectCommand` (`sizeof == 20`). `firstInstance` must be the shadow object table index from F1a.
+3. Build indirect commands on CPU from the post-LOD/post-cull shadow caster list.
+4. Group commands by mesh vertex/index buffer. Do not attempt one global indirect call unless the engine has a merged geometry buffer.
+5. Record each cascade by iterating mesh groups: bind VB/IB once, bind shadow object table once, call `DrawIndexedIndirect` with that group's command range.
+6. Keep direct object-table fallback available for visual diff and bisection.
+7. Add stats: record mode, mesh group count, indirect command count, commands per cascade, and shadow object count.
 
 **Acceptance:**
 
@@ -542,8 +623,101 @@ The exact Vulkan depth-bias unit conversion must be documented after testing. If
 | F1-V2 | CPU command recording time or draw command count improves measurably on Bistro. |
 | F1-V3 | Validation clean for all record modes. |
 | F1-V4 | Direct fallback remains available for debugging until Track G closes. |
+| F1-V5 | No per-draw dynamic descriptor offset binds remain in `indirectCpu` shadow recording. |
+| F1-V6 | Shadow overlay reports indirect group/command counts. |
 
-**Risk:** Descriptor dynamic offsets and per-instance data can make batching difficult. Start with indirect command count reduction before aggressive batching.
+**Risk:** This does not reduce the number of cascade replays; it reduces CPU API work inside each replay. If mesh grouping is poor, gains may be modest. Use stats to decide whether F1c/F1d are justified.
+
+---
+
+### SHD-F1c — RHI indirect-count and barrier support
+
+**Problem:** `indirectGpu` needs GPU-generated draw counts. Without indirect-count support, CPU readback or fixed max scans would erase most GPU-cull benefits.
+
+**Touch:**
+
+- `VulkanDesktop/Rhi/Rhi_CommandList.h` and Vulkan backend — `CommandListDrawIndexedIndirectCount` wrapper.
+- `VulkanDesktop/Rhi/Rhi_Enums.h` — ensure `DrawIndirect`, `IndirectCommandRead`, `ShaderWrite`, and counter-buffer access mapping are correct.
+- `VulkanDesktop/GfxTests/GfxTests_Main.cpp` — command recording and barrier mapping tests.
+
+**Steps:**
+
+1. Add RHI API for indexed indirect count, mapping to `vkCmdDrawIndexedIndirectCount` when available.
+2. Add feature detection/fallback policy. If unsupported, `indirectGpu` must be disabled rather than silently using readback.
+3. Add buffer barrier helpers for compute write -> indirect command/count read.
+4. Add tests for command-list recording and access/stage mappings.
+
+**Acceptance:**
+
+| ID | Criterion |
+|----|-----------|
+| F1c-V1 | RHI exposes `DrawIndexedIndirectCount` or a fail-closed unsupported status. |
+| F1c-V2 | Validation clean for compute-write to indirect-read barriers. |
+| F1c-V3 | Unsupported devices/configs automatically fall back to `indirectCpu` or direct. |
+
+**Risk:** Indirect-count support may vary by Vulkan version/extension. Keep the feature gate explicit in UI/stats.
+
+---
+
+### SHD-F1d — Shared GPU shadow compact
+
+**Problem:** CPU culling still submits the same caster set to all cascades. GPU compaction can reduce CPU work and prepare for per-cascade culling.
+
+**Depends:** SHD-F1b and SHD-F1c.
+
+**Touch:**
+
+- New `VulkanDesktop/Shader/ShadowCull.comp` or similar.
+- `VulkanDesktop/Gfx/Shadow/Gfx_ShadowMapPass.*` — GPU indirect resources and record mode integration.
+- `VulkanDesktop/RenderCore/Vk_ShadowMapPass.*` — candidate buffer upload, dispatch, barriers, draw indirect count.
+- `VulkanDesktop/RenderCore/Vk_GpuCull.cpp` / `Gfx/Culling/Gfx_GpuCull.*` — reuse patterns, not necessarily the same buffers.
+- `VulkanDesktop/RenderCore/Vk_FrameData.h` — shadow candidate, indirect, count, and object buffers.
+
+**Steps:**
+
+1. Build a GPU candidate buffer from Track B shadow casters. Include bounds, mesh/group id, object index, and indirect template fields.
+2. Add a compute shader that filters candidates conservatively against the current shadow receiver volume and writes compacted mesh-group indirect commands plus counts.
+3. Use `DrawIndexedIndirectCount` per mesh group for the shared caster set.
+4. Insert compute-write -> indirect-read and compute-write -> vertex-shader-read barriers.
+5. Add stats: candidates, GPU kept count, rejected count, group counts, dispatch size, fallback reason.
+
+**Acceptance:**
+
+| ID | Criterion |
+|----|-----------|
+| F1d-V1 | `indirectGpu` shared compact path matches `indirectCpu` visually. |
+| F1d-V2 | No CPU readback is used for draw counts. |
+| F1d-V3 | GPU kept/rejected counts are visible in overlay. |
+| F1d-V4 | Unsupported feature path falls back cleanly. |
+
+**Risk:** GPU compaction complexity can exceed benefits if CPU shadow caster count is already low. Only continue to F1e if Bistro metrics show meaningful remaining shadow cost.
+
+---
+
+### SHD-F1e — Per-cascade GPU shadow compact
+
+**Problem:** Shared caster sets still replay unnecessary casters in every cascade. Per-cascade compaction is the real long-term CSM performance target.
+
+**Depends:** SHD-F1d.
+
+**Steps:**
+
+1. Extend candidate cull shader to test each caster against each cascade's light-space receiver volume.
+2. Emit per-cascade, per-mesh-group indirect command ranges and count buffers.
+3. Record atlas cascades using that cascade's command ranges only.
+4. Keep conservative depth/light extrusion padding to prevent missing off-screen casters.
+5. Add debug view/stats for per-cascade caster count and rejected count.
+
+**Acceptance:**
+
+| ID | Criterion |
+|----|-----------|
+| F1e-V1 | Per-cascade GPU compact matches shared compact visually in Sponza/Bistro. |
+| F1e-V2 | Far cascades submit fewer commands/indices than the shared caster set on large scenes. |
+| F1e-V3 | Missing-shadow regressions are not visible in the manual validation matrix. |
+| F1e-V4 | Direct and `indirectCpu` fallbacks remain available. |
+
+**Risk:** False negatives create missing shadows. Use generous padding first and optimize only after visual parity.
 
 ---
 

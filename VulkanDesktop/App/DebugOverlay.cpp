@@ -7,6 +7,7 @@
 #include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "../RenderCore/Vk_FrameCpuPrepResult.h"
 #include "../RenderCore/Vk_Renderer.h"
+#include "../RenderCore/Vk_ShadowAoSoftPass.h"
 #include "../RenderCore/Vk_Temporal.h"
 #include "../RenderCore/Vk_TemporalState.h"
 #include "../RenderCore/Vk_Types.h"
@@ -116,6 +117,10 @@ void BuildEngineDebugWindow( const Util_EngineConfig& aConfig, DebugUIState& aDe
                 UtilLightingPanel::BuildShadowIblContents( aLightingSettings );
                 ImGui::EndTabItem();
             }
+            if ( ImGui::BeginTabItem( "Shadow" ) ) {
+                UtilLightingPanel::BuildShadowContents( aLightingSettings );
+                ImGui::EndTabItem();
+            }
             if ( ImGui::BeginTabItem( "DDGI" ) ) {
                 UtilLightingPanel::BuildDdgiContents( aLightingSettings, aDebugUI.myViewportOverlays.myDdgiVolumeBounds );
                 ImGui::EndTabItem();
@@ -123,7 +128,11 @@ void BuildEngineDebugWindow( const Util_EngineConfig& aConfig, DebugUIState& aDe
             if ( ImGui::BeginTabItem( "AO" ) ) {
                 UtilLightingPanel::BuildAoContents( aAoSettings );
                 ImGui::Separator();
+                const float oldContactSoftScale = aAoSettings.myContactSoftScale;
                 UtilLightingPanel::BuildContactSoftContents( aAoSettings );
+                if ( oldContactSoftScale != aAoSettings.myContactSoftScale ) {
+                    Vk_ShadowAoSoftPass::RecreateForExtent( aCore );
+                }
                 ImGui::EndTabItem();
             }
             if ( ImGui::BeginTabItem( "Post" ) ) {

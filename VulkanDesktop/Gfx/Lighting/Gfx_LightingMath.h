@@ -41,6 +41,7 @@ struct Gfx_CascadedShadowSetup {
     std::array< float, kGfxShadowCascadeCount >                      mySplitDistances{};
     std::array< glm::vec4, kGfxShadowCascadeCount >                  myAtlasScaleOffset{};  // xy = scale, zw = offset
     glm::vec3                                                        myViewWorldPos{ 0.0f };
+    glm::vec3                                                        myViewForward{ 0.0f, 0.0f, -1.0f };
     uint32_t                                                         myCascadeCount = kGfxShadowCascadeCount;
 };
 
@@ -226,6 +227,11 @@ inline std::array< glm::vec3, 8 > Gfx_ComputeCameraFrustumSliceCorners( const gl
              makeCorner( aFarDist, -1.0f, -1.0f ),  makeCorner( aFarDist, 1.0f, -1.0f ),  makeCorner( aFarDist, -1.0f, 1.0f ),  makeCorner( aFarDist, 1.0f, 1.0f ) };
 }
 
+inline glm::vec3 Gfx_ComputeCameraForward( const glm::mat4& aCameraView ) {
+    const glm::mat4 invView = glm::inverse( aCameraView );
+    return glm::normalize( -glm::vec3( invView[ 2 ] ) );
+}
+
 inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowSetup( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds,
                                                                  const std::array< glm::vec3, 8 >& aSliceCorners, uint32_t aCascadeMapSize ) {
     Gfx_Bounds sliceBounds{};
@@ -276,24 +282,29 @@ inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowSetup( const glm::vec3
 
 inline Gfx_CascadedShadowSetup Gfx_ComputeKhronosCascadedDirectionalShadowSetup( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds,
                                                                                  const glm::mat4& aCameraView, const glm::mat4& aCameraProj, const glm::vec3& aCameraEye,
-                                                                                 uint32_t aCascadeMapSize ) {
+                                                                                 uint32_t aCascadeMapSize, uint32_t aCascadeCount, float aMaxDistance, float aSplitLambda ) {
     constexpr float kNearDistance = 0.1f;
-    constexpr float kMaxDistance  = 160.0f;
-    constexpr float kSplitLambda  = 0.75f;
+    const uint32_t  cascadeCount  = std::clamp( aCascadeCount, 1u, kGfxShadowCascadeCount );
+    const float     maxDistance   = std::max( kNearDistance + 1.0f, aMaxDistance );
+    const float     splitLambda   = std::clamp( aSplitLambda, 0.0f, 1.0f );
 
     Gfx_CascadedShadowSetup setup{};
-    setup.myCascadeCount = kGfxShadowCascadeCount;
+    setup.myCascadeCount = cascadeCount;
     setup.myViewWorldPos = aCameraEye;
-    for ( uint32_t i = 0; i < kGfxShadowCascadeCount; ++i ) {
-        const float p               = static_cast< float >( i + 1u ) / static_cast< float >( kGfxShadowCascadeCount );
-        const float uniform         = kNearDistance + ( kMaxDistance - kNearDistance ) * p;
-        const float log             = kNearDistance * std::pow( kMaxDistance / kNearDistance, p );
-        setup.mySplitDistances[ i ] = kSplitLambda * log + ( 1.0f - kSplitLambda ) * uniform;
+    setup.myViewForward  = Gfx_ComputeCameraForward( aCameraView );
+    for ( uint32_t i = 0; i < cascadeCount; ++i ) {
+        const float p               = static_cast< float >( i + 1u ) / static_cast< float >( cascadeCount );
+        const float uniform         = kNearDistance + ( maxDistance - kNearDistance ) * p;
+        const float log             = kNearDistance * std::pow( maxDistance / kNearDistance, p );
+        setup.mySplitDistances[ i ] = splitLambda * log + ( 1.0f - splitLambda ) * uniform;
     }
-    setup.mySplitDistances[ kGfxShadowCascadeCount - 1u ] = kMaxDistance;
+    setup.mySplitDistances[ cascadeCount - 1u ] = maxDistance;
+    for ( uint32_t i = cascadeCount; i < kGfxShadowCascadeCount; ++i ) {
+        setup.mySplitDistances[ i ] = maxDistance;
+    }
 
     float prevSplit = kNearDistance;
-    for ( uint32_t i = 0; i < kGfxShadowCascadeCount; ++i ) {
+    for ( uint32_t i = 0; i < cascadeCount; ++i ) {
         const float split     = setup.mySplitDistances[ i ];
         const auto  corners   = Gfx_ComputeCameraFrustumSliceCorners( aCameraView, aCameraProj, aCameraEye, prevSplit, split );
         setup.myCascades[ i ] = Gfx_ComputeCascadeShadowSetup( aSunDirectionTowardLight, aSceneBounds, corners, aCascadeMapSize );

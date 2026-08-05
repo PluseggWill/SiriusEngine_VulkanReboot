@@ -207,11 +207,23 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
         const glm::mat4 lightViewProj = aInput.myLightViewProj != nullptr ? aInput.myLightViewProj[ cascadeIndex ] : glm::mat4( 1.0f );
         Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( lightViewProj ), &lightViewProj );
 
+        Rhi_Buffer boundVertexBuffer{};
+        Rhi_Buffer boundIndexBuffer{};
+        uint32_t   boundDynamicOffset = UINT32_MAX;
         for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
             const DrawItem& draw = aInput.myDraws[ i ];
-            Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
-            Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
-            Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
+            if ( boundVertexBuffer.myId != draw.myVertexBuffer.myId ) {
+                Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
+                boundVertexBuffer = draw.myVertexBuffer;
+            }
+            if ( boundIndexBuffer.myId != draw.myIndexBuffer.myId ) {
+                Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
+                boundIndexBuffer = draw.myIndexBuffer;
+            }
+            if ( boundDynamicOffset != draw.myDynamicOffset ) {
+                Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
+                boundDynamicOffset = draw.myDynamicOffset;
+            }
             if ( aInput.myDrawCallsOut != nullptr ) {
                 ( *aInput.myDrawCallsOut )++;
             }

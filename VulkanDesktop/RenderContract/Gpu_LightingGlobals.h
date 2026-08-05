@@ -17,13 +17,19 @@ struct Gpu_LightingGlobals {
     alignas( 16 ) glm::vec4 myShadowParams{ 0.0f, 0.0f, 1.0f, 1.0f };
     alignas( 16 ) glm::vec4 myShadowExtra{ 0.0f, 0.75f, 0.08f, 0.0f };
     alignas( 16 ) glm::vec4 myShadowViewWorldPos{ 0.0f, 0.0f, 0.0f, 1.0f };
+    alignas( 16 ) glm::vec4 myShadowViewForward{ 0.0f, 0.0f, -1.0f, 0.0f };
     alignas( 16 ) glm::vec4 myIblParams{ 1.0f, 1.0f, 0.0f, 0.0f };
 };
 
-static_assert( sizeof( Gpu_LightingGlobals ) == 416, "Gpu_LightingGlobals must be std140-compatible (416 bytes)" );
+static_assert( sizeof( Gpu_LightingGlobals ) == 432, "Gpu_LightingGlobals must be std140-compatible (432 bytes)" );
 
 struct Gpu_LightingSettings {
     bool      myShadowsEnabled              = true;
+    uint32_t  myShadowCascadeCount          = 4u;
+    float     myShadowMaxDistance           = 160.0f;
+    float     myShadowSplitLambda           = 0.55f;
+    float     myShadowNormalBiasTexels      = 0.75f;
+    float     myShadowCascadeFadeFraction   = 0.04f;
     bool      myIblEnabled                  = true;
     float     myIblIntensity                = 1.35f;
     bool      mySpecularOcclusionEnabled    = true;

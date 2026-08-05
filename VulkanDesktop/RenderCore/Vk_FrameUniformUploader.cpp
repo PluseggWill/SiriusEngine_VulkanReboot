@@ -114,7 +114,8 @@ void Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( const Vk_Renderer&
     const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
 
     const Gfx_LightingMath::Gfx_CascadedShadowSetup shadowSetup = Gfx_LightingMath::Gfx_ComputeKhronosCascadedDirectionalShadowSetup(
-        sunDir, sceneBounds, aCore.myPrimaryCamera.myView, aCore.myPrimaryCamera.myProj, aCore.myPrimaryCamera.myEye, Gfx_ShadowMapPass::kMapSize );
+        sunDir, sceneBounds, aCore.myPrimaryCamera.myView, aCore.myPrimaryCamera.myProj, aCore.myPrimaryCamera.myEye, Gfx_ShadowMapPass::kMapSize,
+        aCore.myLightingSettings.myShadowCascadeCount, aCore.myLightingSettings.myShadowMaxDistance, aCore.myLightingSettings.myShadowSplitLambda );
 
     UpdateLightingGlobals( aCore, aCurrentFrame, shadowSetup );
 }

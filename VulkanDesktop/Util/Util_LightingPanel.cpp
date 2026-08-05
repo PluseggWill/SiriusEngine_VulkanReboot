@@ -178,10 +178,6 @@ void UtilLightingPanel::BuildSunContents( Gpu_EnvironmentData& anEnvironment, bo
 }
 
 void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingSettings ) {
-    ImGui::Checkbox( "Shadows enabled", &aLightingSettings.myShadowsEnabled );
-    if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Directional cascaded shadow atlas (4x2048 tiles). Auto-disabled when sun is below horizon (Z-up)." );
-    }
     ImGui::Checkbox( "IBL enabled", &aLightingSettings.myIblEnabled );
     ImGui::SliderFloat( "IBL intensity", &aLightingSettings.myIblIntensity, 0.f, 3.f );
     if ( ImGui::IsItemHovered() ) {
@@ -225,6 +221,41 @@ void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingS
     }
 
     LogLightingSettingsIfChanged( aLightingSettings );
+}
+
+void UtilLightingPanel::BuildShadowContents( Gfx_LightingSettings& aLightingSettings ) {
+    ImGui::Checkbox( "Shadows enabled", &aLightingSettings.myShadowsEnabled );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Directional cascaded shadow atlas. Auto-disabled when sun is below horizon (Z-up)." );
+    }
+
+    int cascadeCount = static_cast< int >( aLightingSettings.myShadowCascadeCount );
+    if ( ImGui::SliderInt( "Cascade count", &cascadeCount, 1, 4 ) ) {
+        aLightingSettings.myShadowCascadeCount = static_cast< uint32_t >( std::clamp( cascadeCount, 1, 4 ) );
+    }
+    ImGui::SliderFloat( "Max distance", &aLightingSettings.myShadowMaxDistance, 20.0f, 400.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Last cascade end distance in linear camera view-depth units." );
+    }
+    ImGui::SliderFloat( "Split lambda", &aLightingSettings.myShadowSplitLambda, 0.0f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "0 = uniform splits, 1 = logarithmic splits. Lower values push the first split farther from camera." );
+    }
+    ImGui::SliderFloat( "Normal bias texels", &aLightingSettings.myShadowNormalBiasTexels, 0.0f, 3.0f );
+    ImGui::SliderFloat( "Cascade fade", &aLightingSettings.myShadowCascadeFadeFraction, 0.0f, 0.15f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Fraction of the current split end used for two-cascade blending. Higher hides seams but costs more in the band." );
+    }
+
+    const float nearDistance = 0.1f;
+    const float maxDistance  = std::max( nearDistance + 1.0f, aLightingSettings.myShadowMaxDistance );
+    const float splitLambda  = std::clamp( aLightingSettings.myShadowSplitLambda, 0.0f, 1.0f );
+    const float p            = 1.0f / static_cast< float >( std::max( 1u, aLightingSettings.myShadowCascadeCount ) );
+    const float uniform      = nearDistance + ( maxDistance - nearDistance ) * p;
+    const float log          = nearDistance * std::pow( maxDistance / nearDistance, p );
+    const float firstSplit   = splitLambda * log + ( 1.0f - splitLambda ) * uniform;
+    ImGui::TextDisabled( "First split: %.2fm  fade band: %.2fm", firstSplit, firstSplit * aLightingSettings.myShadowCascadeFadeFraction );
+    ImGui::TextDisabled( "Cascade selection uses linear view depth, not spherical camera distance." );
 }
 
 void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds ) {
@@ -306,6 +337,10 @@ void UtilLightingPanel::BuildAoContents( Gfx_AoSettings& aAoSettings ) {
 void UtilLightingPanel::BuildContactSoftContents( Gfx_AoSettings& aAoSettings ) {
     ImGui::TextDisabled( "Screen-space blur on AO and sun shadow edges (HybridDeferred)." );
     ImGui::Checkbox( "Contact soft enabled", &aAoSettings.myContactSoftEnabled );
+    ImGui::SliderFloat( "Soft scale", &aAoSettings.myContactSoftScale, 0.25f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Resolution fraction for contact-soft pack/blur targets. 0.5 = quarter dispatch pixels." );
+    }
     ImGui::SliderFloat( "Soft blur radius", &aAoSettings.myContactSoftBlurRadius, 1.f, 4.f );
     ImGui::SliderFloat( "Soft depth edge", &aAoSettings.myContactSoftDepthSigma, 0.01f, 0.06f );
     if ( ImGui::IsItemHovered() ) {

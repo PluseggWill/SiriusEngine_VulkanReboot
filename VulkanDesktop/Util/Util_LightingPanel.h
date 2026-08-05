@@ -9,6 +9,7 @@ class Gfx_RenderCamera;
 namespace UtilLightingPanel {
 // Parent window/tab must already be open (no Begin/End here).
 void BuildSunContents( Gpu_EnvironmentData& anEnvironment, bool& aShowSunGizmo );
+void BuildShadowContents( Gfx_LightingSettings& aLightingSettings );
 void BuildShadowIblContents( Gfx_LightingSettings& aLightingSettings );
 void BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds );
 void BuildAoContents( Gfx_AoSettings& aAoSettings );

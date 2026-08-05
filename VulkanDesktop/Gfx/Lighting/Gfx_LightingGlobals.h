@@ -25,9 +25,10 @@ inline Gpu_LightingGlobals Gfx_BuildLightingGlobals( const Gfx_LightingSettings&
     const uint32_t cascadeCount  = std::min( aShadowSetup.myCascadeCount, kGpuMaxShadowCascades );
     globals.myShadowParams.w     = static_cast< float >( std::max( 1u, cascadeCount ) );
     globals.myShadowExtra.x      = aShadowAtlasSize > 0u ? 1.0f / static_cast< float >( aShadowAtlasSize ) : 0.0f;
-    globals.myShadowExtra.y      = 0.75f;
-    globals.myShadowExtra.z      = 0.08f;
+    globals.myShadowExtra.y      = std::clamp( aSettings.myShadowNormalBiasTexels, 0.0f, 4.0f );
+    globals.myShadowExtra.z      = std::clamp( aSettings.myShadowCascadeFadeFraction, 0.0f, 0.25f );
     globals.myShadowViewWorldPos = glm::vec4( aShadowSetup.myViewWorldPos, 1.0f );
+    globals.myShadowViewForward  = glm::vec4( aShadowSetup.myViewForward, 0.0f );
     for ( uint32_t i = 0; i < cascadeCount; ++i ) {
         globals.myLightViewProj[ i ]           = aShadowSetup.myCascades[ i ].myLightViewProj;
         globals.myCascadeSplits[ i ]           = aShadowSetup.mySplitDistances[ i ];
