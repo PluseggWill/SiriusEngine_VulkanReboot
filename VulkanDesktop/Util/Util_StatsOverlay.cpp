@@ -46,4 +46,16 @@ void UtilStatsOverlay::BuildContents( const Util_FrameStats& aStats ) {
             ImGui::TextDisabled( "Set 1 binds <= batch runs (batched path)" );
         }
     }
+
+    if ( ImGui::CollapsingHeader( "Shadow stats", ImGuiTreeNodeFlags_None ) ) {
+        ImGui::Text( "Shadow pass: %s", aStats.myShadowPassActive ? "active" : "inactive" );
+        ImGui::Text( "Map: %u  cascades: %u", aStats.myShadowMapSize, aStats.myShadowCascadeCount );
+        ImGui::Text( "Candidates: %u  culled: %u", aStats.myShadowCandidateDraws, aStats.myShadowCulledDraws );
+        ImGui::Text( "Casters: %u draws  %llu indices", aStats.myShadowCasterDraws, static_cast< unsigned long long >( aStats.myShadowIndexCount ) );
+        ImGui::Text( "Ortho: %.2f x %.2f  texel: %.4f wu", aStats.myShadowOrthoWidth, aStats.myShadowOrthoHeight, aStats.myShadowWorldTexelSize );
+        ImGui::Separator();
+        ImGui::Text( "Contact soft: %s", aStats.myContactSoftActive ? "active" : "inactive" );
+        ImGui::Text( "Dispatches: %u  pixels/dispatch: %u", aStats.myContactSoftDispatches, aStats.myContactSoftPixelCount );
+        ImGui::TextDisabled( "SHD-A1 CPU counters only; GPU timestamps are a later track." );
+    }
 }

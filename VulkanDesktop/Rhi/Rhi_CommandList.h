@@ -18,7 +18,7 @@ void CommandListBeginDebugLabel( Rhi_CommandList& aList, const char* aName );
 void CommandListEndDebugLabel( Rhi_CommandList& aList );
 
 struct ImageBarrier {
-    Rhi_Texture       myTexture{};
+    Rhi_Texture myTexture{};
     // Auto uses the backend-tracked layout. Use Undefined only when intentionally discarding prior contents.
     Rhi_ImageLayout   myOldLayout = Rhi_ImageLayout::Auto;
     Rhi_ImageLayout   myNewLayout = Rhi_ImageLayout::General;

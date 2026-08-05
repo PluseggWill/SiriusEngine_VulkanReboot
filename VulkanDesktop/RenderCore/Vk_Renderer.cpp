@@ -724,13 +724,15 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     const uint32_t activeViewCount = std::min( aViewCount, kGfxMaxRenderViews );
     aOut.myActiveViewCount         = activeViewCount;
 
-    uint32_t       totalOpaqueDraws   = 0;
-    uint32_t       totalTransDraws    = 0;
-    uint32_t       totalOpaqueRuns    = 0;
-    uint32_t       totalTransRuns     = 0;
-    const uint32_t slabPartitionCount = std::max( 1u, activeViewCount );
-    const uint32_t perViewMaxEntries  = std::max( 1u, VkDescriptorPolicy::kMaxInstanceSlabEntries / slabPartitionCount );
-    const uint32_t perViewEntitySlots = std::max( 1u, VkDescriptorPolicy::kMaxEntitySlots / slabPartitionCount );
+    uint32_t       totalOpaqueDraws      = 0;
+    uint32_t       totalTransDraws       = 0;
+    uint32_t       totalOpaqueRuns       = 0;
+    uint32_t       totalTransRuns        = 0;
+    uint32_t       totalShadowCandidates = 0;
+    uint32_t       totalShadowCulled     = 0;
+    const uint32_t slabPartitionCount    = std::max( 1u, activeViewCount );
+    const uint32_t perViewMaxEntries     = std::max( 1u, VkDescriptorPolicy::kMaxInstanceSlabEntries / slabPartitionCount );
+    const uint32_t perViewEntitySlots    = std::max( 1u, VkDescriptorPolicy::kMaxEntitySlots / slabPartitionCount );
 
     aOut.mySceneSlotCount = static_cast< uint32_t >( aInput.myScene->GetSlotCount() );
     for ( uint32_t viewIndex = 0; viewIndex < activeViewCount; ++viewIndex ) {
@@ -799,12 +801,15 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
         totalTransDraws += static_cast< uint32_t >( mySceneGpuCtx.myDrawPrep.myFramePacket.myTransparentPass.myDraws.size() );
         totalOpaqueRuns += static_cast< uint32_t >( mySceneGpuCtx.myDrawPrep.myFramePacket.myOpaquePass.myBatchRuns.size() );
         totalTransRuns += static_cast< uint32_t >( mySceneGpuCtx.myDrawPrep.myFramePacket.myTransparentPass.myBatchRuns.size() );
+        totalShadowCandidates += mySceneGpuCtx.myDrawPrep.myFramePacket.myShadowCandidateDraws;
+        totalShadowCulled += mySceneGpuCtx.myDrawPrep.myFramePacket.myShadowCulledDraws;
         Vk_FrameUniformUploader::UpdateForView( *this, myFrameCtx.myCurrentFrame, viewIndex, aViews[ viewIndex ] );
     }
 
     aOut.myTotalOpaqueDraws      = totalOpaqueDraws;
     aOut.myTotalTransparentDraws = totalTransDraws;
     myFrameStats.SetDrawStreamMetrics( static_cast< uint32_t >( aInput.myScene->GetActiveCount() ), totalOpaqueDraws, totalTransDraws, totalOpaqueRuns, totalTransRuns );
+    myFrameStats.SetShadowCasterCullMetrics( totalShadowCandidates, totalShadowCulled );
 
     const uint32_t visibleDrawsForPerf = totalOpaqueDraws + totalTransDraws;
     UtilPerfLog::AppendFrame( EngineConfig(), static_cast< uint64_t >( myFrameCtx.myFrameNumber ), myFrameStats.myFrameMs, myFrameStats.myDrawCalls, visibleDrawsForPerf,

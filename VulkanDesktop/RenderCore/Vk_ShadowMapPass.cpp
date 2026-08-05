@@ -217,6 +217,7 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
     // Per-frame borrows of RenderCore-owned mesh buffers; destroyed right after Record.
     std::vector< Gfx_ShadowMapPass::DrawItem > draws;
     draws.reserve( aCasterPass.myDraws.size() );
+    uint64_t shadowIndexCount = 0;
     for ( const Gfx_BatchRun& batch : aCasterPass.myBatchRuns ) {
         for ( uint32_t drawIndex = 0; drawIndex < batch.myDrawCount; ++drawIndex ) {
             const Gfx_DrawInstance&     draw = aCasterPass.myDraws[ batch.myFirstDrawIndex + drawIndex ];
@@ -227,8 +228,12 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
             item.myIndexCount    = mesh.myIndexCount;
             item.myDynamicOffset = draw.myInstanceDataOffset;
             draws.push_back( item );
+            shadowIndexCount += static_cast< uint64_t >( mesh.myIndexCount );
         }
     }
+
+    aCore.myFrameStats.SetShadowMapMetrics( Gfx_ShadowMapPass::kMapSize, 1u, static_cast< uint32_t >( draws.size() ), shadowIndexCount, shadowSetup.myOrthoWidth,
+                                            shadowSetup.myOrthoHeight, shadowSetup.myWorldTexelSize );
 
     const auto&                     gfx = state.myGfx;
     Gfx_ShadowMapPass::GpuResources gpu{};

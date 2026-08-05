@@ -35,12 +35,14 @@ struct Gfx_FrameDrawStreamLogState {
 
 struct Gfx_FrameDrawStreamOutput {
     Gfx_FrameExtract myExtract;
-    // Opaque list before frustum cull — used for shadow casters (all scene opaque geometry).
-    Gfx_ExtractResult           myUnculledOpaque;
+    // Shadow caster list is built separately so it can be post-LOD and conservatively culled.
+    Gfx_ExtractResult           myShadowCasters;
     std::vector< Gfx_BatchRun > myOpaqueBatchRuns;
     std::vector< Gfx_BatchRun > myTransparentBatchRuns;
     std::vector< Gfx_BatchRun > myShadowCasterBatchRuns;
-    size_t                      myDrawCountBeforeCull = 0;
+    size_t                      myDrawCountBeforeCull  = 0;
+    uint32_t                    myShadowCandidateDraws = 0;
+    uint32_t                    myShadowCulledDraws    = 0;
 };
 
 void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_FrameDrawStreamOutput& aOut, Gfx_FrameDrawStreamLogState& aLogs );

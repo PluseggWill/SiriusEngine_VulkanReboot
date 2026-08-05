@@ -7,6 +7,20 @@ void Util_FrameStats::ResetPerFrameCounters() {
     myDrawCalls        = 0;
     myPipelineBinds    = 0;
     myMaterialSetBinds = 0;
+
+    myShadowPassActive      = false;
+    myShadowMapSize         = 0;
+    myShadowCascadeCount    = 0;
+    myShadowCandidateDraws  = 0;
+    myShadowCulledDraws     = 0;
+    myShadowCasterDraws     = 0;
+    myShadowIndexCount      = 0;
+    myShadowOrthoWidth      = 0.f;
+    myShadowOrthoHeight     = 0.f;
+    myShadowWorldTexelSize  = 0.f;
+    myContactSoftActive     = false;
+    myContactSoftDispatches = 0;
+    myContactSoftPixelCount = 0;
 }
 
 void Util_FrameStats::SetDrawStreamMetrics( uint32_t aActiveEntities, uint32_t aVisibleOpaqueDraws, uint32_t aVisibleTransparentDraws, uint32_t aOpaqueBatchRuns,
@@ -16,6 +30,29 @@ void Util_FrameStats::SetDrawStreamMetrics( uint32_t aActiveEntities, uint32_t a
     myVisibleTransparentDraws = aVisibleTransparentDraws;
     myOpaqueBatchRuns         = aOpaqueBatchRuns;
     myTransparentBatchRuns    = aTransparentBatchRuns;
+}
+
+void Util_FrameStats::SetShadowMapMetrics( uint32_t aMapSize, uint32_t aCascadeCount, uint32_t aCasterDraws, uint64_t aIndexCount, float aOrthoWidth, float aOrthoHeight,
+                                           float aWorldTexelSize ) {
+    myShadowPassActive     = true;
+    myShadowMapSize        = aMapSize;
+    myShadowCascadeCount   = aCascadeCount;
+    myShadowCasterDraws    = aCasterDraws;
+    myShadowIndexCount     = aIndexCount;
+    myShadowOrthoWidth     = aOrthoWidth;
+    myShadowOrthoHeight    = aOrthoHeight;
+    myShadowWorldTexelSize = aWorldTexelSize;
+}
+
+void Util_FrameStats::SetShadowCasterCullMetrics( uint32_t aCandidateDraws, uint32_t aCulledDraws ) {
+    myShadowCandidateDraws = aCandidateDraws;
+    myShadowCulledDraws    = aCulledDraws;
+}
+
+void Util_FrameStats::SetContactSoftMetrics( uint32_t aDispatches, uint32_t aPixelCount ) {
+    myContactSoftActive     = aDispatches > 0u && aPixelCount > 0u;
+    myContactSoftDispatches = aDispatches;
+    myContactSoftPixelCount = aPixelCount;
 }
 
 void Util_FrameStats::RecordInputLatency( float aInputToPresentMs, float aGpuFenceWaitMs, bool aVsyncFifo, float aFrameMs ) {

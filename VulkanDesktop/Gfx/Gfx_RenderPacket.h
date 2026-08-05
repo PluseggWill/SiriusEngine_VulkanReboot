@@ -23,9 +23,11 @@ struct Gfx_PassDrawPacket {
 struct Gfx_FrameRenderPacket {
     Gfx_PassDrawPacket myOpaquePass;
     Gfx_PassDrawPacket myTransparentPass;
-    // All active opaque entities (no view frustum cull) — shadow depth pass only.
+    // Shadow depth pass only. Post-LOD and shadow-cull filtered by Gfx_FrameDrawStream.
     Gfx_PassDrawPacket myShadowCasterPass;
-    size_t             myDrawCountBeforeCull = 0;
+    size_t             myDrawCountBeforeCull  = 0;
+    uint32_t           myShadowCandidateDraws = 0;
+    uint32_t           myShadowCulledDraws    = 0;
     // Base slot in per-frame indirect/template buffers for this view (multi-view partition).
     uint32_t myDrawBufferBaseIndex = 0;
 };

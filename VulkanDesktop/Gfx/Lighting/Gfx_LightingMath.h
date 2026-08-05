@@ -29,6 +29,9 @@ struct Gfx_DirectionalShadowSetup {
     float     myLightSpaceDepthRange = 1.0f;
     float     myDepthBiasConstant    = 0.0f;  // scaled depthBiasConstantFactor for vkCmdSetDepthBias
     float     myDepthBiasSlope       = 0.0f;  // scaled depthBiasSlopeFactor for vkCmdSetDepthBias
+    float     myOrthoWidth           = 0.0f;
+    float     myOrthoHeight          = 0.0f;
+    float     myWorldTexelSize       = 0.0f;
 };
 
 struct Gfx_LightSpaceBounds {
@@ -117,6 +120,10 @@ inline float Gfx_ComputeShadowDepthBiasConstant( float /*aLightSpaceDepthRange*/
     return kKhronosDepthBiasConstant;
 }
 
+inline float Gfx_ComputeShadowWorldTexelSize( float aOrthoWidth, float aOrthoHeight, uint32_t aShadowMapSize ) {
+    return aShadowMapSize > 0u ? std::max( aOrthoWidth, aOrthoHeight ) / static_cast< float >( aShadowMapSize ) : 0.0f;
+}
+
 // Snap ortho XY to shadow-map texels so the matrix stays stable when the fly camera moves.
 inline void Gfx_SnapKhronosShadowOrthoToTexels( Gfx_KhronosShadowOrtho& aOrtho, const glm::mat4& aLightView, const glm::vec3& aSnapFocusWorld, uint32_t aShadowMapSize ) {
     if ( aShadowMapSize == 0 ) {
@@ -170,6 +177,9 @@ inline Gfx_DirectionalShadowSetup Gfx_ComputeKhronosDirectionalShadowSetup( cons
     Gfx_DirectionalShadowSetup setup{};
     setup.myLightViewProj        = Gfx_ComputeKhronosShadowMatrix( lightView, ortho );
     setup.myLightSpaceDepthRange = std::max( 0.001f, ortho.myFar - ortho.myNear );
+    setup.myOrthoWidth           = std::max( 0.0f, ortho.myRight - ortho.myLeft );
+    setup.myOrthoHeight          = std::max( 0.0f, ortho.myTop - ortho.myBottom );
+    setup.myWorldTexelSize       = Gfx_ComputeShadowWorldTexelSize( setup.myOrthoWidth, setup.myOrthoHeight, aShadowMapSize );
 
     // Keep Khronos depth-bias defaults for stable directional shadow behavior.
     ( void )aShadowMapSize;

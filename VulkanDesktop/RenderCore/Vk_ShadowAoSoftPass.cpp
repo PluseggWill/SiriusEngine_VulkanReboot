@@ -190,6 +190,8 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
         return;
     }
 
+    aCore.myFrameStats.SetContactSoftMetrics( 3u, width * height );
+
     Vk_ShadowMapPass::CmdBarrierForDeferredRead( aCore, aCommandBuffer );
 
     Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );

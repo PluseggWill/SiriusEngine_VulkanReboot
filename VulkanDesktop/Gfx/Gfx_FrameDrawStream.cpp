@@ -3,6 +3,8 @@
 #include "../Util/Util_Logger.h"
 #include "Culling/Gfx_Bounds.h"
 
+#include <utility>
+
 void Gfx_ResetFrameDrawStreamLogState( Gfx_FrameDrawStreamLogState& aLogs ) {
     aLogs = Gfx_FrameDrawStreamLogState{};
 }
@@ -14,8 +16,13 @@ void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_Fra
 
     Gfx_ExtractDrawInstances( *aParams.myScene, aParams.myView, aParams.myMaterialTableGeneration, aOut.myExtract );
 
-    aOut.myDrawCountBeforeCull = aOut.myExtract.myOpaque.myDrawInstances.size() + aOut.myExtract.myTransparent.myDrawInstances.size();
-    aOut.myUnculledOpaque      = aOut.myExtract.myOpaque;
+    aOut.myDrawCountBeforeCull  = aOut.myExtract.myOpaque.myDrawInstances.size() + aOut.myExtract.myTransparent.myDrawInstances.size();
+    aOut.myShadowCasters        = aOut.myExtract.myOpaque;
+    aOut.myShadowCandidateDraws = static_cast< uint32_t >( aOut.myShadowCasters.myDrawInstances.size() );
+
+    // Track B guardrail: shadow casters are no longer the raw pre-LOD scene list.
+    // Use the primary camera receiver frustum as a conservative v1 bound until CSM adds per-cascade light-space culling.
+    Gfx_CullDrawInstancesInPlace( *aParams.myScene, aParams.myView, aOut.myShadowCasters );
 
     if ( !aParams.myGpuCullEnabled ) {
         Gfx_CullDrawInstancesInPlace( *aParams.myScene, aParams.myView, aOut.myExtract.myOpaque );
@@ -23,7 +30,12 @@ void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_Fra
     }
     if ( aParams.myLodEnabled ) {
         Gfx_ApplyLodToFrameExtract( *aParams.myScene, aParams.myCameraEye, *aParams.myLodTable, *aParams.myLodState, aOut.myExtract );
+        Gfx_FrameExtract shadowExtract{};
+        shadowExtract.myOpaque = aOut.myShadowCasters;
+        Gfx_ApplyLodToFrameExtract( *aParams.myScene, aParams.myCameraEye, *aParams.myLodTable, *aParams.myLodState, shadowExtract );
+        aOut.myShadowCasters = std::move( shadowExtract.myOpaque );
     }
+    aOut.myShadowCulledDraws = aOut.myShadowCandidateDraws - static_cast< uint32_t >( aOut.myShadowCasters.myDrawInstances.size() );
 
     if ( aParams.myLodEnabled && !aLogs.myLodLoggedOnce ) {
         for ( const Gfx_DrawInstance& draw : aOut.myExtract.myOpaque.myDrawInstances ) {
@@ -40,10 +52,10 @@ void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_Fra
 
     Gfx_SortOpaqueDrawInstances( aOut.myExtract.myOpaque );
     Gfx_SortTransparentDrawInstances( aOut.myExtract.myTransparent, *aParams.myScene, aParams.myCameraView );
-    Gfx_SortOpaqueDrawInstances( aOut.myUnculledOpaque );
+    Gfx_SortOpaqueDrawInstances( aOut.myShadowCasters );
     Gfx_BuildOpaqueDrawBatches( aOut.myExtract.myOpaque.myDrawInstances, aOut.myOpaqueBatchRuns );
     Gfx_BuildOpaqueDrawBatches( aOut.myExtract.myTransparent.myDrawInstances, aOut.myTransparentBatchRuns );
-    Gfx_BuildOpaqueDrawBatches( aOut.myUnculledOpaque.myDrawInstances, aOut.myShadowCasterBatchRuns );
+    Gfx_BuildOpaqueDrawBatches( aOut.myShadowCasters.myDrawInstances, aOut.myShadowCasterBatchRuns );
 
     if ( !aLogs.myBatchLoggedOnce ) {
         UtilLogger::Debug( "BATCH",
