@@ -69,6 +69,7 @@ VkImageLayout ImageLayoutToVk( Rhi_ImageLayout aLayout ) {
         return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     case Rhi_ImageLayout::TransferDst:
         return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    case Rhi_ImageLayout::Auto:
     case Rhi_ImageLayout::Undefined:
     default:
         return VK_IMAGE_LAYOUT_UNDEFINED;

@@ -719,10 +719,6 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     vkWaitForFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence, VK_TRUE, UINT64_MAX );
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
 
-    if ( !Vk_SwapchainHost::AcquireNextImage( *this, frameData, aOut.myImageIndex ) ) {
-        return false;
-    }
-
     myFrameStats.ResetPerFrameCounters();
 
     const uint32_t activeViewCount = std::min( aViewCount, kGfxMaxRenderViews );
@@ -828,6 +824,11 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
         UtilLogger::Debug( "BINDLESS", "recording with materialTableGeneration=" + std::to_string( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() )
                                            + " materialSetBinds=" + std::to_string( myFrameStats.myMaterialSetBinds ) );
         myBindlessLoggedOnce = true;
+    }
+
+    // Acquire only after CPU prep can no longer fail; an acquired image's semaphore must be waited by a submit.
+    if ( !Vk_SwapchainHost::AcquireNextImage( *this, frameData, aOut.myImageIndex ) ) {
+        return false;
     }
 
     aOut.myOk = true;

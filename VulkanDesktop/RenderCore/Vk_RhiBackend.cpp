@@ -64,6 +64,8 @@ struct DeviceImpl {
     uint64_t                                                               myNextResourceId = 1;
     std::unordered_map< uint64_t, BufferRecord >                           myBuffers;
     std::unordered_map< uint64_t, TextureRecord >                          myTextures;
+    std::unordered_map< VkImage, Rhi_ImageLayout >                          myImageLayouts;
+    std::unordered_map< VkImage, uint32_t >                                 myImageLayoutRefs;
     std::unordered_map< uint64_t, VkShaderModule >                         myShaders;
     std::unordered_map< uint64_t, VkSampler >                              mySamplers;
     std::unordered_map< uint64_t, VkDescriptorSetLayout >                  mySetLayouts;
@@ -77,6 +79,98 @@ struct DeviceImpl {
     // Destroy paths erase the table entry but must never destroy the native handle.
     std::unordered_set< uint64_t > myNonOwnedIds;
 };
+
+void TrackImageLayout( DeviceImpl* aImpl, VkImage aImage, Rhi_ImageLayout aInitialLayout ) {
+    if ( aImpl == nullptr || aImage == VK_NULL_HANDLE ) {
+        return;
+    }
+    ++aImpl->myImageLayoutRefs[ aImage ];
+    auto [ it, inserted ] = aImpl->myImageLayouts.emplace( aImage, aInitialLayout );
+    if ( !inserted && aInitialLayout != Rhi_ImageLayout::Undefined && aInitialLayout != Rhi_ImageLayout::Auto ) {
+        it->second = aInitialLayout;
+    }
+}
+
+void UntrackImageLayout( DeviceImpl* aImpl, VkImage aImage ) {
+    if ( aImpl == nullptr || aImage == VK_NULL_HANDLE ) {
+        return;
+    }
+    auto refIt = aImpl->myImageLayoutRefs.find( aImage );
+    if ( refIt == aImpl->myImageLayoutRefs.end() ) {
+        return;
+    }
+    if ( refIt->second > 1u ) {
+        --refIt->second;
+        return;
+    }
+    aImpl->myImageLayoutRefs.erase( refIt );
+    aImpl->myImageLayouts.erase( aImage );
+}
+
+Rhi_ImageLayout GetTrackedImageLayout( const DeviceImpl* aImpl, const TextureRecord& aRecord ) {
+    if ( aImpl != nullptr && aRecord.myAlloc.myImage != VK_NULL_HANDLE ) {
+        auto it = aImpl->myImageLayouts.find( aRecord.myAlloc.myImage );
+        if ( it != aImpl->myImageLayouts.end() ) {
+            return it->second;
+        }
+    }
+    return aRecord.myCurrentLayout;
+}
+
+void SetTextureLayout( DeviceImpl* aImpl, TextureRecord& aRecord, Rhi_ImageLayout aLayout ) {
+    aRecord.myCurrentLayout = aLayout;
+    if ( aImpl != nullptr && aRecord.myAlloc.myImage != VK_NULL_HANDLE ) {
+        aImpl->myImageLayouts[ aRecord.myAlloc.myImage ] = aLayout;
+    }
+}
+
+Rhi_ImageLayout ResolveOldLayout( const DeviceImpl* aImpl, const TextureRecord& aRecord, Rhi_ImageLayout aRequestedOldLayout ) {
+    if ( aRequestedOldLayout != Rhi_ImageLayout::Auto ) {
+        return aRequestedOldLayout;
+    }
+    return GetTrackedImageLayout( aImpl, aRecord );
+}
+
+const char* ImageLayoutName( Rhi_ImageLayout aLayout ) {
+    switch ( aLayout ) {
+    case Rhi_ImageLayout::Undefined:
+        return "Undefined";
+    case Rhi_ImageLayout::General:
+        return "General";
+    case Rhi_ImageLayout::ColorAttachment:
+        return "ColorAttachment";
+    case Rhi_ImageLayout::DepthStencilAttachment:
+        return "DepthStencilAttachment";
+    case Rhi_ImageLayout::DepthStencilReadOnly:
+        return "DepthStencilReadOnly";
+    case Rhi_ImageLayout::ShaderReadOnly:
+        return "ShaderReadOnly";
+    case Rhi_ImageLayout::TransferSrc:
+        return "TransferSrc";
+    case Rhi_ImageLayout::TransferDst:
+        return "TransferDst";
+    case Rhi_ImageLayout::Present:
+        return "Present";
+    case Rhi_ImageLayout::Auto:
+        return "Auto";
+    default:
+        return "Unknown";
+    }
+}
+
+bool IsSampledDescriptor( Rhi_DescriptorType aType ) {
+    return aType == Rhi_DescriptorType::CombinedImageSampler || aType == Rhi_DescriptorType::SampledImage;
+}
+
+void WarnDescriptorImageLayoutOnce( uint64_t aTextureId, uint32_t aBinding, Rhi_ImageLayout aDescriptorLayout, Rhi_ImageLayout aCurrentLayout, const char* aReason ) {
+    static std::unordered_set< std::string > sLoggedKeys;
+    const std::string key = std::to_string( aTextureId ) + ":" + std::to_string( aBinding ) + ":" + aReason + ":" + ImageLayoutName( aDescriptorLayout ) + ":"
+                          + ImageLayoutName( aCurrentLayout );
+    if ( sLoggedKeys.insert( key ).second ) {
+        UtilLogger::Warn( "RHI", "Descriptor image layout warning texture=" + std::to_string( aTextureId ) + " binding=" + std::to_string( aBinding )
+                                     + " descriptor=" + ImageLayoutName( aDescriptorLayout ) + " tracked=" + ImageLayoutName( aCurrentLayout ) + " reason=" + aReason );
+    }
+}
 
 DeviceImpl* AsDevice( const Rhi_Device& aDevice ) {
     return static_cast< DeviceImpl* >( aDevice.myImpl );
@@ -131,6 +225,8 @@ void DestroyOwnedResources( DeviceImpl* aImpl ) {
         aImpl->myRenderPasses.clear();
         aImpl->myFramebuffers.clear();
         aImpl->myDescriptorSets.clear();
+        aImpl->myImageLayouts.clear();
+        aImpl->myImageLayoutRefs.clear();
         aImpl->myNonOwnedIds.clear();
         return;
     }
@@ -203,6 +299,8 @@ void DestroyOwnedResources( DeviceImpl* aImpl ) {
         }
     }
     aImpl->myTextures.clear();
+    aImpl->myImageLayouts.clear();
+    aImpl->myImageLayoutRefs.clear();
 
     for ( auto& [ id, buf ] : aImpl->myBuffers ) {
         ( void )id;
@@ -388,6 +486,7 @@ VkImageLayout ToVkLayout( Rhi_ImageLayout aLayout ) {
         return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     case Rhi_ImageLayout::Present:
         return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    case Rhi_ImageLayout::Auto:
     case Rhi_ImageLayout::Undefined:
     default:
         return VK_IMAGE_LAYOUT_UNDEFINED;
@@ -718,8 +817,7 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         if ( it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
             continue;
         }
-        const Rhi_ImageLayout oldLayout =
-            b.myOldLayout == Rhi_ImageLayout::Undefined && it->second.myCurrentLayout != Rhi_ImageLayout::Undefined ? it->second.myCurrentLayout : b.myOldLayout;
+        const Rhi_ImageLayout oldLayout = ResolveOldLayout( impl->myDevice, it->second, b.myOldLayout );
         VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         barrier.oldLayout                       = ToVkLayout( oldLayout );
         barrier.newLayout                       = ToVkLayout( b.myNewLayout );
@@ -736,7 +834,7 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         srcStage |= ToVkStage( b.mySrcStage );
         dstStage |= ToVkStage( b.myDstStage );
         vkBarriers.push_back( barrier );
-        it->second.myCurrentLayout = b.myNewLayout;
+        SetTextureLayout( impl->myDevice, it->second, b.myNewLayout );
     }
 
     if ( vkBarriers.empty() ) {
@@ -1022,7 +1120,7 @@ void CommandListEndRenderPass( Rhi_CommandList& aList ) {
             for ( size_t i = 0; i < count; ++i ) {
                 auto texIt = impl->myDevice->myTextures.find( attachments[ i ].myId );
                 if ( texIt != impl->myDevice->myTextures.end() ) {
-                    texIt->second.myCurrentLayout = finals[ i ];
+                    SetTextureLayout( impl->myDevice, texIt->second, finals[ i ] );
                 }
             }
         }
@@ -1155,10 +1253,12 @@ Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc )
     if ( record.myAlloc.myImage == VK_NULL_HANDLE ) {
         return {};
     }
+    TrackImageLayout( impl, record.myAlloc.myImage, record.myCurrentLayout );
 
     const VkImageAspectFlags aspect = IsDepthVkFormat( format ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     record.myView                   = impl->myVk->CreateImageView( record.myAlloc.myImage, format, aspect, record.myMipLevels );
     if ( record.myView == VK_NULL_HANDLE ) {
+        UntrackImageLayout( impl, record.myAlloc.myImage );
         vmaDestroyImage( impl->myVk->myDeviceCtx.myAllocator, record.myAlloc.myImage, record.myAlloc.myAllocation );
         return {};
     }
@@ -1189,6 +1289,7 @@ void DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture ) {
             vmaDestroyImage( impl->myVk->myDeviceCtx.myAllocator, it->second.myAlloc.myImage, it->second.myAlloc.myAllocation );
         }
     }
+    UntrackImageLayout( impl, it->second.myAlloc.myImage );
     ForgetNonOwned( impl, aTexture.myId );
     impl->myTextures.erase( it );
     aTexture.myId = 0;
@@ -1203,10 +1304,9 @@ void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, R
     if ( it == impl->myTextures.end() || it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
         return;
     }
-    const Rhi_ImageLayout oldLayout =
-        aOldLayout == Rhi_ImageLayout::Undefined && it->second.myCurrentLayout != Rhi_ImageLayout::Undefined ? it->second.myCurrentLayout : aOldLayout;
+    const Rhi_ImageLayout oldLayout = ResolveOldLayout( impl, it->second, aOldLayout );
     impl->myVk->TransitionImageLayout( it->second.myAlloc.myImage, it->second.myFormat, ToVkLayout( oldLayout ), ToVkLayout( aNewLayout ), it->second.myMipLevels );
-    it->second.myCurrentLayout = aNewLayout;
+    SetTextureLayout( impl, it->second, aNewLayout );
 }
 
 bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const void* aPixels, size_t aByteCount, uint32_t aWidth, uint32_t aHeight ) {
@@ -1240,7 +1340,7 @@ bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const voi
     impl->myVk->TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, it->second.myMipLevels );
     impl->myVk->CopyBufferToImage( RhiVulkan::BufferGetVk( aDevice, staging ), image, aWidth, aHeight );
     impl->myVk->TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, it->second.myMipLevels );
-    it->second.myCurrentLayout = Rhi_ImageLayout::ShaderReadOnly;
+    SetTextureLayout( impl, it->second, Rhi_ImageLayout::ShaderReadOnly );
     DeviceDestroyBuffer( aDevice, staging );
     return true;
 }
@@ -2051,8 +2151,10 @@ Rhi_Texture DeviceCreateTextureMipView( Rhi_Device& aDevice, Rhi_Texture aParent
     record.myView               = view;
     record.myFormat             = parentIt->second.myFormat;
     record.myMipLevels          = 1;
+    record.myCurrentLayout      = GetTrackedImageLayout( impl, parentIt->second );
     record.myOwned              = false;
     record.myOwnsView           = true;
+    TrackImageLayout( impl, record.myAlloc.myImage, record.myCurrentLayout );
     const uint64_t id           = impl->myNextResourceId++;
     impl->myTextures[ id ]      = record;
     Rhi_Texture out;
@@ -2086,18 +2188,33 @@ void DeviceUpdateDescriptorImages( Rhi_Device& aDevice, const DescriptorImageWri
                 continue;
             }
         }
-        VkImageView view  = VK_NULL_HANDLE;
-        auto        texIt = impl->myTextures.find( w.myTexture.myId );
+        VkImageView     view             = VK_NULL_HANDLE;
+        Rhi_ImageLayout currentLayout    = Rhi_ImageLayout::Undefined;
+        Rhi_ImageLayout descriptorLayout = w.myLayout;
+        auto            texIt            = impl->myTextures.find( w.myTexture.myId );
         if ( texIt != impl->myTextures.end() ) {
-            view = texIt->second.myView;
+            view          = texIt->second.myView;
+            currentLayout = GetTrackedImageLayout( impl, texIt->second );
         }
         else if ( w.myTexture ) {
             LogUnknownIdOnce( "Rhi_Texture", w.myTexture.myId );
             continue;
         }
+        if ( descriptorLayout == Rhi_ImageLayout::Auto ) {
+            descriptorLayout = currentLayout;
+            if ( descriptorLayout == Rhi_ImageLayout::Undefined ) {
+                WarnDescriptorImageLayoutOnce( w.myTexture.myId, w.myBinding, w.myLayout, currentLayout, "auto-layout-without-tracked-state" );
+            }
+        }
+        if ( w.myType == Rhi_DescriptorType::StorageImage && descriptorLayout != Rhi_ImageLayout::General ) {
+            WarnDescriptorImageLayoutOnce( w.myTexture.myId, w.myBinding, descriptorLayout, currentLayout, "storage-image-not-general" );
+        }
+        else if ( IsSampledDescriptor( w.myType ) && currentLayout != Rhi_ImageLayout::Undefined && descriptorLayout != currentLayout ) {
+            WarnDescriptorImageLayoutOnce( w.myTexture.myId, w.myBinding, descriptorLayout, currentLayout, "sampled-layout-mismatch" );
+        }
         imageInfos[ outCount ].sampler     = sampler;
         imageInfos[ outCount ].imageView   = view;
-        imageInfos[ outCount ].imageLayout = ToVkLayout( w.myLayout );
+        imageInfos[ outCount ].imageLayout = ToVkLayout( descriptorLayout );
 
         writes[ outCount ]                 = {};
         writes[ outCount ].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -2347,6 +2464,7 @@ Rhi_Texture TextureAdopt( const Rhi_Device& aDevice, VkImage aImage, VkImageView
     record.myCurrentLayout      = Rhi_ImageLayout::Undefined;
     record.myOwned              = false;
     record.myOwnsView           = false;
+    TrackImageLayout( impl, aImage, record.myCurrentLayout );
     const uint64_t id           = impl->myNextResourceId++;
     impl->myTextures[ id ]      = record;
     MarkNonOwned( impl, id );
@@ -2439,7 +2557,7 @@ VkImageLayout TextureGetVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTextur
         LogUnknownIdOnce( "Rhi_Texture", aTexture.myId );
         return VK_IMAGE_LAYOUT_UNDEFINED;
     }
-    return ToVkLayout( it->second.myCurrentLayout );
+    return ToVkLayout( GetTrackedImageLayout( impl, it->second ) );
 }
 
 void TextureNoteVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture, VkImageLayout aLayout ) {
@@ -2452,7 +2570,7 @@ void TextureNoteVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture, VkIma
         LogUnknownIdOnce( "Rhi_Texture", aTexture.myId );
         return;
     }
-    it->second.myCurrentLayout = FromVkLayout( aLayout );
+    SetTextureLayout( impl, it->second, FromVkLayout( aLayout ) );
 }
 
 VkSampler SamplerGetVk( const Rhi_Device& aDevice, Rhi_Sampler aSampler ) {

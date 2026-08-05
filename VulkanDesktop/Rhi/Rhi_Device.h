@@ -47,7 +47,8 @@ struct TextureDesc {
 [[nodiscard]] Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc );
 void                      DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture );
 
-// One-shot layout transition (uses transfer queue path on the wrapped device).
+// One-shot layout transition. Pass Rhi_ImageLayout::Auto for oldLayout to use backend-tracked state;
+// pass Undefined only when intentionally discarding prior contents.
 void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, Rhi_ImageLayout aOldLayout, Rhi_ImageLayout aNewLayout );
 
 // Staging upload for small 2D textures; leaves image in ShaderReadOnly.

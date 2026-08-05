@@ -77,6 +77,7 @@ enum class Rhi_ImageLayout : uint8_t {
     TransferSrc,
     TransferDst,
     Present,
+    Auto,
 };
 
 enum class Rhi_MemoryUsage : uint8_t { GpuOnly = 0, CpuToGpu, GpuToCpu };
