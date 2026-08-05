@@ -199,6 +199,7 @@
     <ClCompile Include="Gfx\PostEffect\Gfx_AoPass.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_ClusterBuildPass.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_DeferredLightingPass.cpp" />
+    <ClCompile Include="Gfx\Lighting\Gfx_GBufferPass.cpp" />
     <ClCompile Include="Gfx\Culling\Gfx_DepthPyramidPass.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_HybridDeferredPass.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_DdgiPass.cpp" />
@@ -386,6 +387,7 @@
     <ClInclude Include="Gfx\PostEffect\Gfx_AoPass.h" />
     <ClInclude Include="Gfx\Lighting\Gfx_ClusterBuildPass.h" />
     <ClInclude Include="Gfx\Lighting\Gfx_DeferredLightingPass.h" />
+    <ClInclude Include="Gfx\Lighting\Gfx_GBufferPass.h" />
     <ClInclude Include="Gfx\Culling\Gfx_DepthPyramidPass.h" />
     <ClInclude Include="Gfx\Lighting\Gfx_HybridDeferredPass.h" />
     <ClInclude Include="Gfx\Lighting\Gfx_DdgiPass.h" />

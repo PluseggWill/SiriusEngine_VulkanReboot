@@ -1,36 +1,30 @@
-// Module: Vk_GBufferPass — FG v1 (HybridDeferred preset).
-// Chain driven by Vk_FrameGraph: Shadow -> GBuffer -> Cluster -> HiZ/SSAO -> HDR hybrid -> Post.
-// G-buffer format: Docs/Archived/plans/s3-fg-s1-preset-gbuffer_Plan.md (not EngineArchitecture until locked).
+// Module: Vk_GBufferPass - HybridDeferred GBuffer shell over Gfx_GBufferPass.
 #include "Vk_GBufferPass.h"
 
 #include "../Gfx/Gfx_FrameDebugToggles.h"
-#include "../Gfx/Gfx_FramePacketValidation.h"
 #include "../Gfx/Gfx_RenderPipeline.h"
 #include "../Gfx/Lighting/Gfx_LightingMath.h"
-#include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
-#include "../Util/Util_VulkanResult.h"
 #include "Vk_AoPass.h"
 #include "Vk_ClusterBuildPass.h"
 #include "Vk_DeferredLightingPass.h"
 #include "Vk_DepthPyramidPass.h"
-#include "Vk_DescriptorPolicy.h"
 #include "Vk_FrameGraph.h"
 #include "Vk_FrameUniformUploader.h"
 #include "Vk_GfxPipelineCache.h"
-#include "Vk_Initializer.h"
-#include "Vk_Pipeline.h"
 #include "Vk_PostProcessPass.h"
 #include "Vk_Renderer.h"
+#include "Vk_RhiBackend.h"
 #include "Vk_ScenePasses.h"
 #include "Vk_ShadowAoSoftPass.h"
 #include "Vk_ShadowMapPass.h"
 
-#include "Vk_VertexLayout.h"
-
-#include <array>
+#include <fstream>
 #include <glm/glm.hpp>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -38,267 +32,134 @@ constexpr const char* kGBufferVertSpv         = "VulkanDesktop/Shader_Generated/
 constexpr const char* kGBufferFragSpv         = "VulkanDesktop/Shader_Generated/GBufferFrag.spv";
 constexpr const char* kGBufferFragBindlessSpv = "VulkanDesktop/Shader_Generated/GBufferFrag_Bindless.spv";
 
-constexpr VkFormat kAlbedoFormat          = VK_FORMAT_R8G8B8A8_UNORM;
-constexpr VkFormat kNormalRoughnessFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkFormat kWorldPositionFormat   = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkFormat kMotionVectorFormat    = VK_FORMAT_R16G16_SFLOAT;
-
-void DestroyPipelines( Vk_Renderer& aCore ) {
-    const VkDevice device = aCore.myRhi.myDeviceCtx.myDevice;
-    if ( device == VK_NULL_HANDLE ) {
-        return;
+std::vector< char > LoadSpirvBytes( const std::string& aPath ) {
+    std::ifstream file( aPath, std::ios::ate | std::ios::binary );
+    if ( !file.is_open() ) {
+        throw std::runtime_error( "Vk_GBufferPass: failed to open shader " + aPath );
     }
-    if ( aCore.myGBufferState.myGBufferPipeline != VK_NULL_HANDLE ) {
-        vkDestroyPipeline( device, aCore.myGBufferState.myGBufferPipeline, nullptr );
-        aCore.myGBufferState.myGBufferPipeline = VK_NULL_HANDLE;
-    }
-    if ( aCore.myGBufferState.myGBufferPipelineBindless != VK_NULL_HANDLE ) {
-        vkDestroyPipeline( device, aCore.myGBufferState.myGBufferPipelineBindless, nullptr );
-        aCore.myGBufferState.myGBufferPipelineBindless = VK_NULL_HANDLE;
-    }
+    const size_t        fileSize = static_cast< size_t >( file.tellg() );
+    std::vector< char > buffer( fileSize );
+    file.seekg( 0 );
+    file.read( buffer.data(), static_cast< std::streamsize >( fileSize ) );
+    return buffer;
 }
 
-VkPipeline BuildGBufferPipeline( Vk_Renderer& aCore, VkRenderPass aRenderPass, VkPipelineLayout aLayout, const std::string& aVertPath, const std::string& aFragPath ) {
-    VkShaderModule vertModule = aCore.CreateShaderModule( aVertPath );
-    VkShaderModule fragModule = aCore.CreateShaderModule( aFragPath );
-
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo      = VkInit::Pipeline_VertexInputStateCreateInfo();
-    auto                                 bindingDescription   = Vk_GetGfxVertexBindingDescription();
-    auto                                 attributeDescription = Vk_GetGfxVertexAttributeDescriptions();
-    vertexInputInfo.vertexBindingDescriptionCount             = 1;
-    vertexInputInfo.pVertexBindingDescriptions                = &bindingDescription;
-    vertexInputInfo.vertexAttributeDescriptionCount           = static_cast< uint32_t >( attributeDescription.size() );
-    vertexInputInfo.pVertexAttributeDescriptions              = attributeDescription.data();
-
-    Vk_PipelineBuilder pipelineBuilder;
-    pipelineBuilder.myShaderStages.push_back( VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_VERTEX_BIT, vertModule, "main" ) );
-    pipelineBuilder.myShaderStages.push_back( VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_FRAGMENT_BIT, fragModule, "main" ) );
-    pipelineBuilder.myVertexInputInfo = vertexInputInfo;
-    pipelineBuilder.myInputAssembly   = VkInit::Pipeline_InputAssemblyCreateInfo( VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST );
-    pipelineBuilder.myViewport        = VkInit::ViewportCreateInfo( aCore.mySwapchainCtx.mySwapChainExtent );
-    pipelineBuilder.myScissor.offset  = { 0, 0 };
-    pipelineBuilder.myScissor.extent  = aCore.mySwapchainCtx.mySwapChainExtent;
-    pipelineBuilder.myRasterizer      = VkInit::Pipeline_RasterizationCreateInfo( VK_POLYGON_MODE_FILL );
-    pipelineBuilder.myMultisampling   = VkInit::Pipeline_MultisampleCreateInfo( VK_SAMPLE_COUNT_1_BIT );
-    pipelineBuilder.myDepthStencil    = VkInit::Pipeline_DepthStencilCreateInfo();
-    pipelineBuilder.myPipelineLayout  = aLayout;
-    pipelineBuilder.SetDefaultDynamicStates();
-
-    std::vector< VkPipelineColorBlendAttachmentState > blendAttachments = {
-        VkInit::Pipeline_ColorBlendAttachment( VK_FALSE ),
-        VkInit::Pipeline_ColorBlendAttachment( VK_FALSE ),
-        VkInit::Pipeline_ColorBlendAttachment( VK_FALSE ),
-        VkInit::Pipeline_ColorBlendAttachment( VK_FALSE ),
-    };
-    VkPipelineColorBlendStateCreateInfo colorBlending = VkInit::Pipeline_ColorBlendCreateInfo( blendAttachments );
-
-    VkPipelineViewportStateCreateInfo viewportState{};
-    viewportState.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewportState.viewportCount = 1;
-    viewportState.pViewports    = &pipelineBuilder.myViewport;
-    viewportState.scissorCount  = 1;
-    viewportState.pScissors     = &pipelineBuilder.myScissor;
-
-    VkGraphicsPipelineCreateInfo pipelineInfo{};
-    pipelineInfo.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    pipelineInfo.stageCount          = static_cast< uint32_t >( pipelineBuilder.myShaderStages.size() );
-    pipelineInfo.pStages             = pipelineBuilder.myShaderStages.data();
-    pipelineInfo.pVertexInputState   = &pipelineBuilder.myVertexInputInfo;
-    pipelineInfo.pInputAssemblyState = &pipelineBuilder.myInputAssembly;
-    pipelineInfo.pViewportState      = &viewportState;
-    pipelineInfo.pRasterizationState = &pipelineBuilder.myRasterizer;
-    pipelineInfo.pMultisampleState   = &pipelineBuilder.myMultisampling;
-    pipelineInfo.pDepthStencilState  = &pipelineBuilder.myDepthStencil;
-    pipelineInfo.pColorBlendState    = &colorBlending;
-    pipelineInfo.pDynamicState       = &pipelineBuilder.myDynamicState;
-    pipelineInfo.layout              = aLayout;
-    pipelineInfo.renderPass          = aRenderPass;
-    pipelineInfo.subpass             = 0;
-
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    UtilVulkanResult::ThrowOnFailure(
-        vkCreateGraphicsPipelines( aCore.myRhi.myDeviceCtx.myDevice, aCore.myRhi.myDeviceCtx.myPipelineCache, 1, &pipelineInfo, nullptr, &pipeline ),
-        "vkCreateGraphicsPipelines GBuffer" );
-    UtilLogger::Info( "PIPELINE", "GBuffer pipeline created." );
-
-    vkDestroyShaderModule( aCore.myRhi.myDeviceCtx.myDevice, vertModule, nullptr );
-    vkDestroyShaderModule( aCore.myRhi.myDeviceCtx.myDevice, fragModule, nullptr );
-    return pipeline;
-}
-
-void CreateGBufferRenderPass( Vk_Renderer& aCore ) {
-    VkAttachmentDescription albedo{};
-    albedo.format         = kAlbedoFormat;
-    albedo.samples        = VK_SAMPLE_COUNT_1_BIT;
-    albedo.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    albedo.storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
-    albedo.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    albedo.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    albedo.initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
-    albedo.finalLayout    = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkAttachmentDescription normalRoughness = albedo;
-    normalRoughness.format                  = kNormalRoughnessFormat;
-
-    VkAttachmentDescription worldPosition = albedo;
-    worldPosition.format                  = kWorldPositionFormat;
-    VkAttachmentDescription motionVector  = albedo;
-    motionVector.format                   = kMotionVectorFormat;
-
-    VkAttachmentDescription depth{};
-    depth.format         = aCore.FindDepthFormat();
-    depth.samples        = VK_SAMPLE_COUNT_1_BIT;
-    depth.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depth.storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
-    depth.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depth.initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
-    depth.finalLayout    = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-
-    std::array< VkAttachmentReference, 4 > colorRefs{};
-    colorRefs[ 0 ].attachment = 0;
-    colorRefs[ 0 ].layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorRefs[ 1 ].attachment = 1;
-    colorRefs[ 1 ].layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorRefs[ 2 ].attachment = 2;
-    colorRefs[ 2 ].layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorRefs[ 3 ].attachment = 3;
-    colorRefs[ 3 ].layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-    VkAttachmentReference depthRef{};
-    depthRef.attachment = 4;
-    depthRef.layout     = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-
-    VkSubpassDescription subpass{};
-    subpass.pipelineBindPoint       = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount    = static_cast< uint32_t >( colorRefs.size() );
-    subpass.pColorAttachments       = colorRefs.data();
-    subpass.pDepthStencilAttachment = &depthRef;
-
-    VkSubpassDependency dependency{};
-    dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
-    dependency.dstSubpass    = 0;
-    dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.srcAccessMask = 0;
-    dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-
-    std::array< VkAttachmentDescription, 5 > attachments = { albedo, normalRoughness, worldPosition, motionVector, depth };
-
-    VkRenderPassCreateInfo renderPassInfo{};
-    renderPassInfo.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    renderPassInfo.attachmentCount = static_cast< uint32_t >( attachments.size() );
-    renderPassInfo.pAttachments    = attachments.data();
-    renderPassInfo.subpassCount    = 1;
-    renderPassInfo.pSubpasses      = &subpass;
-    renderPassInfo.dependencyCount = 1;
-    renderPassInfo.pDependencies   = &dependency;
-
-    UtilVulkanResult::ThrowOnFailure( vkCreateRenderPass( aCore.myRhi.myDeviceCtx.myDevice, &renderPassInfo, nullptr, &aCore.myGBufferState.myRenderPass ),
-                                      "vkCreateRenderPass GBuffer" );
-
-    const VkDevice     device     = aCore.myRhi.myDeviceCtx.myDevice;
-    const VkRenderPass renderPass = aCore.myGBufferState.myRenderPass;
-    aCore.myGBufferState.myDeletionQueue.pushFunction( [ device, renderPass ]() { vkDestroyRenderPass( device, renderPass, nullptr ); } );
-}
-
-void CreateGBufferImages( Vk_Renderer& aCore ) {
-    const VkExtent2D extent      = aCore.mySwapchainCtx.mySwapChainExtent;
-    const VkFormat   depthFormat = aCore.FindDepthFormat();
-
-    auto createColorTarget = [ & ]( Vk_TextureResource& aTexture, VkFormat aFormat ) {
-        aCore.CreateImage( extent, aFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1,
-                           VK_SAMPLE_COUNT_1_BIT, aTexture.AllocImage() );
-        aTexture.ImageView() = aCore.CreateImageView( aTexture.Image(), aFormat, VK_IMAGE_ASPECT_COLOR_BIT );
-
-        const VkDevice      device    = aCore.myRhi.myDeviceCtx.myDevice;
-        const VmaAllocator  allocator = aCore.myRhi.myDeviceCtx.myAllocator;
-        const VkImageView   view      = aTexture.ImageView();
-        const VkImage       image     = aTexture.Image();
-        const VmaAllocation alloc     = aTexture.Allocation();
-        aCore.myGBufferState.myDeletionQueue.pushFunction( [ device, allocator, view, image, alloc ]() {
-            vkDestroyImageView( device, view, nullptr );
-            vmaDestroyImage( allocator, image, alloc );
-        } );
-    };
-
-    createColorTarget( aCore.myGBufferState.myAlbedo, kAlbedoFormat );
-    createColorTarget( aCore.myGBufferState.myNormalRoughness, kNormalRoughnessFormat );
-    createColorTarget( aCore.myGBufferState.myWorldPosition, kWorldPositionFormat );
-    createColorTarget( aCore.myGBufferState.myMotionVector, kMotionVectorFormat );
-
-    aCore.CreateImage( extent, depthFormat, VK_IMAGE_TILING_OPTIMAL,
-                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1,
-                       VK_SAMPLE_COUNT_1_BIT, aCore.myGBufferState.myDepth.AllocImage() );
-    aCore.myGBufferState.myDepth.ImageView() = aCore.CreateImageView( aCore.myGBufferState.myDepth.Image(), depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT );
-    aCore.myGBufferState.myDepthLayout       = VK_IMAGE_LAYOUT_UNDEFINED;
-
-    {
-        const VkDevice      device    = aCore.myRhi.myDeviceCtx.myDevice;
-        const VmaAllocator  allocator = aCore.myRhi.myDeviceCtx.myAllocator;
-        const VkImageView   view      = aCore.myGBufferState.myDepth.ImageView();
-        const VkImage       image     = aCore.myGBufferState.myDepth.Image();
-        const VmaAllocation alloc     = aCore.myGBufferState.myDepth.Allocation();
-        aCore.myGBufferState.myDeletionQueue.pushFunction( [ device, allocator, view, image, alloc ]() {
-            vkDestroyImageView( device, view, nullptr );
-            vmaDestroyImage( allocator, image, alloc );
-        } );
+Rhi_Format ToRhiDepthFormat( VkFormat aFormat ) {
+    switch ( aFormat ) {
+    case VK_FORMAT_D32_SFLOAT:
+        return Rhi_Format::D32_Sfloat;
+    case VK_FORMAT_D32_SFLOAT_S8_UINT:
+        return Rhi_Format::D32_Sfloat_S8_Uint;
+    case VK_FORMAT_D24_UNORM_S8_UINT:
+        return Rhi_Format::D24_Unorm_S8_Uint;
+    default:
+        return Rhi_Format::Undefined;
     }
 }
 
-void CreateGBufferFramebuffer( Vk_Renderer& aCore ) {
-    std::array< VkImageView, 5 > attachments = { aCore.myGBufferState.myAlbedo.ImageView(), aCore.myGBufferState.myNormalRoughness.ImageView(),
-                                                 aCore.myGBufferState.myWorldPosition.ImageView(), aCore.myGBufferState.myMotionVector.ImageView(),
-                                                 aCore.myGBufferState.myDepth.ImageView() };
+void ClearNativeMirrors( Vk_GBufferState& aState ) {
+    aState.myAlbedo                  = {};
+    aState.myNormalRoughness         = {};
+    aState.myWorldPosition           = {};
+    aState.myMotionVector            = {};
+    aState.myDepth                   = {};
+    aState.myDepthLayout             = VK_IMAGE_LAYOUT_UNDEFINED;
+    aState.myRenderPass              = VK_NULL_HANDLE;
+    aState.myFramebuffer             = VK_NULL_HANDLE;
+    aState.myGBufferPipeline         = VK_NULL_HANDLE;
+    aState.myGBufferPipelineBindless = VK_NULL_HANDLE;
+}
 
-    VkFramebufferCreateInfo framebufferInfo{};
-    framebufferInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    framebufferInfo.renderPass      = aCore.myGBufferState.myRenderPass;
-    framebufferInfo.attachmentCount = static_cast< uint32_t >( attachments.size() );
-    framebufferInfo.pAttachments    = attachments.data();
-    framebufferInfo.width           = aCore.mySwapchainCtx.mySwapChainExtent.width;
-    framebufferInfo.height          = aCore.mySwapchainCtx.mySwapChainExtent.height;
-    framebufferInfo.layers          = 1;
+void SyncTextureMirror( const Rhi_Device& aDevice, Rhi_Texture aTexture, Vk_TextureResource& aOut ) {
+    aOut.Image()      = RhiVulkan::TextureGetVkImage( aDevice, aTexture );
+    aOut.ImageView()  = RhiVulkan::TextureGetVkView( aDevice, aTexture );
+    aOut.Allocation() = VK_NULL_HANDLE;
+}
 
-    UtilVulkanResult::ThrowOnFailure( vkCreateFramebuffer( aCore.myRhi.myDeviceCtx.myDevice, &framebufferInfo, nullptr, &aCore.myGBufferState.myFramebuffer ),
-                                      "vkCreateFramebuffer GBuffer" );
-
-    const VkDevice      device      = aCore.myRhi.myDeviceCtx.myDevice;
-    const VkFramebuffer framebuffer = aCore.myGBufferState.myFramebuffer;
-    aCore.myGBufferState.myDeletionQueue.pushFunction( [ device, framebuffer ]() { vkDestroyFramebuffer( device, framebuffer, nullptr ); } );
+void SyncNativeMirrors( Vk_Renderer& aCore ) {
+    Vk_GBufferState& state = aCore.myGBufferState;
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myAlbedo, state.myAlbedo );
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myNormalRoughness, state.myNormalRoughness );
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myWorldPosition, state.myWorldPosition );
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myMotionVector, state.myMotionVector );
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myDepth, state.myDepth );
+    state.myDepthLayout             = VK_IMAGE_LAYOUT_UNDEFINED;
+    state.myRenderPass              = RhiVulkan::RenderPassGetVk( aCore.myGfxRhiDevice, state.myGfx.myRenderPass );
+    state.myFramebuffer             = RhiVulkan::FramebufferGetVk( aCore.myGfxRhiDevice, state.myGfx.myFramebuffer );
+    state.myGBufferPipeline         = RhiVulkan::PipelineGetVk( aCore.myGfxRhiDevice, state.myGfx.myPipeline );
+    state.myGBufferPipelineBindless = RhiVulkan::PipelineGetVk( aCore.myGfxRhiDevice, state.myGfx.myBindlessPipeline );
 }
 
 void RebuildGBufferPipelines( Vk_Renderer& aCore ) {
-    if ( aCore.myGBufferState.myRenderPass == VK_NULL_HANDLE || aCore.mySceneGpuCtx.myPipelineLayout == VK_NULL_HANDLE ) {
+    if ( !aCore.myGfxRhiDevice || !aCore.myGBufferState.myGfx.myResourcesReady || aCore.mySceneGpuCtx.myPipelineLayout == VK_NULL_HANDLE ) {
         return;
     }
 
-    DestroyPipelines( aCore );
+    const std::string         vertPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kGBufferVertSpv );
+    const std::string         fragPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kGBufferFragSpv );
+    const std::vector< char > vertSpv  = LoadSpirvBytes( vertPath );
+    const std::vector< char > fragSpv  = LoadSpirvBytes( fragPath );
 
-    const std::string vertPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kGBufferVertSpv );
-    const std::string fragPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kGBufferFragSpv );
-
-    aCore.myGBufferState.myGBufferPipeline = BuildGBufferPipeline( aCore, aCore.myGBufferState.myRenderPass, aCore.mySceneGpuCtx.myPipelineLayout, vertPath, fragPath );
-
+    Rhi_PipelineLayout  batchLayout = RhiVulkan::PipelineLayoutAdopt( aCore.myGfxRhiDevice, aCore.mySceneGpuCtx.myPipelineLayout );
+    Rhi_PipelineLayout  bindlessLayout{};
+    std::vector< char > bindlessFragSpv;
     if ( aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless && aCore.mySceneGpuCtx.myBindlessPipelineLayout != VK_NULL_HANDLE ) {
+        bindlessLayout                     = RhiVulkan::PipelineLayoutAdopt( aCore.myGfxRhiDevice, aCore.mySceneGpuCtx.myBindlessPipelineLayout );
         const std::string bindlessFragPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kGBufferFragBindlessSpv );
-        aCore.myGBufferState.myGBufferPipelineBindless =
-            BuildGBufferPipeline( aCore, aCore.myGBufferState.myRenderPass, aCore.mySceneGpuCtx.myBindlessPipelineLayout, vertPath, bindlessFragPath );
+        bindlessFragSpv                    = LoadSpirvBytes( bindlessFragPath );
     }
+
+    Gfx_GBufferPass::PipelineInitDesc desc{};
+    desc.myBatchLayout       = batchLayout;
+    desc.myBindlessLayout    = bindlessLayout;
+    desc.myVertSpirv         = vertSpv.data();
+    desc.myVertSpirvBytes    = vertSpv.size();
+    desc.myFragSpirv         = fragSpv.data();
+    desc.myFragSpirvBytes    = fragSpv.size();
+    desc.myBindlessFragSpirv = bindlessFragSpv.empty() ? nullptr : bindlessFragSpv.data();
+    desc.myBindlessFragBytes = bindlessFragSpv.size();
+    desc.myCreateBindless    = static_cast< bool >( bindlessLayout );
+
+    if ( !Gfx_GBufferPass::RecreatePipelines( aCore.myGfxRhiDevice, desc, aCore.myGBufferState.myGfx ) ) {
+        if ( batchLayout ) {
+            Rhi::DeviceDestroyPipelineLayout( aCore.myGfxRhiDevice, batchLayout );
+        }
+        if ( bindlessLayout ) {
+            Rhi::DeviceDestroyPipelineLayout( aCore.myGfxRhiDevice, bindlessLayout );
+        }
+        throw std::runtime_error( "Vk_GBufferPass: Gfx RecreatePipelines failed" );
+    }
+
+    if ( batchLayout ) {
+        Rhi::DeviceDestroyPipelineLayout( aCore.myGfxRhiDevice, batchLayout );
+    }
+    if ( bindlessLayout ) {
+        Rhi::DeviceDestroyPipelineLayout( aCore.myGfxRhiDevice, bindlessLayout );
+    }
+
+    SyncNativeMirrors( aCore );
+    UtilLogger::Info( "PIPELINE", "GBuffer pipelines created (Gfx)." );
 }
 
 void RebuildResources( Vk_Renderer& aCore ) {
-    if ( aCore.myRhi.myDeviceCtx.myDevice == VK_NULL_HANDLE || aCore.mySwapchainCtx.mySwapChainExtent.width == 0 ) {
+    if ( !aCore.myGfxRhiDevice || aCore.mySwapchainCtx.mySwapChainExtent.width == 0 ) {
         return;
     }
 
-    DestroyPipelines( aCore );
-    aCore.myGBufferState.myDeletionQueue.flush();
+    const Rhi_Format depthFormat = ToRhiDepthFormat( aCore.FindDepthFormat() );
+    if ( depthFormat == Rhi_Format::Undefined ) {
+        throw std::runtime_error( "Vk_GBufferPass: unsupported depth format" );
+    }
 
-    CreateGBufferRenderPass( aCore );
-    CreateGBufferImages( aCore );
-    CreateGBufferFramebuffer( aCore );
+    Gfx_GBufferPass::ResourcesInitDesc desc{};
+    desc.myWidth       = aCore.mySwapchainCtx.mySwapChainExtent.width;
+    desc.myHeight      = aCore.mySwapchainCtx.mySwapChainExtent.height;
+    desc.myDepthFormat = depthFormat;
+    if ( !Gfx_GBufferPass::CreateOrRecreateResources( aCore.myGfxRhiDevice, desc, aCore.myGBufferState.myGfx ) ) {
+        throw std::runtime_error( "Vk_GBufferPass: Gfx CreateOrRecreateResources failed" );
+    }
 
+    SyncNativeMirrors( aCore );
     RebuildGBufferPipelines( aCore );
 }
 
@@ -317,16 +178,15 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
-    DestroyPipelines( aCore );
-    aCore.myGBufferState.myDeletionQueue.flush();
-    aCore.myGBufferState.myFramebuffer = VK_NULL_HANDLE;
-    aCore.myGBufferState.myRenderPass  = VK_NULL_HANDLE;
-    aCore.myGBufferState.myDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if ( aCore.myGfxRhiDevice ) {
+        Gfx_GBufferPass::Destroy( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx );
+    }
+    ClearNativeMirrors( aCore.myGBufferState );
     aCore.myGBufferState.myInitialized = false;
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    // ForwardLit never calls Init — skip swapchain resize work when hybrid path is inactive.
+    // ForwardLit never calls Init; skip swapchain resize work when hybrid path is inactive.
     if ( !aCore.myGBufferState.myInitialized ) {
         return;
     }
@@ -351,7 +211,7 @@ void Init( Vk_Renderer& aCore ) {
     if ( aCore.myGBufferState.myInitialized ) {
         return;
     }
-    UtilLogger::Info( "FG", "Vk_GBufferPass::Init." );
+    UtilLogger::Info( "FG", "Vk_GBufferPass::Init (Gfx create)." );
     RebuildResources( aCore );
     aCore.myGBufferState.myInitialized = true;
 }
@@ -397,7 +257,7 @@ void RecordFrame( Vk_Renderer& aCore, const Gfx_FrameDebugToggles& aToggles, VkC
     const bool                   gpuCullRecord    = aToggles.myGpuCullEnabled && !legacyDirectDraw;
 
     if ( aViewCount > 0 && packet != nullptr && gpuCullRecord && !sGpuIndirectPathLoggedOnce ) {
-        UtilLogger::Info( "RENDER", "Scene record using GPU-filled slot indirect (EntityCull.comp → myGpuCullIndirectBuffer)." );
+        UtilLogger::Info( "RENDER", "Scene record using GPU-filled slot indirect (EntityCull.comp -> myGpuCullIndirectBuffer)." );
         sGpuIndirectPathLoggedOnce = true;
     }
 

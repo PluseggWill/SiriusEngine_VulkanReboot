@@ -1,7 +1,7 @@
 # Progress — render-foundation-hardening
 
 **Epic plan:** [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) (design reference; task details there)
-**State:** WIP — Track A, FND-B1/B2, and FND-C1/C2 closed; next: FND-C3 (GBuffer resources → Gfx)
+**State:** WIP — Track A, FND-B1/B2, and FND-C1–C3 closed; next: FND-D1 (layout tracker unification)
 
 ---
 
@@ -136,9 +136,31 @@ Deleted (all grep-verified zero references beforehand):
 
 **Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`) · `FORCE_MATERIAL_BATCH=1 Verify-Smoke.ps1 -SkipGpuCull -SmokeFrames 60 -SmokeSeconds 3` ✅.
 
+### FND-C3 — GBuffer resources/pipelines → Gfx ✅ (2026-08-05)
+
+**Gfx pass (`Gfx/Lighting/Gfx_GBufferPass.*`):**
+
+- Added Rhi-owned GBuffer textures, render pass, framebuffer, batch pipeline, and bindless pipeline.
+- GBuffer MRT attachment formats and clear/final layouts now live in Gfx/Rhi; standard vertex input uses `Gfx_MakeStandardVertexInputDesc()` from FND-B2.
+- Recreate destroys/rebuilds Rhi resources and pipelines through `Gfx_GBufferPass::CreateOrRecreateResources` / `RecreatePipelines` / `Destroy`.
+
+**Vk shell (`RenderCore/Vk_GBufferPass.*`):**
+
+- Removed native `vkCreateRenderPass`, `vkCreateFramebuffer`, `vkCreateGraphicsPipelines`, image creation, image-view creation, and VMA-owned GBuffer attachment teardown from `Vk_GBufferPass.cpp`.
+- Shell now loads SPIR-V, temporarily adopts scene pipeline layouts for Rhi pipeline creation, and syncs native read-only mirrors via `RhiVulkan::TextureGetVk*`, `RenderPassGetVk`, `FramebufferGetVk`, and `PipelineGetVk` for existing barrier/descriptor shells.
+- `Vk_GBufferState` embeds `Gfx_GBufferPass::PassState`; legacy native fields are mirrors only until D1 and adjacent descriptor shells are simplified.
+
+**Acceptance:**
+
+- `rg "vkCreate|vmaDestroy|CreateImage\\(|CreateImageView|Vk_Pipeline|VkInit|Vk_VertexLayout" VulkanDesktop/RenderCore/Vk_GBufferPass.cpp` ✅ zero hits.
+- `Gfx_GBufferPass.*` has no Vulkan API/type dependency.
+- Resize cascade entry points still route through existing shell orchestration.
+
+**Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`) · `FORCE_MATERIAL_BATCH=1 Verify-Smoke.ps1 -SkipGpuCull -SmokeFrames 60 -SmokeSeconds 3` ✅.
+
 ---
 
 ## Next (per epic kickoff order)
 
-1. **FND-C3** GBuffer resources/pipelines to Gfx (B2/C2 prerequisites closed).
-2. FND-D1 layout tracker unification after C3 reduces native issuers.
+1. **FND-D1** layout tracker unification after C3 reduced native issuers.
+2. Track E hygiene items interleaved as smaller follow-ups.

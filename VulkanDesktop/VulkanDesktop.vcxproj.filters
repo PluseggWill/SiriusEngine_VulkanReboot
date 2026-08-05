@@ -199,6 +199,9 @@
     <ClCompile Include="Gfx\Lighting\Gfx_DeferredLightingPass.cpp">
       <Filter>Gfx\Lighting</Filter>
     </ClCompile>
+    <ClCompile Include="Gfx\Lighting\Gfx_GBufferPass.cpp">
+      <Filter>Gfx\Lighting</Filter>
+    </ClCompile>
     <ClCompile Include="Gfx\PostEffect\Gfx_PostProcessPass.cpp">
       <Filter>Gfx\PostEffect</Filter>
     </ClCompile>
@@ -575,6 +578,9 @@
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_ViewPacketBuild.h">
       <Filter>Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Gfx\Lighting\Gfx_GBufferPass.h">
+      <Filter>Gfx\Lighting</Filter>
     </ClInclude>
     <ClInclude Include="App\SceneCpuLoad.h">
       <Filter>App</Filter>

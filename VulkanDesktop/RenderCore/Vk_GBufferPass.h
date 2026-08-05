@@ -6,6 +6,7 @@
 #include "../Gfx/Gfx_FrameDebugToggles.h"
 #include "../Gfx/Gfx_RenderPacket.h"
 #include "../Gfx/Gfx_RenderView.h"
+#include "../Gfx/Lighting/Gfx_GBufferPass.h"
 #include "Vk_DataStruct.h"
 #include "Vk_Types.h"
 
@@ -16,11 +17,12 @@ struct Gfx_FrameDebugToggles;
 
 // Offscreen G-buffer pass state (extent-sized; recreated on swapchain resize when hybrid active).
 struct Vk_GBufferState {
-    Vk_TextureResource myAlbedo;
-    Vk_TextureResource myNormalRoughness;
-    Vk_TextureResource myWorldPosition;
-    Vk_TextureResource myMotionVector;
-    Vk_TextureResource myDepth;
+    Gfx_GBufferPass::PassState myGfx{};
+    Vk_TextureResource         myAlbedo;
+    Vk_TextureResource         myNormalRoughness;
+    Vk_TextureResource         myWorldPosition;
+    Vk_TextureResource         myMotionVector;
+    Vk_TextureResource         myDepth;
     // Tracked for FG depth barriers (DepthPyramid / SSR / copy); finalLayout after GBuffer RP is attachment.
     VkImageLayout    myDepthLayout             = VK_IMAGE_LAYOUT_UNDEFINED;
     VkRenderPass     myRenderPass              = VK_NULL_HANDLE;
