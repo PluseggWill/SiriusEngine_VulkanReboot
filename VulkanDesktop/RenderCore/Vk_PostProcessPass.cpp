@@ -1,8 +1,6 @@
 // Module: Vk_PostProcessPass — HDR hybrid resolve target + tonemap/bloom to swapchain.
 #include "Vk_PostProcessPass.h"
 
-#include "Vk_PostProcessPassInternal.h"
-
 #include "../Gfx/PostEffect/Gfx_PostProcessPass.h"
 #include "../Gfx/PostEffect/Gfx_PostSettings.h"
 #include "../Util/Util_EngineConfig.h"
@@ -23,6 +21,14 @@
 #include <vector>
 
 namespace {
+
+Rhi_ImageLayout TextureLayout( Vk_Renderer& aCore, Rhi_Texture aTexture ) {
+    return Vk_FrameCmd::ImageLayoutFromVk( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aTexture ) );
+}
+
+void NoteTextureLayout( Vk_Renderer& aCore, Rhi_Texture aTexture, Rhi_ImageLayout aLayout ) {
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aTexture, Vk_FrameCmd::ImageLayoutToVk( aLayout ) );
+}
 
 constexpr char kTonemapVertSpv[]    = "VulkanDesktop/Shader_Generated/TonemapVert.spv";
 constexpr char kTonemapFragSpv[]    = "VulkanDesktop/Shader_Generated/TonemapFrag.spv";
@@ -292,8 +298,6 @@ void RebuildResources( Vk_Renderer& aCore ) {
     // Extent-scoped only (RP/FB). Sampler + compute/tonemap layouts live for pass lifetime — never destroy them here.
     DestroyHybridResolveRhi( aCore );
     aCore.myPostProcessState.myDeletionQueue.flush();
-    Vk_PostProcessPassDetail::ResetImageLayouts();
-
     Vk_PostProcessState& state         = aCore.myPostProcessState;
     state.myGfx.myTaaHistoryReady      = false;
     state.myGfx.myTaaHistoryWriteIndex = 0u;
@@ -342,9 +346,9 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     gpu.myBloomPing         = gfx.myBloomPing;
     gpu.myBloomPong         = gfx.myBloomPong;
 
-    Rhi_ImageLayout sceneLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gSceneColorLayout );
-    Rhi_ImageLayout pingLayout  = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gBloomPingLayout );
-    Rhi_ImageLayout pongLayout  = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gBloomPongLayout );
+    Rhi_ImageLayout sceneLayout = TextureLayout( aCore, gfx.mySceneColor );
+    Rhi_ImageLayout pingLayout  = TextureLayout( aCore, gfx.myBloomPing );
+    Rhi_ImageLayout pongLayout  = TextureLayout( aCore, gfx.myBloomPong );
 
     Gfx_PostProcessPass::BloomInput input{};
     input.myWidth       = bloomExtent.width;
@@ -356,9 +360,9 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
 
     Gfx_PostProcessPass::RecordBloom( aCmd, gpu, input );
 
-    Vk_PostProcessPassDetail::gSceneColorLayout = Vk_FrameCmd::ImageLayoutToVk( sceneLayout );
-    Vk_PostProcessPassDetail::gBloomPingLayout  = Vk_FrameCmd::ImageLayoutToVk( pingLayout );
-    Vk_PostProcessPassDetail::gBloomPongLayout  = Vk_FrameCmd::ImageLayoutToVk( pongLayout );
+    NoteTextureLayout( aCore, gfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, gfx.myBloomPing, pingLayout );
+    NoteTextureLayout( aCore, gfx.myBloomPong, pongLayout );
 }
 
 void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameIndex ) {
@@ -389,10 +393,10 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
     gpu.myHistoryRead  = ( readIndex == 0u ) ? gfx.myTaaHistory0 : gfx.myTaaHistory1;
     gpu.myHistoryWrite = ( writeIndex == 0u ) ? gfx.myTaaHistory0 : gfx.myTaaHistory1;
 
-    Rhi_ImageLayout sceneLayout     = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gSceneColorLayout );
-    Rhi_ImageLayout resolvedLayout  = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gTaaResolvedLayout );
-    Rhi_ImageLayout histReadLayout  = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gTaaHistoryLayouts[ readIndex ] );
-    Rhi_ImageLayout histWriteLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gTaaHistoryLayouts[ writeIndex ] );
+    Rhi_ImageLayout sceneLayout     = TextureLayout( aCore, gfx.mySceneColor );
+    Rhi_ImageLayout resolvedLayout  = TextureLayout( aCore, gfx.myTaaResolved );
+    Rhi_ImageLayout histReadLayout  = TextureLayout( aCore, gpu.myHistoryRead );
+    Rhi_ImageLayout histWriteLayout = TextureLayout( aCore, gpu.myHistoryWrite );
 
     Gfx_PostProcessPass::TaaInput input{};
     input.myWidth              = extent.width;
@@ -408,12 +412,12 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
 
     Gfx_PostProcessPass::RecordTaa( aCmd, gpu, input );
 
-    Vk_PostProcessPassDetail::gSceneColorLayout                = Vk_FrameCmd::ImageLayoutToVk( sceneLayout );
-    Vk_PostProcessPassDetail::gTaaResolvedLayout               = Vk_FrameCmd::ImageLayoutToVk( resolvedLayout );
-    Vk_PostProcessPassDetail::gTaaHistoryLayouts[ readIndex ]  = Vk_FrameCmd::ImageLayoutToVk( histReadLayout );
-    Vk_PostProcessPassDetail::gTaaHistoryLayouts[ writeIndex ] = Vk_FrameCmd::ImageLayoutToVk( histWriteLayout );
-    gfx.myTaaHistoryWriteIndex                                 = 1u - gfx.myTaaHistoryWriteIndex;
-    gfx.myTaaHistoryReady                                      = true;
+    NoteTextureLayout( aCore, gfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, gfx.myTaaResolved, resolvedLayout );
+    NoteTextureLayout( aCore, gpu.myHistoryRead, histReadLayout );
+    NoteTextureLayout( aCore, gpu.myHistoryWrite, histWriteLayout );
+    gfx.myTaaHistoryWriteIndex = 1u - gfx.myTaaHistoryWriteIndex;
+    gfx.myTaaHistoryReady      = true;
 }
 
 }  // namespace
@@ -425,7 +429,7 @@ bool HasHybridResolve( const Vk_Renderer& aCore ) {
 }
 
 void MarkSceneColorShaderRead() {
-    Vk_PostProcessPassDetail::gSceneColorLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    // Kept for API stability; scene color layout is backend-tracked after D1.
 }
 
 void Destroy( Vk_Renderer& aCore ) {
@@ -443,7 +447,6 @@ void Destroy( Vk_Renderer& aCore ) {
         Gfx_PostProcessPass::Destroy( aCore.myGfxRhiDevice, state.myGfx );
     }
     state.myInitialized = false;
-    Vk_PostProcessPassDetail::ResetImageLayouts();
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
@@ -496,8 +499,8 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
     gpu.mySceneColor  = state.myGfx.mySceneColor;
     gpu.myBloomPing   = state.myGfx.myBloomPing;
 
-    Rhi_ImageLayout sceneLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gSceneColorLayout );
-    Rhi_ImageLayout pingLayout  = Vk_FrameCmd::ImageLayoutFromVk( Vk_PostProcessPassDetail::gBloomPingLayout );
+    Rhi_ImageLayout sceneLayout = TextureLayout( aCore, state.myGfx.mySceneColor );
+    Rhi_ImageLayout pingLayout  = TextureLayout( aCore, state.myGfx.myBloomPing );
 
     Gfx_PostProcessPass::TonemapInput input{};
     input.myWidth               = extent.width;
@@ -517,8 +520,8 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
     Rhi::DeviceDestroyRenderPass( aCore.myGfxRhiDevice, gpu.myRenderPass );
     Rhi::DeviceDestroyFramebuffer( aCore.myGfxRhiDevice, gpu.myFramebuffer );
 
-    Vk_PostProcessPassDetail::gSceneColorLayout = Vk_FrameCmd::ImageLayoutToVk( sceneLayout );
-    Vk_PostProcessPassDetail::gBloomPingLayout  = Vk_FrameCmd::ImageLayoutToVk( pingLayout );
+    NoteTextureLayout( aCore, state.myGfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, state.myGfx.myBloomPing, pingLayout );
 }
 
 }  // namespace Vk_PostProcessPass

@@ -1,6 +1,7 @@
 #include "Vk_FgBarrierCompiler.h"
 
 #include "Vk_Renderer.h"
+#include "Vk_RhiBackend.h"
 
 #include <array>
 
@@ -49,7 +50,7 @@ void CmdBarrierGBufferColorsForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer
 
 void CmdBarrierGBufferDepthForShaderRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
     constexpr VkImageLayout kReadLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-    VkImageLayout&          layout      = aCore.myGBufferState.myDepthLayout;
+    const VkImageLayout     layout      = RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx.myDepth );
 
     if ( layout == kReadLayout ) {
         return;  // e.g. SSR after DepthPyramid — avoid ATTACHMENT→READ_ONLY with wrong oldLayout
@@ -61,7 +62,7 @@ void CmdBarrierGBufferDepthForShaderRead( Vk_Renderer& aCore, VkCommandBuffer aC
 
     vkCmdPipelineBarrier( aCommandBuffer, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
                           nullptr, 0, nullptr, 1, &barrier );
-    layout = kReadLayout;
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx.myDepth, kReadLayout );
 }
 
 void CmdCopyGBufferDepthToSwapchain( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
@@ -70,7 +71,7 @@ void CmdCopyGBufferDepthToSwapchain( Vk_Renderer& aCore, VkCommandBuffer aComman
     const VkExtent2D extent   = aCore.mySwapchainCtx.mySwapChainExtent;
 
     constexpr VkImageLayout kDepthReadOnly = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-    VkImageLayout&          srcLayout      = aCore.myGBufferState.myDepthLayout;
+    VkImageLayout           srcLayout      = RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx.myDepth );
 
     // Ensure G-buffer depth is shader-readable before TRANSFER_SRC (DepthPyramid/SSR may have been skipped).
     if ( srcLayout != kDepthReadOnly ) {
@@ -81,7 +82,7 @@ void CmdCopyGBufferDepthToSwapchain( Vk_Renderer& aCore, VkCommandBuffer aComman
         DepthImageBarrier( srcImage, kDepthReadOnly, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT );
     vkCmdPipelineBarrier( aCommandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                           nullptr, 1, &srcToTransfer );
-    srcLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx.myDepth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL );
 
     VkImageMemoryBarrier dstToTransfer =
         DepthImageBarrier( dstImage, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -104,7 +105,7 @@ void CmdCopyGBufferDepthToSwapchain( Vk_Renderer& aCore, VkCommandBuffer aComman
     vkCmdPipelineBarrier( aCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
                           nullptr, static_cast< uint32_t >( toAttachment.size() ), toAttachment.data() );
-    srcLayout = kDepthReadOnly;
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myGBufferState.myGfx.myDepth, kDepthReadOnly );
 }
 
 }  // namespace Vk_FgBarrierCompiler

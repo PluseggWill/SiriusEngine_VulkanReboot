@@ -26,8 +26,8 @@ void RecreateForExtent( Vk_Renderer& aCore );
 
 void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex );
 
-void NoteRawAoLayout( VkImageLayout aLayout );
+void NoteRawAoLayout( Vk_Renderer& aCore, VkImageLayout aLayout );
 
-VkImageLayout GetRawAoLayout();
+VkImageLayout GetRawAoLayout( Vk_Renderer& aCore );
 
 }  // namespace Vk_AoPass

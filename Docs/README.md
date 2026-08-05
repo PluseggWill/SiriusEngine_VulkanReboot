@@ -8,7 +8,7 @@
 |-------|--------|
 | **Gate** | **G5** ✓ · **G3** ✓ · **FND** hardens render layers before S10-H |
 | **Next sprint** | **FND** render-foundation hardening → then **S10-H** content debt → **S11** particles |
-| **WIP task** | FND Track A ✓ + **FND-B1/B2** ✓ + **FND-C1–C3** ✓ → next **FND-D1** layout tracker unification — [`render-foundation-hardening_Progress.md`](render-foundation-hardening_Progress.md) |
+| **WIP task** | FND Track A ✓ + **FND-B1/B2** ✓ + **FND-C1–C3** ✓ + **FND-D1** ✓ → next Track E hygiene — [`render-foundation-hardening_Progress.md`](render-foundation-hardening_Progress.md) |
 | **Last closed** | S10 / G3 MeshImport + DDS BC + Bistro setup · [`content-pipeline_Plan.md`](Archived/plans/content-pipeline_Plan.md) · [`dds-texture-support_Plan.md`](Archived/plans/dds-texture-support_Plan.md) |
 | **Track** | **FND** (priority) · S10-H content debt · S11–S15 VFX/env · S16–S20 scale · **S21** lab ∥ |
 

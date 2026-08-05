@@ -75,9 +75,8 @@ void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
         rpCmd = Rhi::DeviceCreateCommandList( aCore.myGfxRhiDevice );
         RhiVulkan::CommandListBindVk( rpCmd, aCtx.myCommandBuffer );
 
-        // Per-frame borrow of RenderCore-owned GBuffer RP/FB; released after recording below.
-        gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.myGfxRhiDevice, aCore.myGBufferState.myRenderPass );
-        gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.myGfxRhiDevice, aCore.myGBufferState.myFramebuffer );
+        gpu.myRenderPass  = aCore.myGBufferState.myGfx.myRenderPass;
+        gpu.myFramebuffer = aCore.myGBufferState.myGfx.myFramebuffer;
         gpu.myWidth       = aCore.mySwapchainCtx.mySwapChainExtent.width;
         gpu.myHeight      = aCore.mySwapchainCtx.mySwapChainExtent.height;
         gbufferRpOpen     = Gfx_HybridDeferredPass::BeginGBuffer( rpCmd, gpu );
@@ -104,15 +103,9 @@ void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
     if ( gbufferRpOpen ) {
         Gfx_HybridDeferredPass::EndGBuffer( rpCmd );
     }
-    if ( aCore.myGfxRhiDevice ) {
-        Rhi::DeviceDestroyRenderPass( aCore.myGfxRhiDevice, gpu.myRenderPass );
-        Rhi::DeviceDestroyFramebuffer( aCore.myGfxRhiDevice, gpu.myFramebuffer );
-    }
     if ( rpCmd ) {
         Rhi::CommandListDestroy( rpCmd );
     }
-
-    aCore.myGBufferState.myDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 }
 
 void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
@@ -128,9 +121,8 @@ void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
         rpCmd = Rhi::DeviceCreateCommandList( aCore.myGfxRhiDevice );
         RhiVulkan::CommandListBindVk( rpCmd, aCtx.myCommandBuffer );
 
-        // Per-frame borrow of the WSI hybrid RP/FB; released after recording below.
-        gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.myGfxRhiDevice, aCore.myPostProcessState.myHybridRenderPass );
-        gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.myGfxRhiDevice, aCore.myPostProcessState.myHybridFramebuffer );
+        gpu.myRenderPass  = aCore.myPostProcessState.myRhiHybridRenderPass;
+        gpu.myFramebuffer = aCore.myPostProcessState.myRhiHybridFramebuffer;
         gpu.myWidth       = aCore.mySwapchainCtx.mySwapChainExtent.width;
         gpu.myHeight      = aCore.mySwapchainCtx.mySwapChainExtent.height;
         hybridRpOpen      = Gfx_HybridDeferredPass::BeginHybrid( rpCmd, gpu );
@@ -178,10 +170,6 @@ void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
 
     if ( hybridRpOpen ) {
         Gfx_HybridDeferredPass::EndHybrid( rpCmd );
-    }
-    if ( aCore.myGfxRhiDevice ) {
-        Rhi::DeviceDestroyRenderPass( aCore.myGfxRhiDevice, gpu.myRenderPass );
-        Rhi::DeviceDestroyFramebuffer( aCore.myGfxRhiDevice, gpu.myFramebuffer );
     }
     if ( rpCmd ) {
         Rhi::CommandListDestroy( rpCmd );

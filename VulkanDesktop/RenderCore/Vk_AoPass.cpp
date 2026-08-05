@@ -1,8 +1,6 @@
 // Module: Vk_AoPass — SPIR-V load + Init/Record orchestration over Gfx_AoPass.
 #include "Vk_AoPass.h"
 
-#include "Vk_AoPassInternal.h"
-
 #include "../Gfx/PostEffect/Gfx_AoMethod.h"
 #include "../Gfx/PostEffect/Gfx_AoPass.h"
 #include "../Gfx/PostEffect/Gfx_AoSettings.h"
@@ -68,7 +66,6 @@ bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
         return false;
     }
 
-    Vk_AoPassDetail::gBentHalfLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     UtilLogger::Info( "AO", "targets: full=" + std::to_string( width ) + "x" + std::to_string( height ) + " half=" + std::to_string( HalfExtent( width, height ).width ) + "x"
                                 + std::to_string( HalfExtent( width, height ).height ) + " format=R8_UNORM (Gfx)" );
     return true;
@@ -232,7 +229,6 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_AoPass: recreate images failed" );
     }
-    Vk_AoPassDetail::ResetImageLayouts();
     aCore.myAoState.myTemporalReadIndex    = 0u;
     aCore.myAoState.myTemporalHistoryReady = false;
     UpdateAllDescriptorSets( aCore );
@@ -257,12 +253,12 @@ void Init( Vk_Renderer& aCore ) {
     aCore.myAoState.myInitialized          = true;
 }
 
-void NoteRawAoLayout( VkImageLayout aLayout ) {
-    Vk_AoPassDetail::gAoRawLayout = aLayout;
+void NoteRawAoLayout( Vk_Renderer& aCore, VkImageLayout aLayout ) {
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myAoState.myGfx.myAoRaw, aLayout );
 }
 
-VkImageLayout GetRawAoLayout() {
-    return Vk_AoPassDetail::gAoRawLayout;
+VkImageLayout GetRawAoLayout( Vk_Renderer& aCore ) {
+    return RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myAoState.myGfx.myAoRaw );
 }
 
 namespace {
@@ -343,10 +339,10 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     Gfx_AoPass::GpuResources gpu = BuildAoGpuResources( aCore, aFrameIndex );
 
     Gfx_AoPass::LayoutState layouts{};
-    layouts.myAoRaw    = AoToRhiLayout( Vk_AoPassDetail::gAoRawLayout );
-    layouts.myAoHalf   = AoToRhiLayout( Vk_AoPassDetail::gAoHalfLayout );
-    layouts.myBentHalf = AoToRhiLayout( Vk_AoPassDetail::gBentHalfLayout );
-    layouts.myAoBlur   = AoToRhiLayout( Vk_AoPassDetail::gAoBlurLayout );
+    layouts.myAoRaw    = AoToRhiLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoRaw ) );
+    layouts.myAoHalf   = AoToRhiLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoHalf ) );
+    layouts.myBentHalf = AoToRhiLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, state.myGfx.myBentNormalHalf ) );
+    layouts.myAoBlur   = AoToRhiLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoBlur ) );
 
     Gfx_AoPass::RecordInput input{};
     input.mySettings                   = aCore.myAoSettings;
@@ -366,10 +362,10 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
 
     Gfx_AoPass::Record( frameCmd.Get(), gpu, input );
 
-    Vk_AoPassDetail::gAoRawLayout    = AoToVkLayout( layouts.myAoRaw );
-    Vk_AoPassDetail::gAoHalfLayout   = AoToVkLayout( layouts.myAoHalf );
-    Vk_AoPassDetail::gBentHalfLayout = AoToVkLayout( layouts.myBentHalf );
-    Vk_AoPassDetail::gAoBlurLayout   = AoToVkLayout( layouts.myAoBlur );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoRaw, AoToVkLayout( layouts.myAoRaw ) );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoHalf, AoToVkLayout( layouts.myAoHalf ) );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, state.myGfx.myBentNormalHalf, AoToVkLayout( layouts.myBentHalf ) );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, state.myGfx.myAoBlur, AoToVkLayout( layouts.myAoBlur ) );
 
     ReleaseAdoptedAoTextures( aCore.myGfxRhiDevice, gpu );
 }

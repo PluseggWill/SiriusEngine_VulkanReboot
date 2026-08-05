@@ -63,7 +63,6 @@ void ClearNativeMirrors( Vk_GBufferState& aState ) {
     aState.myWorldPosition           = {};
     aState.myMotionVector            = {};
     aState.myDepth                   = {};
-    aState.myDepthLayout             = VK_IMAGE_LAYOUT_UNDEFINED;
     aState.myRenderPass              = VK_NULL_HANDLE;
     aState.myFramebuffer             = VK_NULL_HANDLE;
     aState.myGBufferPipeline         = VK_NULL_HANDLE;
@@ -83,7 +82,6 @@ void SyncNativeMirrors( Vk_Renderer& aCore ) {
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myWorldPosition, state.myWorldPosition );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myMotionVector, state.myMotionVector );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myDepth, state.myDepth );
-    state.myDepthLayout             = VK_IMAGE_LAYOUT_UNDEFINED;
     state.myRenderPass              = RhiVulkan::RenderPassGetVk( aCore.myGfxRhiDevice, state.myGfx.myRenderPass );
     state.myFramebuffer             = RhiVulkan::FramebufferGetVk( aCore.myGfxRhiDevice, state.myGfx.myFramebuffer );
     state.myGBufferPipeline         = RhiVulkan::PipelineGetVk( aCore.myGfxRhiDevice, state.myGfx.myPipeline );

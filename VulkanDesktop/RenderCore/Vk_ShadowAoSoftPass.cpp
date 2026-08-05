@@ -217,7 +217,7 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     Rhi_ImageLayout aoRawLayout{};
     if ( useAoRaw ) {
         gpu.myAoRaw = aCore.myAoState.myGfx.myAoRaw;
-        aoRawLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_AoPass::GetRawAoLayout() );
+        aoRawLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_AoPass::GetRawAoLayout( aCore ) );
     }
 
     Gfx_ShadowAoSoftPass::RecordInput input{};
@@ -236,7 +236,7 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     Vk_ShadowAoSoftPassDetail::gSoftPingLayout = Vk_FrameCmd::ImageLayoutToVk( pingLayout );
     Vk_ShadowAoSoftPassDetail::gSoftPongLayout = Vk_FrameCmd::ImageLayoutToVk( pongLayout );
     if ( useAoRaw ) {
-        Vk_AoPass::NoteRawAoLayout( Vk_FrameCmd::ImageLayoutToVk( aoRawLayout ) );
+        Vk_AoPass::NoteRawAoLayout( aCore, Vk_FrameCmd::ImageLayoutToVk( aoRawLayout ) );
     }
 
     Rhi::DeviceDestroyTexture( aCore.myGfxRhiDevice, gpu.myGBufferWorldPos );

@@ -1,7 +1,7 @@
 # Progress — render-foundation-hardening
 
 **Epic plan:** [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) (design reference; task details there)
-**State:** WIP — Track A, FND-B1/B2, and FND-C1–C3 closed; next: FND-D1 (layout tracker unification)
+**State:** WIP — Track A, FND-B1/B2, FND-C1–C3, and FND-D1 closed; next: Track E hygiene
 
 ---
 
@@ -160,7 +160,36 @@ Deleted (all grep-verified zero references beforehand):
 
 ---
 
+## Track D — Sync bookkeeping convergence
+
+### FND-D1 — Single layout tracker ✅ (2026-08-05)
+
+**Backend tracker (`Vk_RhiBackend.cpp`):**
+
+- `TextureRecord` now owns `myCurrentLayout` for every Rhi-owned and adopted texture.
+- Rhi image barriers update the texture record; `DeviceTransitionTextureLayout` and `DeviceUploadTexture2D` update the same tracker.
+- Rhi render-pass records retain attachment final layouts; framebuffer records retain attachment texture ids. `CommandListEndRenderPass` applies final layouts back to the attached texture records.
+- Added `RhiVulkan::TextureGetVkLayout` and `RhiVulkan::TextureNoteVkLayout` as the RenderCore-only escape hatch for remaining native barrier issuers.
+- `TextureAdopt` now marks adopted texture ids as non-owned, matching the rest of A1's adopt table contract.
+
+**Native issuer migration:**
+
+- GBuffer depth barriers in `Vk_FgBarrierCompiler` now read/write backend-tracked layout instead of `Vk_GBufferState::myDepthLayout`.
+- Shadow depth transitions in `Vk_ShadowMapPass` now read/write backend-tracked layout instead of `Vk_ShadowMapState::myDepthLayout`.
+- AO raw/half/bent/blur compute layout handoff now seeds from and writes back to backend texture records; `Vk_AoPassLayouts.cpp` and `Vk_AoPassInternal.h` were deleted.
+- PostProcess scene/bloom/TAA layout handoff now seeds from and writes back to backend texture records; `Vk_PostProcessPassLayouts.cpp` and `Vk_PostProcessPassInternal.h` were deleted.
+- GBuffer and hybrid frame graph render-pass begin/end now use the original Rhi renderpass/framebuffer handles so backend final-layout application updates the owning texture records.
+
+**Acceptance:**
+
+- `rg "myDepthLayout|\\w+PassLayouts\\.cpp|Vk_AoPassInternal|Vk_PostProcessPassInternal|Vk_AoPassDetail|Vk_PostProcessPassDetail" VulkanDesktop` ✅ zero hits.
+- `Verify-CI.ps1` ✅ and smoke paths below are clean.
+
+**Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`) · `FORCE_MATERIAL_BATCH=1 Verify-Smoke.ps1 -SkipGpuCull -SmokeFrames 60 -SmokeSeconds 3` ✅.
+
+---
+
 ## Next (per epic kickoff order)
 
-1. **FND-D1** layout tracker unification after C3 reduced native issuers.
-2. Track E hygiene items interleaved as smaller follow-ups.
+1. Track E hygiene items interleaved as smaller follow-ups.
+2. Optional B3/E5 follow-ups if profiling or resize work justifies them.

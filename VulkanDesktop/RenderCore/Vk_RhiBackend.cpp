@@ -26,11 +26,23 @@ struct BufferRecord {
 
 struct TextureRecord {
     Vk_AllocatedImage myAlloc{};
-    VkImageView       myView      = VK_NULL_HANDLE;
-    VkFormat          myFormat    = VK_FORMAT_UNDEFINED;
-    uint32_t          myMipLevels = 1;
-    bool              myOwned     = true;  // owns image (+ view when owned create)
-    bool              myOwnsView  = true;  // destroy view on DeviceDestroyTexture
+    VkImageView       myView          = VK_NULL_HANDLE;
+    VkFormat          myFormat        = VK_FORMAT_UNDEFINED;
+    uint32_t          myMipLevels     = 1;
+    Rhi_ImageLayout   myCurrentLayout = Rhi_ImageLayout::Undefined;
+    bool              myOwned         = true;  // owns image (+ view when owned create)
+    bool              myOwnsView      = true;  // destroy view on DeviceDestroyTexture
+};
+
+struct RenderPassRecord {
+    VkRenderPass                   myRenderPass = VK_NULL_HANDLE;
+    std::vector< Rhi_ImageLayout > myFinalLayouts;
+};
+
+struct FramebufferRecord {
+    VkFramebuffer              myFramebuffer = VK_NULL_HANDLE;
+    Rhi_RenderPass             myRenderPass{};
+    std::vector< Rhi_Texture > myAttachments;
 };
 
 struct DeviceImpl;
@@ -38,6 +50,8 @@ struct DeviceImpl;
 struct CommandListImpl {
     DeviceImpl*     myDevice = nullptr;
     VkCommandBuffer myCmd    = VK_NULL_HANDLE;
+    Rhi_RenderPass  myActiveRenderPass{};
+    Rhi_Framebuffer myActiveFramebuffer{};
 };
 
 struct DeviceImpl {
@@ -56,8 +70,8 @@ struct DeviceImpl {
     std::unordered_map< uint64_t, VkDescriptorPool >                       myPools;
     std::unordered_map< uint64_t, VkPipelineLayout >                       myPipelineLayouts;
     std::unordered_map< uint64_t, VkPipeline >                             myPipelines;
-    std::unordered_map< uint64_t, VkRenderPass >                           myRenderPasses;
-    std::unordered_map< uint64_t, VkFramebuffer >                          myFramebuffers;
+    std::unordered_map< uint64_t, RenderPassRecord >                       myRenderPasses;
+    std::unordered_map< uint64_t, FramebufferRecord >                      myFramebuffers;
     std::unordered_map< uint64_t, std::pair< VkDescriptorSet, uint64_t > > myDescriptorSets;  // set, poolId
     // Ids registered by RhiVulkan::*Adopt (single id space, so one set covers all types).
     // Destroy paths erase the table entry but must never destroy the native handle.
@@ -122,15 +136,15 @@ void DestroyOwnedResources( DeviceImpl* aImpl ) {
     }
 
     for ( auto& [ id, fb ] : aImpl->myFramebuffers ) {
-        if ( !IsNonOwned( aImpl, id ) && fb != VK_NULL_HANDLE ) {
-            vkDestroyFramebuffer( device, fb, nullptr );
+        if ( !IsNonOwned( aImpl, id ) && fb.myFramebuffer != VK_NULL_HANDLE ) {
+            vkDestroyFramebuffer( device, fb.myFramebuffer, nullptr );
         }
     }
     aImpl->myFramebuffers.clear();
 
     for ( auto& [ id, rp ] : aImpl->myRenderPasses ) {
-        if ( !IsNonOwned( aImpl, id ) && rp != VK_NULL_HANDLE ) {
-            vkDestroyRenderPass( device, rp, nullptr );
+        if ( !IsNonOwned( aImpl, id ) && rp.myRenderPass != VK_NULL_HANDLE ) {
+            vkDestroyRenderPass( device, rp.myRenderPass, nullptr );
         }
     }
     aImpl->myRenderPasses.clear();
@@ -380,6 +394,30 @@ VkImageLayout ToVkLayout( Rhi_ImageLayout aLayout ) {
     }
 }
 
+Rhi_ImageLayout FromVkLayout( VkImageLayout aLayout ) {
+    switch ( aLayout ) {
+    case VK_IMAGE_LAYOUT_GENERAL:
+        return Rhi_ImageLayout::General;
+    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+        return Rhi_ImageLayout::ColorAttachment;
+    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+        return Rhi_ImageLayout::DepthStencilAttachment;
+    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+        return Rhi_ImageLayout::DepthStencilReadOnly;
+    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+        return Rhi_ImageLayout::ShaderReadOnly;
+    case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+        return Rhi_ImageLayout::TransferSrc;
+    case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+        return Rhi_ImageLayout::TransferDst;
+    case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
+        return Rhi_ImageLayout::Present;
+    case VK_IMAGE_LAYOUT_UNDEFINED:
+    default:
+        return Rhi_ImageLayout::Undefined;
+    }
+}
+
 VkPipelineStageFlags ToVkStage( Rhi_PipelineStage aStage ) {
     VkPipelineStageFlags flags = 0;
     const auto           bits  = static_cast< uint32_t >( aStage );
@@ -543,7 +581,7 @@ VkRenderPass ResolveRenderPass( DeviceImpl* aDevice, Rhi_RenderPass aRenderPass 
     if ( aDevice != nullptr ) {
         auto it = aDevice->myRenderPasses.find( aRenderPass.myId );
         if ( it != aDevice->myRenderPasses.end() ) {
-            return it->second;
+            return it->second.myRenderPass;
         }
     }
     LogUnknownIdOnce( "Rhi_RenderPass", aRenderPass.myId );
@@ -557,7 +595,7 @@ VkFramebuffer ResolveFramebuffer( DeviceImpl* aDevice, Rhi_Framebuffer aFramebuf
     if ( aDevice != nullptr ) {
         auto it = aDevice->myFramebuffers.find( aFramebuffer.myId );
         if ( it != aDevice->myFramebuffers.end() ) {
-            return it->second;
+            return it->second.myFramebuffer;
         }
     }
     LogUnknownIdOnce( "Rhi_Framebuffer", aFramebuffer.myId );
@@ -680,8 +718,10 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         if ( it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
             continue;
         }
+        const Rhi_ImageLayout oldLayout =
+            b.myOldLayout == Rhi_ImageLayout::Undefined && it->second.myCurrentLayout != Rhi_ImageLayout::Undefined ? it->second.myCurrentLayout : b.myOldLayout;
         VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-        barrier.oldLayout                       = ToVkLayout( b.myOldLayout );
+        barrier.oldLayout                       = ToVkLayout( oldLayout );
         barrier.newLayout                       = ToVkLayout( b.myNewLayout );
         barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
@@ -696,6 +736,7 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         srcStage |= ToVkStage( b.mySrcStage );
         dstStage |= ToVkStage( b.myDstStage );
         vkBarriers.push_back( barrier );
+        it->second.myCurrentLayout = b.myNewLayout;
     }
 
     if ( vkBarriers.empty() ) {
@@ -954,12 +995,14 @@ void CommandListBeginRenderPass( Rhi_CommandList& aList, const RenderPassBeginIn
     }
 
     VkRenderPassBeginInfo begin{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-    begin.renderPass        = renderPass;
-    begin.framebuffer       = framebuffer;
-    begin.renderArea.offset = { aInfo.myOffsetX, aInfo.myOffsetY };
-    begin.renderArea.extent = { aInfo.myWidth, aInfo.myHeight };
-    begin.clearValueCount   = static_cast< uint32_t >( clears.size() );
-    begin.pClearValues      = clears.empty() ? nullptr : clears.data();
+    begin.renderPass          = renderPass;
+    begin.framebuffer         = framebuffer;
+    begin.renderArea.offset   = { aInfo.myOffsetX, aInfo.myOffsetY };
+    begin.renderArea.extent   = { aInfo.myWidth, aInfo.myHeight };
+    begin.clearValueCount     = static_cast< uint32_t >( clears.size() );
+    begin.pClearValues        = clears.empty() ? nullptr : clears.data();
+    impl->myActiveRenderPass  = aInfo.myRenderPass;
+    impl->myActiveFramebuffer = aInfo.myFramebuffer;
     vkCmdBeginRenderPass( impl->myCmd, &begin, VK_SUBPASS_CONTENTS_INLINE );
 }
 
@@ -969,6 +1012,23 @@ void CommandListEndRenderPass( Rhi_CommandList& aList ) {
         return;
     }
     vkCmdEndRenderPass( impl->myCmd );
+    if ( impl->myDevice != nullptr && impl->myActiveRenderPass && impl->myActiveFramebuffer ) {
+        auto rpIt = impl->myDevice->myRenderPasses.find( impl->myActiveRenderPass.myId );
+        auto fbIt = impl->myDevice->myFramebuffers.find( impl->myActiveFramebuffer.myId );
+        if ( rpIt != impl->myDevice->myRenderPasses.end() && fbIt != impl->myDevice->myFramebuffers.end() ) {
+            const auto&  finals      = rpIt->second.myFinalLayouts;
+            const auto&  attachments = fbIt->second.myAttachments;
+            const size_t count       = finals.size() < attachments.size() ? finals.size() : attachments.size();
+            for ( size_t i = 0; i < count; ++i ) {
+                auto texIt = impl->myDevice->myTextures.find( attachments[ i ].myId );
+                if ( texIt != impl->myDevice->myTextures.end() ) {
+                    texIt->second.myCurrentLayout = finals[ i ];
+                }
+            }
+        }
+    }
+    impl->myActiveRenderPass  = {};
+    impl->myActiveFramebuffer = {};
 }
 
 void CommandListClearAttachments( Rhi_CommandList& aList, const ClearAttachment* aAttachments, uint32_t aAttachmentCount, const ClearRect* aRects, uint32_t aRectCount ) {
@@ -1143,7 +1203,10 @@ void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, R
     if ( it == impl->myTextures.end() || it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
         return;
     }
-    impl->myVk->TransitionImageLayout( it->second.myAlloc.myImage, it->second.myFormat, ToVkLayout( aOldLayout ), ToVkLayout( aNewLayout ), it->second.myMipLevels );
+    const Rhi_ImageLayout oldLayout =
+        aOldLayout == Rhi_ImageLayout::Undefined && it->second.myCurrentLayout != Rhi_ImageLayout::Undefined ? it->second.myCurrentLayout : aOldLayout;
+    impl->myVk->TransitionImageLayout( it->second.myAlloc.myImage, it->second.myFormat, ToVkLayout( oldLayout ), ToVkLayout( aNewLayout ), it->second.myMipLevels );
+    it->second.myCurrentLayout = aNewLayout;
 }
 
 bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const void* aPixels, size_t aByteCount, uint32_t aWidth, uint32_t aHeight ) {
@@ -1177,6 +1240,7 @@ bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const voi
     impl->myVk->TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, it->second.myMipLevels );
     impl->myVk->CopyBufferToImage( RhiVulkan::BufferGetVk( aDevice, staging ), image, aWidth, aHeight );
     impl->myVk->TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, it->second.myMipLevels );
+    it->second.myCurrentLayout = Rhi_ImageLayout::ShaderReadOnly;
     DeviceDestroyBuffer( aDevice, staging );
     return true;
 }
@@ -1702,8 +1766,14 @@ Rhi_RenderPass DeviceCreateRenderPass( Rhi_Device& aDevice, const RenderPassDesc
     if ( vkCreateRenderPass( impl->myVk->myDeviceCtx.myDevice, &info, nullptr, &renderPass ) != VK_SUCCESS ) {
         return {};
     }
+    RenderPassRecord record{};
+    record.myRenderPass = renderPass;
+    record.myFinalLayouts.reserve( aDesc.myAttachmentCount );
+    for ( uint32_t i = 0; i < aDesc.myAttachmentCount; ++i ) {
+        record.myFinalLayouts.push_back( aDesc.myAttachments[ i ].myFinalLayout );
+    }
     const uint64_t id          = impl->myNextResourceId++;
-    impl->myRenderPasses[ id ] = renderPass;
+    impl->myRenderPasses[ id ] = record;
     Rhi_RenderPass out;
     out.myId = id;
     return out;
@@ -1720,8 +1790,8 @@ void DeviceDestroyRenderPass( Rhi_Device& aDevice, Rhi_RenderPass& aRenderPass )
         aRenderPass.myId = 0;
         return;
     }
-    if ( !IsNonOwned( impl, aRenderPass.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
-        vkDestroyRenderPass( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
+    if ( !IsNonOwned( impl, aRenderPass.myId ) && HasLogicalDevice( impl ) && it->second.myRenderPass != VK_NULL_HANDLE ) {
+        vkDestroyRenderPass( impl->myVk->myDeviceCtx.myDevice, it->second.myRenderPass, nullptr );
     }
     ForgetNonOwned( impl, aRenderPass.myId );
     impl->myRenderPasses.erase( it );
@@ -1760,8 +1830,15 @@ Rhi_Framebuffer DeviceCreateFramebuffer( Rhi_Device& aDevice, const FramebufferD
     if ( vkCreateFramebuffer( impl->myVk->myDeviceCtx.myDevice, &info, nullptr, &framebuffer ) != VK_SUCCESS ) {
         return {};
     }
+    FramebufferRecord record{};
+    record.myFramebuffer = framebuffer;
+    record.myRenderPass  = aDesc.myRenderPass;
+    record.myAttachments.reserve( aDesc.myAttachmentCount );
+    for ( uint32_t i = 0; i < aDesc.myAttachmentCount; ++i ) {
+        record.myAttachments.push_back( aDesc.myAttachments[ i ] );
+    }
     const uint64_t id          = impl->myNextResourceId++;
-    impl->myFramebuffers[ id ] = framebuffer;
+    impl->myFramebuffers[ id ] = record;
     Rhi_Framebuffer out;
     out.myId = id;
     return out;
@@ -1778,8 +1855,8 @@ void DeviceDestroyFramebuffer( Rhi_Device& aDevice, Rhi_Framebuffer& aFramebuffe
         aFramebuffer.myId = 0;
         return;
     }
-    if ( !IsNonOwned( impl, aFramebuffer.myId ) && HasLogicalDevice( impl ) && it->second != VK_NULL_HANDLE ) {
-        vkDestroyFramebuffer( impl->myVk->myDeviceCtx.myDevice, it->second, nullptr );
+    if ( !IsNonOwned( impl, aFramebuffer.myId ) && HasLogicalDevice( impl ) && it->second.myFramebuffer != VK_NULL_HANDLE ) {
+        vkDestroyFramebuffer( impl->myVk->myDeviceCtx.myDevice, it->second.myFramebuffer, nullptr );
     }
     ForgetNonOwned( impl, aFramebuffer.myId );
     impl->myFramebuffers.erase( it );
@@ -2231,8 +2308,10 @@ Rhi_RenderPass RenderPassAdopt( const Rhi_Device& aDevice, VkRenderPass aRenderP
     if ( impl == nullptr || aRenderPass == VK_NULL_HANDLE ) {
         return {};
     }
+    RenderPassRecord record{};
+    record.myRenderPass        = aRenderPass;
     const uint64_t id          = impl->myNextResourceId++;
-    impl->myRenderPasses[ id ] = aRenderPass;
+    impl->myRenderPasses[ id ] = record;
     MarkNonOwned( impl, id );
     Rhi_RenderPass out;
     out.myId = id;
@@ -2244,8 +2323,10 @@ Rhi_Framebuffer FramebufferAdopt( const Rhi_Device& aDevice, VkFramebuffer aFram
     if ( impl == nullptr || aFramebuffer == VK_NULL_HANDLE ) {
         return {};
     }
+    FramebufferRecord record{};
+    record.myFramebuffer       = aFramebuffer;
     const uint64_t id          = impl->myNextResourceId++;
-    impl->myFramebuffers[ id ] = aFramebuffer;
+    impl->myFramebuffers[ id ] = record;
     MarkNonOwned( impl, id );
     Rhi_Framebuffer out;
     out.myId = id;
@@ -2263,10 +2344,12 @@ Rhi_Texture TextureAdopt( const Rhi_Device& aDevice, VkImage aImage, VkImageView
     record.myView               = aView;
     record.myFormat             = aFormat;
     record.myMipLevels          = aMipLevels == 0 ? 1u : aMipLevels;
+    record.myCurrentLayout      = Rhi_ImageLayout::Undefined;
     record.myOwned              = false;
     record.myOwnsView           = false;
     const uint64_t id           = impl->myNextResourceId++;
     impl->myTextures[ id ]      = record;
+    MarkNonOwned( impl, id );
     Rhi_Texture texture;
     texture.myId = id;
     return texture;
@@ -2344,6 +2427,32 @@ VkImageView TextureGetVkView( const Rhi_Device& aDevice, Rhi_Texture aTexture ) 
         return VK_NULL_HANDLE;
     }
     return it->second.myView;
+}
+
+VkImageLayout TextureGetVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aTexture.myId == 0 ) {
+        return VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+    auto it = impl->myTextures.find( aTexture.myId );
+    if ( it == impl->myTextures.end() ) {
+        LogUnknownIdOnce( "Rhi_Texture", aTexture.myId );
+        return VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+    return ToVkLayout( it->second.myCurrentLayout );
+}
+
+void TextureNoteVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture, VkImageLayout aLayout ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( impl == nullptr || aTexture.myId == 0 ) {
+        return;
+    }
+    auto it = impl->myTextures.find( aTexture.myId );
+    if ( it == impl->myTextures.end() ) {
+        LogUnknownIdOnce( "Rhi_Texture", aTexture.myId );
+        return;
+    }
+    it->second.myCurrentLayout = FromVkLayout( aLayout );
 }
 
 VkSampler SamplerGetVk( const Rhi_Device& aDevice, Rhi_Sampler aSampler ) {

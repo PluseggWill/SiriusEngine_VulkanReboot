@@ -352,9 +352,6 @@
     <ClCompile Include="RenderCore\Vk_PostProcessPass.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
-    <ClCompile Include="RenderCore\Vk_PostProcessPassLayouts.cpp">
-      <Filter>RenderCore</Filter>
-    </ClCompile>
     <ClCompile Include="RenderCore\Vk_ShadowAoSoftPass.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
@@ -365,9 +362,6 @@
       <Filter>RenderCore</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Vk_AoPass.cpp">
-      <Filter>RenderCore</Filter>
-    </ClCompile>
-    <ClCompile Include="RenderCore\Vk_AoPassLayouts.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Vk_DeferredLightingPass.cpp">
@@ -771,9 +765,6 @@
     <ClInclude Include="RenderCore\Vk_PostProcessPass.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
-    <ClInclude Include="RenderCore\Vk_PostProcessPassInternal.h">
-      <Filter>RenderCore</Filter>
-    </ClInclude>
     <ClInclude Include="RenderCore\Vk_ShadowAoSoftPass.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
@@ -787,9 +778,6 @@
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_AoPass.h">
-      <Filter>RenderCore</Filter>
-    </ClInclude>
-    <ClInclude Include="RenderCore\Vk_AoPassInternal.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_DeferredLightingPass.h">

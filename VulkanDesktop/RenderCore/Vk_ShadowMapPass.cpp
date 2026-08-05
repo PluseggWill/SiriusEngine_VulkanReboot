@@ -86,6 +86,14 @@ VkImage ShadowDepthImage( Vk_Renderer& aCore ) {
     return RhiVulkan::TextureGetVkImage( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth );
 }
 
+VkImageLayout ShadowDepthLayout( Vk_Renderer& aCore ) {
+    return RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth );
+}
+
+void NoteShadowDepthLayout( Vk_Renderer& aCore, VkImageLayout aLayout ) {
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth, aLayout );
+}
+
 VkImageMemoryBarrier MakeShadowDepthBarrier( VkImage aImage, VkImageLayout aOldLayout, VkImageLayout aNewLayout, VkAccessFlags aSrcAccess, VkAccessFlags aDstAccess ) {
     VkImageMemoryBarrier barrier{};
     barrier.sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -99,25 +107,25 @@ VkImageMemoryBarrier MakeShadowDepthBarrier( VkImage aImage, VkImageLayout aOldL
 }
 
 void CmdTransitionShadowDepth( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, VkImageLayout aNewLayout, VkPipelineStageFlags aDstStageMask, VkAccessFlags aDstAccess ) {
-    Vk_ShadowMapState& state = aCore.myShadowMapState;
-    if ( state.myDepthLayout == aNewLayout && aDstAccess == 0 ) {
+    const VkImageLayout oldLayout = ShadowDepthLayout( aCore );
+    if ( oldLayout == aNewLayout && aDstAccess == 0 ) {
         return;
     }
 
     VkPipelineStageFlags srcStage  = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
     VkAccessFlags        srcAccess = 0;
-    if ( state.myDepthLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ) {
+    if ( oldLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ) {
         srcStage  = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         srcAccess = VK_ACCESS_SHADER_READ_BIT;
     }
-    else if ( state.myDepthLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ) {
+    else if ( oldLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ) {
         srcStage  = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
         srcAccess = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     }
 
-    const VkImageMemoryBarrier barrier = MakeShadowDepthBarrier( ShadowDepthImage( aCore ), state.myDepthLayout, aNewLayout, srcAccess, aDstAccess );
+    const VkImageMemoryBarrier barrier = MakeShadowDepthBarrier( ShadowDepthImage( aCore ), oldLayout, aNewLayout, srcAccess, aDstAccess );
     vkCmdPipelineBarrier( aCommandBuffer, srcStage, aDstStageMask, 0, 0, nullptr, 0, nullptr, 1, &barrier );
-    state.myDepthLayout = aNewLayout;
+    NoteShadowDepthLayout( aCore, aNewLayout );
 }
 
 }  // namespace
@@ -135,7 +143,6 @@ void Destroy( Vk_Renderer& aCore ) {
         Gfx_ShadowMapPass::DestroyResources( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx );
     }
     aCore.myShadowMapState.myInitialized = false;
-    aCore.myShadowMapState.myDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
 void CmdBarrierForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
@@ -143,10 +150,10 @@ void CmdBarrierForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuff
         return;
     }
 
-    Vk_ShadowMapState&         state        = aCore.myShadowMapState;
+    const VkImageLayout        depthLayout  = ShadowDepthLayout( aCore );
     const VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 
-    if ( state.myDepthLayout == VK_IMAGE_LAYOUT_UNDEFINED ) {
+    if ( depthLayout == VK_IMAGE_LAYOUT_UNDEFINED ) {
         CmdTransitionShadowDepth( aCore, aCommandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, shaderStages, VK_ACCESS_SHADER_READ_BIT );
         return;
     }
@@ -156,9 +163,9 @@ void CmdBarrierForDeferredRead( Vk_Renderer& aCore, VkCommandBuffer aCommandBuff
         return;
     }
 
-    if ( state.myDepthLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ) {
-        const VkImageMemoryBarrier barrier = MakeShadowDepthBarrier( ShadowDepthImage( aCore ), state.myDepthLayout, state.myDepthLayout,
-                                                                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT );
+    if ( depthLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ) {
+        const VkImageMemoryBarrier barrier =
+            MakeShadowDepthBarrier( ShadowDepthImage( aCore ), depthLayout, depthLayout, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT );
         vkCmdPipelineBarrier( aCommandBuffer, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, shaderStages, 0, 0, nullptr, 0, nullptr,
                               1, &barrier );
         return;
@@ -176,7 +183,6 @@ void Init( Vk_Renderer& aCore ) {
     }
     CreateShadowResources( aCore );
     aCore.myShadowMapState.myInitialized = true;
-    aCore.myShadowMapState.myDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
 void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aCasterPass, bool aEmitDebugLabels ) {
@@ -248,8 +254,6 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myVertexBuffer );
         Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myIndexBuffer );
     }
-
-    state.myDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
     Vk_FrameUniformUploader::UpdateLightingGlobals( aCore, aCore.myFrameCtx.myCurrentFrame, state.myLightViewProj );
 }

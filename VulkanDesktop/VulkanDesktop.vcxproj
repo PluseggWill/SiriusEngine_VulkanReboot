@@ -257,13 +257,11 @@
     <ClCompile Include="RenderCore\Vk_DepthPyramidPass.cpp" />
     <ClCompile Include="RenderCore\Vk_FrameCmd.cpp" />
     <ClCompile Include="RenderCore\Vk_PostProcessPass.cpp" />
-    <ClCompile Include="RenderCore\Vk_PostProcessPassLayouts.cpp" />
     <ClCompile Include="RenderCore\Vk_ShadowAoSoftPass.cpp" />
     <ClCompile Include="RenderCore\Vk_ShadowMapPass.cpp" />
     <ClCompile Include="RenderCore\Vk_SsrPass.cpp" />
     <ClCompile Include="RenderCore\Vk_Temporal.cpp" />
     <ClCompile Include="RenderCore\Vk_AoPass.cpp" />
-    <ClCompile Include="RenderCore\Vk_AoPassLayouts.cpp" />
     <ClCompile Include="RenderCore\Vk_DeferredLightingPass.cpp" />
     <ClCompile Include="RenderCore\Vk_IblResources.cpp" />
     <ClCompile Include="RenderCore\Vk_TextureLoader.cpp" />
@@ -405,13 +403,11 @@
     <ClInclude Include="RenderCore\Vk_ClusterBuildPass.h" />
     <ClInclude Include="RenderCore\Vk_DepthPyramidPass.h" />
     <ClInclude Include="RenderCore\Vk_PostProcessPass.h" />
-    <ClInclude Include="RenderCore\Vk_PostProcessPassInternal.h" />
     <ClInclude Include="RenderCore\Vk_ShadowAoSoftPass.h" />
     <ClInclude Include="RenderCore\Vk_SsrPass.h" />
     <ClInclude Include="RenderCore\Vk_Temporal.h" />
     <ClInclude Include="RenderCore\Vk_TemporalState.h" />
     <ClInclude Include="RenderCore\Vk_AoPass.h" />
-    <ClInclude Include="RenderCore\Vk_AoPassInternal.h" />
     <ClInclude Include="Gfx\PostEffect\Gfx_AoMethod.h" />
     <ClInclude Include="RenderContract\Gpu_AoMethod.h" />
     <ClInclude Include="RenderContract\Gpu_AoSettings.h" />

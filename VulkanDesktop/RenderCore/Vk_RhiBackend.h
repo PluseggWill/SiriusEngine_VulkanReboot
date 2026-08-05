@@ -49,6 +49,8 @@ void CommandListBindVk( Rhi_CommandList& aList, VkCommandBuffer aCommandBuffer )
 [[nodiscard]] VkBuffer              BufferGetVk( const Rhi_Device& aDevice, Rhi_Buffer aBuffer );
 [[nodiscard]] VkImage               TextureGetVkImage( const Rhi_Device& aDevice, Rhi_Texture aTexture );
 [[nodiscard]] VkImageView           TextureGetVkView( const Rhi_Device& aDevice, Rhi_Texture aTexture );
+[[nodiscard]] VkImageLayout         TextureGetVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture );
+void                                TextureNoteVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture, VkImageLayout aLayout );
 [[nodiscard]] VkSampler             SamplerGetVk( const Rhi_Device& aDevice, Rhi_Sampler aSampler );
 [[nodiscard]] VkDescriptorSetLayout DescriptorSetLayoutGetVk( const Rhi_Device& aDevice, Rhi_DescriptorSetLayout aLayout );
 [[nodiscard]] VkDescriptorPool      DescriptorPoolGetVk( const Rhi_Device& aDevice, Rhi_DescriptorPool aPool );
