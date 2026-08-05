@@ -402,7 +402,7 @@ void RecordFrame( Vk_Renderer& aCore, const Gfx_FrameDebugToggles& aToggles, VkC
     }
 
     if ( aViewCount > 0 && packet != nullptr && !legacyDirectDraw && !gpuCullRecord && !sIndirectPathLoggedOnce ) {
-        UtilLogger::Info( "RENDER", "Scene record using CPU vkCmdDrawIndexedIndirect (draw templates uploaded each frame)." );
+        UtilLogger::Info( "RENDER", "Scene record using CPU-filled indirect draws (draw templates uploaded each frame)." );
         sIndirectPathLoggedOnce = true;
     }
 }

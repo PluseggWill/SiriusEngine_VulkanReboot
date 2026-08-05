@@ -1,7 +1,7 @@
 # Progress — render-foundation-hardening
 
 **Epic plan:** [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) (design reference; task details there)
-**State:** WIP — Track A, FND-B1/B2, and FND-C1 closed; next: FND-C2 (scene draw record → Gfx)
+**State:** WIP — Track A, FND-B1/B2, and FND-C1/C2 closed; next: FND-C3 (GBuffer resources → Gfx)
 
 ---
 
@@ -113,9 +113,32 @@ Deleted (all grep-verified zero references beforehand):
 
 **Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`).
 
+### FND-C2 — Scene draw record → Gfx ✅ (2026-08-05)
+
+**Gfx recorder (`Gfx/Gfx_SceneDrawRecord.*`):**
+
+- Added a Rhi-only scene draw recorder that consumes `Gfx_FrameRenderPacket` / `Gfx_PassDrawPacket` plus plain mesh/material/pipeline/descriptor DTOs.
+- Ported per-draw vertex/index binding, object dynamic descriptor binding, direct/indirect draw, bindless and batch material paths, viewport/scissor, debug labels, and PiP clear-attachments to Rhi calls.
+- Emits draw stats back to RenderCore so perf counters remain stable.
+
+**Vk shell (`RenderCore/Vk_ScenePasses.cpp`):**
+
+- Shrunk draw recording to DTO construction and delegation; native `vkCmd*` remaining in `Vk_ScenePasses.cpp` is forward WSI render-pass begin/end only.
+- Forward, GBuffer opaque, deferred transparent, and Hybrid PiP all route through `Gfx_SceneDrawRecord`.
+- Current bridge uses scoped per-record Rhi adoption of existing RenderCore-owned mesh/material/pipeline/descriptor/indirect handles, released immediately after record. This preserves behavior while leaving steady-state adopt caching to FND-E5.
+- Updated misleading CPU-indirect log wording in `Vk_GBufferPass.cpp` to avoid naming backend commands from the render logic path.
+
+**Acceptance:**
+
+- `rg "vkCmd" VulkanDesktop/RenderCore/Vk_ScenePasses.cpp` ✅ only forward render-pass begin/end remain.
+- `Gfx_SceneDrawRecord.*` has no Vulkan API/type dependency.
+- Bindless default smoke and `FORCE_MATERIAL_BATCH=1` batch smoke both pass.
+
+**Verification:** `Verify-CI.ps1` ✅ (clang-format, MSBuild Debug|x64, shader drift, GfxTests) · `Verify-Smoke.ps1` ✅ (default + `--gpu-cull`) · `FORCE_MATERIAL_BATCH=1 Verify-Smoke.ps1 -SkipGpuCull -SmokeFrames 60 -SmokeSeconds 3` ✅.
+
 ---
 
 ## Next (per epic kickoff order)
 
-1. **FND-C2** scene draw record → Gfx (bindless + batch parity gate).
-2. FND-C3 GBuffer resources/pipelines to Gfx (after C2; B2 prerequisite already closed).
+1. **FND-C3** GBuffer resources/pipelines to Gfx (B2/C2 prerequisites closed).
+2. FND-D1 layout tracker unification after C3 reduces native issuers.

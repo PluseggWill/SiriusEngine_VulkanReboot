@@ -1,6 +1,7 @@
 #include "Vk_ScenePasses.h"
 
 #include "../Gfx/Gfx_FrameDebugToggles.h"
+#include "../Gfx/Gfx_SceneDrawRecord.h"
 #include "../Gfx/Lighting/Gfx_LightingMath.h"
 
 #include "../Util/Util_Logger.h"
@@ -9,10 +10,12 @@
 
 #include "Vk_ClusterBuildPass.h"
 #include "Vk_DeferredLightingPass.h"
+#include "Vk_FrameCmd.h"
 #include "Vk_FrameUniformUploader.h"
 #include "Vk_GBufferPass.h"
 #include "Vk_Renderer.h"
 #include "Vk_RendererContexts.h"
+#include "Vk_RhiBackend.h"
 
 #include "Vk_PostProcessPass.h"
 
@@ -22,10 +25,8 @@
 
 #include "../Gfx/Gfx_RenderPacket.h"
 
-#include "../Gfx/Gfx_FramePacketValidation.h"
-
 #include <array>
-#include <cstdio>
+#include <vector>
 
 // POLICY_BINDLESS (Option A): record keyed by Vk_RenderMaterialPath.
 
@@ -33,171 +34,142 @@
 
 namespace {
 
-constexpr size_t kDrawDebugLabelCapacity = 128;
+struct AdoptedDrawScope {
+    Rhi_Device*                                         device = nullptr;
+    std::vector< Gfx_SceneDrawRecord::MeshBinding >     meshes;
+    std::vector< Gfx_SceneDrawRecord::MaterialBinding > materials;
+    Rhi_PipelineLayout                                  layout{};
+    Rhi_DescriptorSet                                   objectSet{};
+    Rhi_DescriptorSet                                   bindlessMaterialSet{};
+    Rhi_Buffer                                          indirectBuffer{};
 
-VkDeviceSize IndirectByteOffset( uint32_t aDrawSlot ) {
-    return static_cast< VkDeviceSize >( aDrawSlot ) * sizeof( VkDrawIndexedIndirectCommand );
-}
-
-// CPU path: draw-order slot in myDrawIndirectBuffer. GPU cull path: entity SoA slot in myGpuCullIndirectBuffer.
-uint32_t ComputeIndirectDrawSlot( bool aUseGpuCullIndirect, uint32_t aViewBaseIndex, uint32_t aPassOffset, uint32_t aDrawIndexInPass, uint32_t aEntitySlot ) {
-    return aUseGpuCullIndirect ? Gfx_ComputeEntityIndirectSlot( aViewBaseIndex, aEntitySlot ) : Gfx_ComputeDrawBufferSlot( aViewBaseIndex, aPassOffset, aDrawIndexInPass );
-}
-
-// Per-draw RenderDoc tag: fixed stack buffer (no heap); skipped when debug_utils labels unavailable.
-void BeginDrawDebugLabel( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const char* aPassName, uint32_t aDrawLabelIndex, const Gfx_DrawInstance& aDraw ) {
-    char label[ kDrawDebugLabelCapacity ];
-    std::snprintf( label, sizeof( label ), "Pass=%s Draw=%u Mesh=%u Material=%u Entity=%u", aPassName, aDrawLabelIndex, aDraw.myMeshId, aDraw.myMaterialId,
-                   aDraw.myEntityIndex );
-    aCore.CmdBeginDebugLabel( aCommandBuffer, label );
-}
-
-// Per draw: bind VB/IB + Set 2 dynamic offset; issue vkCmdDrawIndexedIndirect (or legacy direct draw).
-void RecordSingleIndexedDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, VkPipelineLayout aLayout, VkDescriptorSet aObjectDescriptor,
-
-                              const Gfx_DrawInstance& aDraw, const Vk_MeshResource& aMesh, const char* aPassName, uint32_t aDrawLabelIndex,
-
-                              VkBuffer aIndirectBuffer, VkDeviceSize aIndirectOffset, bool aUseLegacyDirectDraw, bool aEmitDebugLabels ) {
-
-    if ( aEmitDebugLabels ) {
-        BeginDrawDebugLabel( aCore, aCommandBuffer, aPassName, aDrawLabelIndex, aDraw );
+    ~AdoptedDrawScope() {
+        Release();
     }
 
-    VkBuffer vertexBuffers[] = { aMesh.myVertexBuffer.myBuffer };
-
-    VkDeviceSize offsets[] = { 0 };
-
-    vkCmdBindVertexBuffers( aCommandBuffer, 0, 1, vertexBuffers, offsets );
-
-    vkCmdBindIndexBuffer( aCommandBuffer, aMesh.myIndexBuffer.myBuffer, 0, VK_INDEX_TYPE_UINT32 );
-
-    const uint32_t dynamicOffset = aDraw.myInstanceDataOffset;
-
-    vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, aLayout, VkDescriptorPolicy::kSetObject, 1, &aObjectDescriptor, 1, &dynamicOffset );
-
-    aCore.myFrameStats.myDrawCalls++;
-
-    if ( aUseLegacyDirectDraw ) {
-
-        vkCmdDrawIndexed( aCommandBuffer, aMesh.myIndexCount, 1, 0, 0, 0 );
-    }
-
-    else {
-
-        vkCmdDrawIndexedIndirect( aCommandBuffer, aIndirectBuffer, aIndirectOffset, 1, sizeof( VkDrawIndexedIndirectCommand ) );
-    }
-
-    if ( aEmitDebugLabels ) {
-        aCore.CmdEndDebugLabel( aCommandBuffer );
-    }
-}
-
-void RecordPassDrawsBatchFromPacket( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aPass, const char* aPassName,
-
-                                     uint32_t aDrawBufferBaseIndex, VkBuffer aIndirectBuffer, bool aUseGpuCullIndirect, bool aUseLegacyDirectDraw,
-
-                                     bool aEmitDebugLabels, VkPipeline aPipelineOverride ) {
-
-    const VkDescriptorSet objectDescriptor = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor;
-
-    const VkPipelineLayout layout = aCore.mySceneGpuCtx.myPipelineLayout;
-
-    for ( const Gfx_BatchRun& batch : aPass.myBatchRuns ) {
-
-        const Gfx_DrawInstance& firstDraw = aPass.myDraws[ batch.myFirstDrawIndex ];
-
-        const Vk_MaterialResource& material = aCore.mySceneGpuCtx.myResourceTables.GetMaterial( firstDraw.myMaterialId );
-
-        aCore.myFrameStats.myPipelineBinds++;
-
-        // G-buffer path: one MRT pipeline for all batches; forward path uses per-material pipeline.
-        const VkPipeline pipeline = aPipelineOverride != VK_NULL_HANDLE ? aPipelineOverride : material.myPipeline;
-        vkCmdBindPipeline( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
-
-        const uint32_t materialId = firstDraw.myMaterialId;
-
-        if ( materialId < aCore.mySceneGpuCtx.myMaterialDescriptorSets.size() ) {
-
-            const VkDescriptorSet materialDescriptor = aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ];
-
-            vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, VkDescriptorPolicy::kSetMaterial, 1, &materialDescriptor, 0, nullptr );
-
-            aCore.myFrameStats.myMaterialSetBinds++;
+    void Release() {
+        if ( device == nullptr ) {
+            return;
         }
+        for ( auto& material : materials ) {
+            if ( material.myPipeline ) {
+                Rhi::DeviceDestroyPipeline( *device, material.myPipeline );
+            }
+            if ( material.myDescriptorSet ) {
+                Rhi::DeviceDestroyDescriptorSet( *device, material.myDescriptorSet );
+            }
+        }
+        for ( auto& mesh : meshes ) {
+            if ( mesh.myVertexBuffer ) {
+                Rhi::DeviceDestroyBuffer( *device, mesh.myVertexBuffer );
+            }
+            if ( mesh.myIndexBuffer ) {
+                Rhi::DeviceDestroyBuffer( *device, mesh.myIndexBuffer );
+            }
+        }
+        if ( indirectBuffer ) {
+            Rhi::DeviceDestroyBuffer( *device, indirectBuffer );
+        }
+        if ( bindlessMaterialSet ) {
+            Rhi::DeviceDestroyDescriptorSet( *device, bindlessMaterialSet );
+        }
+        if ( objectSet ) {
+            Rhi::DeviceDestroyDescriptorSet( *device, objectSet );
+        }
+        if ( layout ) {
+            Rhi::DeviceDestroyPipelineLayout( *device, layout );
+        }
+        device = nullptr;
+    }
+};
 
-        for ( uint32_t drawIndex = 0; drawIndex < batch.myDrawCount; ++drawIndex ) {
+Gfx_SceneDrawRecord::Viewport ToGfxViewport( const VkViewport& aViewport ) {
+    return { aViewport.x, aViewport.y, aViewport.width, aViewport.height, aViewport.minDepth, aViewport.maxDepth };
+}
 
-            const uint32_t absoluteDrawIndex = batch.myFirstDrawIndex + drawIndex;
+Gfx_SceneDrawRecord::Scissor ToGfxScissor( const VkRect2D& aScissor ) {
+    return { aScissor.offset.x, aScissor.offset.y, aScissor.extent.width, aScissor.extent.height };
+}
 
-            const Gfx_DrawInstance& draw = aPass.myDraws[ absoluteDrawIndex ];
+void ApplyRecordStats( Vk_Renderer& aCore, const Gfx_SceneDrawRecord::RecordStats& aStats ) {
+    aCore.myFrameStats.myPipelineBinds += aStats.myPipelineBinds;
+    aCore.myFrameStats.myMaterialSetBinds += aStats.myMaterialSetBinds;
+    aCore.myFrameStats.myDrawCalls += aStats.myDrawCalls;
+}
 
-            const Vk_MeshResource& mesh = aCore.mySceneGpuCtx.myResourceTables.GetMesh( draw.myMeshId );
+Rhi_Pipeline AdoptPipelineOrNull( Rhi_Device& aDevice, VkPipeline aPipeline ) {
+    return aPipeline != VK_NULL_HANDLE ? RhiVulkan::PipelineAdopt( aDevice, aPipeline ) : Rhi_Pipeline{};
+}
 
-            const uint32_t drawSlot =
-                ComputeIndirectDrawSlot( aUseGpuCullIndirect, aDrawBufferBaseIndex, aPass.myDrawBufferPassOffset, absoluteDrawIndex, draw.myEntityIndex );
-            const VkDeviceSize indirectOffset = IndirectByteOffset( drawSlot );
+void DestroyAdoptedPipeline( Rhi_Device& aDevice, Rhi_Pipeline& aPipeline ) {
+    if ( aPipeline ) {
+        Rhi::DeviceDestroyPipeline( aDevice, aPipeline );
+    }
+}
 
-            RecordSingleIndexedDraw( aCore, aCommandBuffer, layout, objectDescriptor, draw, mesh, aPassName, absoluteDrawIndex, aIndirectBuffer, indirectOffset,
+bool BuildAdoptedDrawScope( Vk_Renderer& aCore, VkBuffer aIndirectBuffer, Vk_RenderMaterialPath aMaterialPath, bool aUseGpuCullIndirect, bool aUseLegacyDirectDraw,
+                            bool aEmitDebugLabels, AdoptedDrawScope& aOut ) {
+    if ( !aCore.myGfxRhiDevice || aIndirectBuffer == VK_NULL_HANDLE ) {
+        return false;
+    }
+    Rhi_Device& device = aCore.myGfxRhiDevice;
+    aOut.device        = &device;
 
-                                     aUseLegacyDirectDraw, aEmitDebugLabels );
+    const bool bindless = aMaterialPath == Vk_RenderMaterialPath::Bindless;
+    aOut.layout         = RhiVulkan::PipelineLayoutAdopt( device, bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout );
+    aOut.objectSet      = RhiVulkan::DescriptorSetAdopt( device, aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
+    aOut.indirectBuffer = RhiVulkan::BufferAdopt( device, aIndirectBuffer );
+    if ( bindless ) {
+        aOut.bindlessMaterialSet = RhiVulkan::DescriptorSetAdopt( device, aCore.mySceneGpuCtx.myBindlessDescriptorSet );
+    }
+    if ( !aOut.layout || !aOut.objectSet || !aOut.indirectBuffer || ( bindless && !aOut.bindlessMaterialSet ) ) {
+        return false;
+    }
+
+    const uint32_t meshCount = static_cast< uint32_t >( aCore.mySceneGpuCtx.myResourceTables.GetMeshCount() );
+    aOut.meshes.resize( meshCount );
+    for ( uint32_t meshId = 0; meshId < meshCount; ++meshId ) {
+        const Vk_MeshResource& mesh          = aCore.mySceneGpuCtx.myResourceTables.GetMesh( meshId );
+        aOut.meshes[ meshId ].myVertexBuffer = RhiVulkan::BufferAdopt( device, mesh.myVertexBuffer.myBuffer );
+        aOut.meshes[ meshId ].myIndexBuffer  = RhiVulkan::BufferAdopt( device, mesh.myIndexBuffer.myBuffer );
+        aOut.meshes[ meshId ].myIndexCount   = mesh.myIndexCount;
+    }
+
+    if ( !bindless ) {
+        const uint32_t materialCount = static_cast< uint32_t >( aCore.mySceneGpuCtx.myResourceTables.GetMaterialCount() );
+        aOut.materials.resize( materialCount );
+        for ( uint32_t materialId = 0; materialId < materialCount; ++materialId ) {
+            const Vk_MaterialResource& material     = aCore.mySceneGpuCtx.myResourceTables.GetMaterial( materialId );
+            aOut.materials[ materialId ].myPipeline = RhiVulkan::PipelineAdopt( device, material.myPipeline );
+            if ( materialId < aCore.mySceneGpuCtx.myMaterialDescriptorSets.size() ) {
+                aOut.materials[ materialId ].myDescriptorSet = RhiVulkan::DescriptorSetAdopt( device, aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ] );
+            }
         }
     }
+
+    ( void )aUseGpuCullIndirect;
+    ( void )aUseLegacyDirectDraw;
+    ( void )aEmitDebugLabels;
+    return true;
 }
 
-// Set 1 bound once per view in RecordScene; one graphics pipeline per pass (opaque vs transparent).
-
-void RecordPassDrawsBindlessFromPacket( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aPass, VkPipeline aPipeline, const char* aPassName,
-
-                                        uint32_t aDrawBufferBaseIndex, VkBuffer aIndirectBuffer, bool aUseGpuCullIndirect, bool aUseLegacyDirectDraw,
-
-                                        bool aEmitDebugLabels ) {
-
-    const VkDescriptorSet objectDescriptor = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor;
-
-    const VkPipelineLayout layout = aCore.mySceneGpuCtx.myBindlessPipelineLayout;
-
-    aCore.myFrameStats.myPipelineBinds++;
-
-    vkCmdBindPipeline( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, aPipeline );
-
-    for ( uint32_t drawIndex = 0; drawIndex < static_cast< uint32_t >( aPass.myDraws.size() ); ++drawIndex ) {
-
-        const Gfx_DrawInstance& draw = aPass.myDraws[ drawIndex ];
-
-        const Vk_MeshResource& mesh = aCore.mySceneGpuCtx.myResourceTables.GetMesh( draw.myMeshId );
-
-        const uint32_t     drawSlot       = ComputeIndirectDrawSlot( aUseGpuCullIndirect, aDrawBufferBaseIndex, aPass.myDrawBufferPassOffset, drawIndex, draw.myEntityIndex );
-        const VkDeviceSize indirectOffset = IndirectByteOffset( drawSlot );
-
-        RecordSingleIndexedDraw( aCore, aCommandBuffer, layout, objectDescriptor, draw, mesh, aPassName, drawIndex, aIndirectBuffer, indirectOffset, aUseLegacyDirectDraw,
-                                 aEmitDebugLabels );
-    }
-}
-
-// M8 (#15): single dispatch keyed by material path; no third record fork.
-
-void RecordPassDrawsFromPacket( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aPass, const char* aPassName,
-
-                                Vk_RenderMaterialPath aMaterialPath, VkPipeline aBindlessPipeline, uint32_t aDrawBufferBaseIndex, VkBuffer aIndirectBuffer,
-
-                                bool aUseGpuCullIndirect, bool aUseLegacyDirectDraw, bool aEmitDebugLabels, VkPipeline aPipelineOverride ) {
-
-    if ( aPass.myDraws.empty() ) {
-
-        return;
-    }
-
-    if ( aMaterialPath == Vk_RenderMaterialPath::Bindless ) {
-
-        RecordPassDrawsBindlessFromPacket( aCore, aCommandBuffer, aPass, aBindlessPipeline, aPassName, aDrawBufferBaseIndex, aIndirectBuffer, aUseGpuCullIndirect,
-                                           aUseLegacyDirectDraw, aEmitDebugLabels );
-    }
-
-    else {
-
-        RecordPassDrawsBatchFromPacket( aCore, aCommandBuffer, aPass, aPassName, aDrawBufferBaseIndex, aIndirectBuffer, aUseGpuCullIndirect, aUseLegacyDirectDraw,
-                                        aEmitDebugLabels, aPipelineOverride );
-    }
+Gfx_SceneDrawRecord::DrawResources MakeDrawResources( AdoptedDrawScope& aScope, Vk_RenderMaterialPath aMaterialPath, bool aUseGpuCullIndirect, bool aUseLegacyDirectDraw,
+                                                      bool aEmitDebugLabels, uint32_t aDrawBufferBaseIndex ) {
+    Gfx_SceneDrawRecord::DrawResources resources{};
+    resources.myMeshes              = aScope.meshes.data();
+    resources.myMeshCount           = static_cast< uint32_t >( aScope.meshes.size() );
+    resources.myMaterials           = aScope.materials.data();
+    resources.myMaterialCount       = static_cast< uint32_t >( aScope.materials.size() );
+    resources.myIndirectBuffer      = aScope.indirectBuffer;
+    resources.myBindless            = aMaterialPath == Vk_RenderMaterialPath::Bindless;
+    resources.myUseGpuCullIndirect  = aUseGpuCullIndirect;
+    resources.myUseLegacyDirectDraw = aUseLegacyDirectDraw;
+    resources.myEmitDebugLabels     = aEmitDebugLabels;
+    resources.myDrawBufferBaseIndex = aDrawBufferBaseIndex;
+    resources.mySetFrame            = VkDescriptorPolicy::kSetFrame;
+    resources.mySetMaterial         = VkDescriptorPolicy::kSetMaterial;
+    resources.mySetObject           = VkDescriptorPolicy::kSetObject;
+    return resources;
 }
 
 }  // namespace
@@ -302,72 +274,58 @@ void Vk_ScenePasses::RecordForwardLit( Vk_Renderer& aCore, const Gfx_FrameDebugT
 
     const bool bindless = materialPath == Vk_RenderMaterialPath::Bindless;
 
-    const VkPipelineLayout frameBindLayout = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
-
     Vk_FrameData&  frame          = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ];
     const VkBuffer indirectBuffer = gpuCullRecord ? frame.myGpuCullIndirectBuffer.myBuffer : frame.myDrawIndirectBuffer.myBuffer;
 
+    AdoptedDrawScope drawScope{};
+    if ( !BuildAdoptedDrawScope( aCore, indirectBuffer, materialPath, gpuCullRecord, legacyDirectDraw, emitDebugLabels, drawScope ) ) {
+        UtilLogger::Warn( "RENDER", "Scene draw record skipped: failed to adopt draw resources." );
+        vkCmdEndRenderPass( aCommandBuffer );
+        return;
+    }
+
+    Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
+    if ( !frameCmd ) {
+        vkCmdEndRenderPass( aCommandBuffer );
+        return;
+    }
+
     for ( uint32_t viewIndex = 0; viewIndex < aViewCount; ++viewIndex ) {
 
-        const Gfx_FrameRenderPacket& packet = aViewPackets[ viewIndex ];
-
-        aCore.SetGraphicsDynamicState( aCommandBuffer, aViewports[ viewIndex ], aScissors[ viewIndex ] );
-
-        vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, frameBindLayout, VkDescriptorPolicy::kSetFrame, 1, &aFrameDescriptors[ viewIndex ], 0,
-
-                                 nullptr );
-
-        if ( !Gfx_FramePacketValidation::ValidateFramePacket( packet ) ) {
-
+        const Gfx_FrameRenderPacket& packet   = aViewPackets[ viewIndex ];
+        Rhi_DescriptorSet            frameSet = RhiVulkan::DescriptorSetAdopt( aCore.myGfxRhiDevice, aFrameDescriptors[ viewIndex ] );
+        if ( !frameSet ) {
             if ( !sPacketSkipLoggedOnce ) {
-
-                UtilLogger::Warn( "RENDER", "Packet invalid; scene draw record skipped." );
-
+                UtilLogger::Warn( "RENDER", "Packet skipped: failed to adopt frame descriptor set." );
                 sPacketSkipLoggedOnce = true;
             }
-
             continue;
         }
 
-        if ( bindless ) {
+        Rhi_Pipeline opaquePipeline      = AdoptPipelineOrNull( aCore.myGfxRhiDevice, bindless ? aCore.mySceneGpuCtx.myBasicPipelineBindless : VK_NULL_HANDLE );
+        Rhi_Pipeline transparentPipeline = AdoptPipelineOrNull( aCore.myGfxRhiDevice, bindless ? aCore.mySceneGpuCtx.myTransparentPipelineBindless : VK_NULL_HANDLE );
 
-            vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, aCore.mySceneGpuCtx.myBindlessPipelineLayout, VkDescriptorPolicy::kSetMaterial, 1,
+        Gfx_SceneDrawRecord::ViewRecordDesc desc{};
+        desc.myPacket                  = &packet;
+        desc.myViewport                = ToGfxViewport( aViewports[ viewIndex ] );
+        desc.myScissor                 = ToGfxScissor( aScissors[ viewIndex ] );
+        desc.myBindings.myLayout       = drawScope.layout;
+        desc.myBindings.myFrameSet     = frameSet;
+        desc.myBindings.myMaterialSet  = drawScope.bindlessMaterialSet;
+        desc.myBindings.myObjectSet    = drawScope.objectSet;
+        desc.myResources               = MakeDrawResources( drawScope, materialPath, gpuCullRecord, legacyDirectDraw, emitDebugLabels, packet.myDrawBufferBaseIndex );
+        desc.myPipelines.myOpaque      = opaquePipeline;
+        desc.myPipelines.myTransparent = transparentPipeline;
+        desc.mySkipOpaquePass          = aToggles.mySkipOpaquePass;
+        desc.mySkipTransparentPass     = aToggles.mySkipTransparentPass;
 
-                                     &aCore.mySceneGpuCtx.myBindlessDescriptorSet, 0, nullptr );
+        Gfx_SceneDrawRecord::RecordStats stats{};
+        Gfx_SceneDrawRecord::RecordView( frameCmd.Get(), desc, stats );
+        ApplyRecordStats( aCore, stats );
 
-            aCore.myFrameStats.myMaterialSetBinds++;
-        }
-
-        if ( !aToggles.mySkipOpaquePass ) {
-
-            if ( emitDebugLabels ) {
-                aCore.CmdBeginDebugLabel( aCommandBuffer, "Pass=Opaque" );
-            }
-
-            RecordPassDrawsFromPacket( aCore, aCommandBuffer, packet.myOpaquePass, "Opaque", materialPath, aCore.mySceneGpuCtx.myBasicPipelineBindless,
-
-                                       packet.myDrawBufferBaseIndex, indirectBuffer, gpuCullRecord, legacyDirectDraw, emitDebugLabels, VK_NULL_HANDLE );
-
-            if ( emitDebugLabels ) {
-                aCore.CmdEndDebugLabel( aCommandBuffer );
-            }
-        }
-
-        if ( !aToggles.mySkipTransparentPass ) {
-
-            if ( emitDebugLabels ) {
-                aCore.CmdBeginDebugLabel( aCommandBuffer, "Pass=Transparent" );
-            }
-
-            RecordPassDrawsFromPacket( aCore, aCommandBuffer, packet.myTransparentPass, "Transparent", materialPath,
-
-                                       aCore.mySceneGpuCtx.myTransparentPipelineBindless, packet.myDrawBufferBaseIndex, indirectBuffer, gpuCullRecord, legacyDirectDraw,
-                                       emitDebugLabels, VK_NULL_HANDLE );
-
-            if ( emitDebugLabels ) {
-                aCore.CmdEndDebugLabel( aCommandBuffer );
-            }
-        }
+        DestroyAdoptedPipeline( aCore.myGfxRhiDevice, opaquePipeline );
+        DestroyAdoptedPipeline( aCore.myGfxRhiDevice, transparentPipeline );
+        Rhi::DeviceDestroyDescriptorSet( aCore.myGfxRhiDevice, frameSet );
     }
 
     if ( aViewCount > 0 && !sPacketPathLoggedOnce ) {
@@ -386,7 +344,7 @@ void Vk_ScenePasses::RecordForwardLit( Vk_Renderer& aCore, const Gfx_FrameDebugT
 
     if ( aViewCount > 0 && !legacyDirectDraw && !gpuCullRecord && !sIndirectPathLoggedOnce ) {
 
-        UtilLogger::Info( "RENDER", "Scene record using CPU vkCmdDrawIndexedIndirect (draw templates uploaded each frame)." );
+        UtilLogger::Info( "RENDER", "Scene record using CPU-filled indirect draws (draw templates uploaded each frame)." );
 
         sIndirectPathLoggedOnce = true;
     }
@@ -399,14 +357,30 @@ void Vk_ScenePasses::RecordOpaquePacketDraws( Vk_Renderer& aCore, VkCommandBuffe
                                               VkPipeline aGBufferPipeline ) {
 
     const Vk_RenderMaterialPath path = aCore.myRhi.myDeviceCtx.myMaterialPath;
-    if ( path == Vk_RenderMaterialPath::Bindless ) {
-        RecordPassDrawsFromPacket( aCore, aCommandBuffer, aPass, "GBufferOpaque", path, aGBufferPipeline, aDrawBufferBaseIndex, aIndirectBuffer, aUseGpuCullIndirect,
-                                   aUseLegacyDirectDraw, aEmitDebugLabels, VK_NULL_HANDLE );
+    AdoptedDrawScope            drawScope{};
+    if ( !BuildAdoptedDrawScope( aCore, aIndirectBuffer, path, aUseGpuCullIndirect, aUseLegacyDirectDraw, aEmitDebugLabels, drawScope ) ) {
+        return;
     }
-    else {
-        RecordPassDrawsFromPacket( aCore, aCommandBuffer, aPass, "GBufferOpaque", path, VK_NULL_HANDLE, aDrawBufferBaseIndex, aIndirectBuffer, aUseGpuCullIndirect,
-                                   aUseLegacyDirectDraw, aEmitDebugLabels, aGBufferPipeline );
+    Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
+    if ( !frameCmd ) {
+        return;
     }
+
+    Rhi_Pipeline pipeline = AdoptPipelineOrNull( aCore.myGfxRhiDevice, aGBufferPipeline );
+
+    Gfx_SceneDrawRecord::PassRecordDesc desc{};
+    desc.myPass                   = &aPass;
+    desc.myPassName               = "GBufferOpaque";
+    desc.myBindings.myLayout      = drawScope.layout;
+    desc.myBindings.myObjectSet   = drawScope.objectSet;
+    desc.myBindings.myMaterialSet = drawScope.bindlessMaterialSet;
+    desc.myResources              = MakeDrawResources( drawScope, path, aUseGpuCullIndirect, aUseLegacyDirectDraw, aEmitDebugLabels, aDrawBufferBaseIndex );
+    desc.myPipelineOverride       = { pipeline, {} };
+
+    Gfx_SceneDrawRecord::RecordStats stats{};
+    Gfx_SceneDrawRecord::RecordPass( frameCmd.Get(), desc, stats );
+    ApplyRecordStats( aCore, stats );
+    DestroyAdoptedPipeline( aCore.myGfxRhiDevice, pipeline );
 }
 
 void Vk_ScenePasses::RecordTransparentPacketDraws( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_PassDrawPacket& aPass, uint32_t aDrawBufferBaseIndex,
@@ -420,8 +394,30 @@ void Vk_ScenePasses::RecordTransparentPacketDraws( Vk_Renderer& aCore, VkCommand
                                                                                 : VK_NULL_HANDLE;
     const VkPipeline batchPipelineOverride =
         path != Vk_RenderMaterialPath::Bindless && hybridResolve ? aCore.mySceneGpuCtx.myTransparentPipelineHybridResolve : VK_NULL_HANDLE;
-    RecordPassDrawsFromPacket( aCore, aCommandBuffer, aPass, "ForwardTransparent", path, bindlessPipeline, aDrawBufferBaseIndex, aIndirectBuffer, aUseGpuCullIndirect,
-                               aUseLegacyDirectDraw, aEmitDebugLabels, batchPipelineOverride );
+    AdoptedDrawScope drawScope{};
+    if ( !BuildAdoptedDrawScope( aCore, aIndirectBuffer, path, aUseGpuCullIndirect, aUseLegacyDirectDraw, aEmitDebugLabels, drawScope ) ) {
+        return;
+    }
+    Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
+    if ( !frameCmd ) {
+        return;
+    }
+
+    Rhi_Pipeline pipeline = AdoptPipelineOrNull( aCore.myGfxRhiDevice, path == Vk_RenderMaterialPath::Bindless ? bindlessPipeline : batchPipelineOverride );
+
+    Gfx_SceneDrawRecord::PassRecordDesc desc{};
+    desc.myPass                   = &aPass;
+    desc.myPassName               = "ForwardTransparent";
+    desc.myBindings.myLayout      = drawScope.layout;
+    desc.myBindings.myObjectSet   = drawScope.objectSet;
+    desc.myBindings.myMaterialSet = drawScope.bindlessMaterialSet;
+    desc.myResources              = MakeDrawResources( drawScope, path, aUseGpuCullIndirect, aUseLegacyDirectDraw, aEmitDebugLabels, aDrawBufferBaseIndex );
+    desc.myPipelineOverride       = { pipeline, {} };
+
+    Gfx_SceneDrawRecord::RecordStats stats{};
+    Gfx_SceneDrawRecord::RecordPass( frameCmd.Get(), desc, stats );
+    ApplyRecordStats( aCore, stats );
+    DestroyAdoptedPipeline( aCore.myGfxRhiDevice, pipeline );
 }
 
 void Vk_ScenePasses::RecordHybridPiPViews( Vk_Renderer& aCore, const Gfx_FrameDebugToggles& aToggles, VkCommandBuffer aCommandBuffer,
@@ -437,7 +433,6 @@ void Vk_ScenePasses::RecordHybridPiPViews( Vk_Renderer& aCore, const Gfx_FrameDe
 
     const Vk_RenderMaterialPath materialPath     = aCore.myRhi.myDeviceCtx.myMaterialPath;
     const bool                  bindless         = materialPath == Vk_RenderMaterialPath::Bindless;
-    const VkPipelineLayout      frameBindLayout  = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
     const bool                  legacyDirectDraw = aToggles.myLegacyDirectDraw;
     const bool                  gpuCullRecord    = aToggles.myGpuCullEnabled && !legacyDirectDraw;
     const bool                  emitDebugLabels  = aCore.AreCommandDebugLabelsEnabled();
@@ -459,56 +454,49 @@ void Vk_ScenePasses::RecordHybridPiPViews( Vk_Renderer& aCore, const Gfx_FrameDe
         return;
     }
 
+    AdoptedDrawScope drawScope{};
+    if ( !BuildAdoptedDrawScope( aCore, indirectBuffer, materialPath, gpuCullRecord, legacyDirectDraw, emitDebugLabels, drawScope ) ) {
+        return;
+    }
+    Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
+    if ( !frameCmd ) {
+        return;
+    }
+
+    Rhi_Pipeline opaquePipeline      = AdoptPipelineOrNull( aCore.myGfxRhiDevice, bindless ? opaqueBindlessPipeline : opaqueBatchPipeline );
+    Rhi_Pipeline transparentPipeline = AdoptPipelineOrNull( aCore.myGfxRhiDevice, bindless ? transparentBindlessPipeline : transparentBatchPipeline );
+
     for ( uint32_t viewIndex = 1; viewIndex < aViewCount; ++viewIndex ) {
-        const Gfx_FrameRenderPacket& packet = aViewPackets[ viewIndex ];
-        if ( !Gfx_FramePacketValidation::ValidateFramePacket( packet ) ) {
+        const Gfx_FrameRenderPacket& packet   = aViewPackets[ viewIndex ];
+        Rhi_DescriptorSet            frameSet = RhiVulkan::DescriptorSetAdopt( aCore.myGfxRhiDevice, aFrameDescriptors[ viewIndex ] );
+        if ( !frameSet ) {
             continue;
         }
 
-        std::array< VkClearAttachment, 2 > clearAttachments{};
-        clearAttachments[ 0 ].aspectMask              = VK_IMAGE_ASPECT_COLOR_BIT;
-        clearAttachments[ 0 ].colorAttachment         = 0;
-        clearAttachments[ 0 ].clearValue.color        = { { 0.05f, 0.05f, 0.08f, 1.0f } };
-        clearAttachments[ 1 ].aspectMask              = VK_IMAGE_ASPECT_DEPTH_BIT;
-        clearAttachments[ 1 ].clearValue.depthStencil = { 1.0f, 0 };
+        Gfx_SceneDrawRecord::ViewRecordDesc desc{};
+        desc.myPacket                  = &packet;
+        desc.myViewport                = ToGfxViewport( aViewports[ viewIndex ] );
+        desc.myScissor                 = ToGfxScissor( aScissors[ viewIndex ] );
+        desc.myBindings.myLayout       = drawScope.layout;
+        desc.myBindings.myFrameSet     = frameSet;
+        desc.myBindings.myMaterialSet  = drawScope.bindlessMaterialSet;
+        desc.myBindings.myObjectSet    = drawScope.objectSet;
+        desc.myResources               = MakeDrawResources( drawScope, materialPath, gpuCullRecord, legacyDirectDraw, emitDebugLabels, packet.myDrawBufferBaseIndex );
+        desc.myPipelines.myOpaque      = opaquePipeline;
+        desc.myPipelines.myTransparent = transparentPipeline;
+        desc.mySkipOpaquePass          = aToggles.mySkipOpaquePass;
+        desc.mySkipTransparentPass     = aToggles.mySkipTransparentPass;
+        desc.myClearAttachments        = true;
 
-        VkClearRect clearRect{};
-        clearRect.rect           = aScissors[ viewIndex ];
-        clearRect.baseArrayLayer = 0;
-        clearRect.layerCount     = 1;
-        vkCmdClearAttachments( aCommandBuffer, static_cast< uint32_t >( clearAttachments.size() ), clearAttachments.data(), 1, &clearRect );
+        Gfx_SceneDrawRecord::RecordStats stats{};
+        Gfx_SceneDrawRecord::RecordView( frameCmd.Get(), desc, stats );
+        ApplyRecordStats( aCore, stats );
 
-        aCore.SetGraphicsDynamicState( aCommandBuffer, aViewports[ viewIndex ], aScissors[ viewIndex ] );
-        vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, frameBindLayout, VkDescriptorPolicy::kSetFrame, 1, &aFrameDescriptors[ viewIndex ], 0,
-                                 nullptr );
-        if ( bindless ) {
-            vkCmdBindDescriptorSets( aCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, aCore.mySceneGpuCtx.myBindlessPipelineLayout, VkDescriptorPolicy::kSetMaterial, 1,
-                                     &aCore.mySceneGpuCtx.myBindlessDescriptorSet, 0, nullptr );
-            aCore.myFrameStats.myMaterialSetBinds++;
-        }
-
-        if ( !aToggles.mySkipOpaquePass ) {
-            if ( emitDebugLabels ) {
-                aCore.CmdBeginDebugLabel( aCommandBuffer, "Pass=HybridPiP-Opaque" );
-            }
-            RecordPassDrawsFromPacket( aCore, aCommandBuffer, packet.myOpaquePass, "HybridPiP-Opaque", materialPath, opaqueBindlessPipeline, packet.myDrawBufferBaseIndex,
-                                       indirectBuffer, gpuCullRecord, legacyDirectDraw, emitDebugLabels, opaqueBatchPipeline );
-            if ( emitDebugLabels ) {
-                aCore.CmdEndDebugLabel( aCommandBuffer );
-            }
-        }
-
-        if ( !aToggles.mySkipTransparentPass ) {
-            if ( emitDebugLabels ) {
-                aCore.CmdBeginDebugLabel( aCommandBuffer, "Pass=HybridPiP-Transparent" );
-            }
-            RecordPassDrawsFromPacket( aCore, aCommandBuffer, packet.myTransparentPass, "HybridPiP-Transparent", materialPath, transparentBindlessPipeline,
-                                       packet.myDrawBufferBaseIndex, indirectBuffer, gpuCullRecord, legacyDirectDraw, emitDebugLabels, transparentBatchPipeline );
-            if ( emitDebugLabels ) {
-                aCore.CmdEndDebugLabel( aCommandBuffer );
-            }
-        }
+        Rhi::DeviceDestroyDescriptorSet( aCore.myGfxRhiDevice, frameSet );
     }
+
+    DestroyAdoptedPipeline( aCore.myGfxRhiDevice, opaquePipeline );
+    DestroyAdoptedPipeline( aCore.myGfxRhiDevice, transparentPipeline );
 
     if ( !sHybridPiPLoggedOnce ) {
         UtilLogger::Info( "FG", "HybridDeferred PiP: forward-lit overlay for secondary scene cameras." );

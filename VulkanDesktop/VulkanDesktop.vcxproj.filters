@@ -232,6 +232,9 @@
     <ClCompile Include="Gfx\Gfx_RenderPacket.cpp">
       <Filter>Gfx</Filter>
     </ClCompile>
+    <ClCompile Include="Gfx\Gfx_SceneDrawRecord.cpp">
+      <Filter>Gfx</Filter>
+    </ClCompile>
     <ClCompile Include="Gfx\Culling\Gfx_Lod.cpp">
       <Filter>Gfx\Culling</Filter>
     </ClCompile>
@@ -565,6 +568,9 @@
       <Filter>Gfx\Scene</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_Vertex.h">
+      <Filter>Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Gfx\Gfx_SceneDrawRecord.h">
       <Filter>Gfx</Filter>
     </ClInclude>
     <ClInclude Include="Gfx\Gfx_ViewPacketBuild.h">

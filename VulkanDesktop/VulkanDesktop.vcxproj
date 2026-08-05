@@ -216,6 +216,7 @@
     <ClCompile Include="Gfx\Gfx_DrawExtract.cpp" />
     <ClCompile Include="Gfx\Gfx_FrameDrawStream.cpp" />
     <ClCompile Include="Gfx\Gfx_RenderPacket.cpp" />
+    <ClCompile Include="Gfx\Gfx_SceneDrawRecord.cpp" />
     <ClCompile Include="Gfx\Gfx_FramePacketValidation.cpp" />
     <ClCompile Include="Gfx\Culling\Gfx_Lod.cpp" />
     <ClCompile Include="Gfx\Scene\Gfx_SceneApply.cpp" />
@@ -332,6 +333,7 @@
     <ClInclude Include="Gfx\Scene\Gfx_SceneSoA.h" />
     <ClInclude Include="Gfx\Scene\Gfx_SceneTransform.h" />
     <ClInclude Include="Gfx\Gfx_Vertex.h" />
+    <ClInclude Include="Gfx\Gfx_SceneDrawRecord.h" />
     <ClInclude Include="Gfx\Gfx_ViewPacketBuild.h" />
     <ClInclude Include="App\SceneCpuLoad.h" />
     <ClInclude Include="Gfx\Gfx_FrameDebugToggles.h" />
