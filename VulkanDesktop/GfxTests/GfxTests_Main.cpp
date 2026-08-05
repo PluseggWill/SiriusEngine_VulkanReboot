@@ -339,7 +339,8 @@ void TestSunElevationShadowGate() {
     settings.myIblEnabled             = true;
     const Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( settings, glm::mat4( 1.0f ), 0.0f, belowSun, 2048u );
     Expect( globals.myShadowParams.z == 0.0f, "below-horizon sun clears shadow compare flag" );
-    Expect( globals.myShadowParams.w > 0.0f, "shadow PCF texel stride uploaded" );
+    Expect( globals.myShadowParams.w >= 1.0f, "shadow cascade count uploaded" );
+    Expect( globals.myShadowExtra.x > 0.0f, "shadow atlas texel stride uploaded" );
 }
 
 void TestEntityGpuRecordSync() {

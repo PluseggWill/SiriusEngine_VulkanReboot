@@ -14,6 +14,7 @@
 
 #include "../Rhi/Rhi_Enums.h"
 
+#include <array>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
@@ -78,8 +79,8 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_ShadowMapPass: Gfx CreateResources failed" );
     }
 
-    UtilLogger::Info( "PIPELINE",
-                      "ShadowMap directional pass created (" + std::to_string( Gfx_ShadowMapPass::kMapSize ) + "x" + std::to_string( Gfx_ShadowMapPass::kMapSize ) + ")." );
+    UtilLogger::Info( "PIPELINE", "ShadowMap directional atlas created (" + std::to_string( Gfx_ShadowMapPass::kAtlasSize ) + "x"
+                                      + std::to_string( Gfx_ShadowMapPass::kAtlasSize ) + ", cascades=" + std::to_string( Gfx_ShadowMapPass::kCascadeCount ) + ")." );
 }
 
 VkImage ShadowDepthImage( Vk_Renderer& aCore ) {
@@ -196,14 +197,15 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         return;
     }
 
-    const Gfx_Bounds                                   sceneBounds = aCore.GetShadowCasterBounds();
-    const Gfx_LightingMath::Gfx_DirectionalShadowSetup shadowSetup =
-        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Gfx_ShadowMapPass::kMapSize );
+    const Gfx_Bounds                                sceneBounds = aCore.GetShadowCasterBounds();
+    const Gfx_LightingMath::Gfx_CascadedShadowSetup shadowSetup = Gfx_LightingMath::Gfx_ComputeKhronosCascadedDirectionalShadowSetup(
+        sunDir, sceneBounds, aCore.myPrimaryCamera.myView, aCore.myPrimaryCamera.myProj, aCore.myPrimaryCamera.myEye, Gfx_ShadowMapPass::kMapSize );
 
     Vk_ShadowMapState& state  = aCore.myPasses.myShadowMapState;
-    state.myLightViewProj     = shadowSetup.myLightViewProj;
-    state.myDepthBiasConstant = shadowSetup.myDepthBiasConstant;
-    state.myDepthBiasSlope    = shadowSetup.myDepthBiasSlope;
+    state.myCascadeSetup      = shadowSetup;
+    state.myLightViewProj     = shadowSetup.myCascades[ 0 ].myLightViewProj;
+    state.myDepthBiasConstant = shadowSetup.myCascades[ 0 ].myDepthBiasConstant;
+    state.myDepthBiasSlope    = shadowSetup.myCascades[ 0 ].myDepthBiasSlope;
 
     CmdTransitionShadowDepth( aCore, aCommandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT );
@@ -232,8 +234,9 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         }
     }
 
-    aCore.myFrameStats.SetShadowMapMetrics( Gfx_ShadowMapPass::kMapSize, 1u, static_cast< uint32_t >( draws.size() ), shadowIndexCount, shadowSetup.myOrthoWidth,
-                                            shadowSetup.myOrthoHeight, shadowSetup.myWorldTexelSize );
+    aCore.myFrameStats.SetShadowMapMetrics( Gfx_ShadowMapPass::kAtlasSize, shadowSetup.myCascadeCount, static_cast< uint32_t >( draws.size() ),
+                                            shadowIndexCount * static_cast< uint64_t >( shadowSetup.myCascadeCount ), shadowSetup.myCascades[ 0 ].myOrthoWidth,
+                                            shadowSetup.myCascades[ 0 ].myOrthoHeight, shadowSetup.myCascades[ 0 ].myWorldTexelSize );
 
     const auto&                     gfx = state.myGfx;
     Gfx_ShadowMapPass::GpuResources gpu{};
@@ -243,14 +246,23 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
     gpu.myRenderPass  = gfx.myRenderPass;
     gpu.myFramebuffer = gfx.myFramebuffer;
 
-    Gfx_ShadowMapPass::RecordInput input{};
-    input.myLightViewProj     = state.myLightViewProj;
-    input.myDepthBiasConstant = state.myDepthBiasConstant;
-    input.myDepthBiasSlope    = state.myDepthBiasSlope;
-    input.myDebugLabels       = aEmitDebugLabels;
-    input.myDraws             = draws.data();
-    input.myDrawCount         = static_cast< uint32_t >( draws.size() );
-    input.myDrawCallsOut      = &aCore.myFrameStats.myDrawCalls;
+    Gfx_ShadowMapPass::RecordInput                            input{};
+    std::array< glm::mat4, Gfx_ShadowMapPass::kCascadeCount > cascadeMatrices{};
+    std::array< float, Gfx_ShadowMapPass::kCascadeCount >     cascadeBiasConstants{};
+    std::array< float, Gfx_ShadowMapPass::kCascadeCount >     cascadeBiasSlopes{};
+    for ( uint32_t i = 0; i < shadowSetup.myCascadeCount; ++i ) {
+        cascadeMatrices[ i ]      = shadowSetup.myCascades[ i ].myLightViewProj;
+        cascadeBiasConstants[ i ] = shadowSetup.myCascades[ i ].myDepthBiasConstant;
+        cascadeBiasSlopes[ i ]    = shadowSetup.myCascades[ i ].myDepthBiasSlope;
+    }
+    input.myLightViewProj      = cascadeMatrices.data();
+    input.myDepthBiasConstants = cascadeBiasConstants.data();
+    input.myDepthBiasSlopes    = cascadeBiasSlopes.data();
+    input.myCascadeCount       = shadowSetup.myCascadeCount;
+    input.myDebugLabels        = aEmitDebugLabels;
+    input.myDraws              = draws.data();
+    input.myDrawCount          = static_cast< uint32_t >( draws.size() );
+    input.myDrawCallsOut       = &aCore.myFrameStats.myDrawCalls;
 
     Gfx_ShadowMapPass::Record( frameCmd.Get(), gpu, input );
 
@@ -260,7 +272,7 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myIndexBuffer );
     }
 
-    Vk_FrameUniformUploader::UpdateLightingGlobals( aCore, aCore.myFrameCtx.myCurrentFrame, state.myLightViewProj );
+    Vk_FrameUniformUploader::UpdateLightingGlobals( aCore, aCore.myFrameCtx.myCurrentFrame, state.myCascadeSetup );
 }
 
 }  // namespace Vk_ShadowMapPass

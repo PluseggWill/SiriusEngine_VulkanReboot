@@ -14,6 +14,7 @@ const uint kDebugViewAo = 4u;
 const uint kDebugViewHiZ = 5u;
 const uint kDebugViewDdgi = 6u;
 const uint kDebugViewMotionVectors = 7u;
+const uint kDebugViewCascade = 8u;
 
 struct ClusterLight {
     vec4 direction;
@@ -47,8 +48,13 @@ layout(set = 0, binding = 3) readonly buffer ClusterLists {
 };
 layout(set = 0, binding = 4) uniform sampler2D gbufferDepth;
 layout(set = 0, binding = 5) uniform LightingGlobals {
-    mat4 lightViewProj;
-    vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = 1/shadowMapSize
+    mat4 lightViewProj[4];
+    vec4 cascadeSplits;
+    vec4 cascadeTexelSize;
+    vec4 cascadeAtlasScaleOffset[4];
+    vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = cascade count
+    vec4 shadowExtra;   // x = 1/atlasSize, y = normalBiasTexels, z = cascade fade fraction, w = unused
+    vec4 shadowViewWorldPos;
     vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = unused
 } lightingGlobals;
 layout(set = 0, binding = 6) uniform sampler2DShadow shadowMap;
@@ -91,7 +97,9 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorld
         if (aDepth >= 0.999) {
             return vec4(0.0, 0.0, 0.0, 1.0);
         }
-        const float visibility = Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, aWorldPos, lightingGlobals.shadowParams);
+        const float visibility = Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
+                                                         lightingGlobals.cascadeAtlasScaleOffset, aWorldPos, aWorldNormal, lightingGlobals.shadowViewWorldPos.xyz,
+                                                         lightingGlobals.shadowParams, lightingGlobals.shadowExtra);
         return vec4(vec3(visibility), 1.0);
     }
     if (viewMode == kDebugViewAo) {
@@ -112,6 +120,11 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorld
         // Signed bipolar: 0.5 = no motion. Scale ~32 so ~1px @1080p is visible.
         const vec2 mv = texture(motionVectorsMap, aUV).xy;
         return vec4(mv * 32.0 + 0.5, 0.5, 1.0);
+    }
+    if (viewMode == kDebugViewCascade) {
+        const uint cascadeIndex = Pbr_SelectShadowCascade(aWorldPos, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.cascadeSplits, lightingGlobals.shadowParams);
+        const vec3 colors[4] = vec3[](vec3(0.25, 0.75, 1.0), vec3(0.25, 1.0, 0.35), vec3(1.0, 0.85, 0.25), vec3(1.0, 0.25, 0.35));
+        return vec4(colors[min(cascadeIndex, 3u)], 1.0);
     }
     return aLitColor;
 }
@@ -232,7 +245,9 @@ void main()
     const uint tileY = uint(gl_FragCoord.y) / pc.grid.z;
     const uint clusterId = tileX + tileY * pc.grid.x + pc.grid.w * pc.grid.x * pc.grid.y;
 
-    float sunShadow = Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams);
+    float sunShadow = Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
+                                              lightingGlobals.cascadeAtlasScaleOffset, worldPos, N, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowParams,
+                                              lightingGlobals.shadowExtra);
     float ao = texture(aoMap, vUV).r;
     if (pc.contactSoftParams.x > 0.5) {
         const vec2 contact = texture(aoMap, vUV).rg;

@@ -12,6 +12,7 @@ enum Gfx_DebugViewMode : uint32_t {
     Gfx_DebugViewMode_HiZ         = 5,
     Gfx_DebugViewMode_Ddgi        = 6,
     Gfx_DebugViewMode_MotionVec   = 7,
+    Gfx_DebugViewMode_Cascade     = 8,
 };
 
 inline float Gfx_DebugViewModeToShaderPacked( Gfx_DebugViewMode aMode ) {

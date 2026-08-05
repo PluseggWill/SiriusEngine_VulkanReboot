@@ -88,14 +88,33 @@ void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, u
     vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myLightingGlobalsBuffer.myAllocation );
 }
 
+void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const Gfx_LightingMath::Gfx_CascadedShadowSetup& aShadowSetup ) {
+
+    const float prefilterMaxMip = aCore.myPasses.myIblResourcesState.myInitialized ? aCore.myPasses.myIblResourcesState.myPrefilterMaxMipLevel : 0.0f;
+
+    const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
+
+    Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( aCore.myLightingSettings, aShadowSetup, prefilterMaxMip, sunDir, Gfx_ShadowMapPass::kAtlasSize );
+
+    char* mapData = nullptr;
+
+    vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myLightingGlobalsBuffer.myAllocation, ( void** )&mapData );
+
+    mapData += aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * aCurrentFrame;
+
+    memcpy( mapData, &globals, sizeof( Gpu_LightingGlobals ) );
+
+    vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myLightingGlobalsBuffer.myAllocation );
+}
+
 void Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( const Vk_Renderer& aCore, uint32_t aCurrentFrame ) {
 
     const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
 
     const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
 
-    const Gfx_LightingMath::Gfx_DirectionalShadowSetup shadowSetup =
-        Gfx_LightingMath::Gfx_ComputeKhronosDirectionalShadowSetup( sunDir, sceneBounds, Gfx_ShadowMapPass::kMapSize );
+    const Gfx_LightingMath::Gfx_CascadedShadowSetup shadowSetup = Gfx_LightingMath::Gfx_ComputeKhronosCascadedDirectionalShadowSetup(
+        sunDir, sceneBounds, aCore.myPrimaryCamera.myView, aCore.myPrimaryCamera.myProj, aCore.myPrimaryCamera.myEye, Gfx_ShadowMapPass::kMapSize );
 
-    UpdateLightingGlobals( aCore, aCurrentFrame, shadowSetup.myLightViewProj );
+    UpdateLightingGlobals( aCore, aCurrentFrame, shadowSetup );
 }

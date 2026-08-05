@@ -2,8 +2,13 @@
 #include "PbrShadow.glsl"
 
 layout(set = 0, binding = 2) uniform LightingGlobals {
-    mat4 lightViewProj;
-    vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = 1/shadowMapSize
+    mat4 lightViewProj[4];
+    vec4 cascadeSplits;
+    vec4 cascadeTexelSize;
+    vec4 cascadeAtlasScaleOffset[4];
+    vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = cascade count
+    vec4 shadowExtra;   // x = 1/atlasSize, y = normalBiasTexels, z = cascade fade fraction, w = unused
+    vec4 shadowViewWorldPos;
     vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = unused
 } lightingGlobals;
 
@@ -14,14 +19,16 @@ layout(set = 0, binding = 6) uniform sampler2D brdfLut;
 layout(set = 0, binding = 7) uniform samplerCube skyMap;
 layout(set = 0, binding = 8) uniform sampler2D aoMap;  // reserved; forward path does not sample yet (1x1 white fallback)
 
-float Pbr_SceneSunShadow(vec3 worldPos)
+float Pbr_SceneSunShadow(vec3 worldPos, vec3 worldNormal)
 {
-    return Pbr_ShadowVisibility(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams);
+    return Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
+                                   lightingGlobals.cascadeAtlasScaleOffset, worldPos, worldNormal, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowParams,
+                                   lightingGlobals.shadowExtra);
 }
 
-vec3 Pbr_EvalSceneSunRadiance(vec3 worldPos, vec3 sunColor)
+vec3 Pbr_EvalSceneSunRadiance(vec3 worldPos, vec3 worldNormal, vec3 sunColor)
 {
-    return sunColor * Pbr_SceneSunShadow(worldPos);
+    return sunColor * Pbr_SceneSunShadow(worldPos, worldNormal);
 }
 
 // Returns (diffuseIbl, specularIbl) — AO applies to diffuse only (mirrors DeferredLighting split).
@@ -38,7 +45,7 @@ vec3 Pbr_EvalSceneAmbient(vec3 N, vec3 V, vec3 albedo, float metallic, float rou
         // Diffuse IBL
         const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
         vec3 diffuseIbl = Pbr_SampleIrradiance(irradianceMap, N) * kD * albedo * lightingGlobals.iblParams.x;
-        const float sunShadow = Pbr_SceneSunShadow(worldPos);
+        const float sunShadow = Pbr_SceneSunShadow(worldPos, N);
         const vec3  prefilteredColor = Pbr_SamplePrefilter(prefilterMap, R, clampedRoughness, lightingGlobals.iblParams.z);
         const vec2  brdf             = Pbr_BrdfLut(NdotV, clampedRoughness, brdfLut);
         outSpecularIbl = prefilteredColor * (F * brdf.x + brdf.y) * sunShadow * lightingGlobals.iblParams.x;

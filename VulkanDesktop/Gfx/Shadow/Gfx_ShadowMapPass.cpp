@@ -2,6 +2,8 @@
 
 #include "../Gfx_Vertex.h"
 
+#include <algorithm>
+
 namespace {
 
 struct ShadowPushConstants {
@@ -23,8 +25,8 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     }
 
     Rhi::TextureDesc texDesc{};
-    texDesc.myWidth  = kMapSize;
-    texDesc.myHeight = kMapSize;
+    texDesc.myWidth  = kAtlasSize;
+    texDesc.myHeight = kAtlasSize;
     texDesc.myFormat = aDesc.myDepthFormat;
     texDesc.myUsage  = Rhi_ImageUsage::DepthStencilAttachment | Rhi_ImageUsage::Sampled;
     texDesc.myMemory = Rhi_MemoryUsage::GpuOnly;
@@ -59,8 +61,8 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     fbDesc.myRenderPass      = aState.myRenderPass;
     fbDesc.myAttachments     = fbAttachments;
     fbDesc.myAttachmentCount = 1;
-    fbDesc.myWidth           = kMapSize;
-    fbDesc.myHeight          = kMapSize;
+    fbDesc.myWidth           = kAtlasSize;
+    fbDesc.myHeight          = kAtlasSize;
     aState.myFramebuffer     = Rhi::DeviceCreateFramebuffer( aDevice, fbDesc );
     if ( !aState.myFramebuffer ) {
         DestroyResources( aDevice, aState );
@@ -181,8 +183,8 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
     Rhi::RenderPassBeginInfo begin{};
     begin.myRenderPass  = aGpu.myRenderPass;
     begin.myFramebuffer = aGpu.myFramebuffer;
-    begin.myWidth       = kMapSize;
-    begin.myHeight      = kMapSize;
+    begin.myWidth       = kAtlasSize;
+    begin.myHeight      = kAtlasSize;
     begin.myClears      = &clear;
     begin.myClearCount  = 1;
 
@@ -192,20 +194,29 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
 
     Rhi::CommandListBeginRenderPass( aCmd, begin );
     Rhi::CommandListBindPipeline( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myPipeline );
-    Rhi::CommandListSetViewport( aCmd, Rhi::Viewport{ 0.f, 0.f, static_cast< float >( kMapSize ), static_cast< float >( kMapSize ), 0.f, 1.f } );
-    Rhi::CommandListSetScissor( aCmd, Rhi::Scissor{ 0, 0, kMapSize, kMapSize } );
-    Rhi::CommandListSetDepthBias( aCmd, aInput.myDepthBiasConstant, 0.0f, aInput.myDepthBiasSlope );
-    Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( aInput.myLightViewProj ), &aInput.myLightViewProj );
+    const uint32_t cascadeCount = std::max( 1u, std::min( aInput.myCascadeCount, kCascadeCount ) );
+    for ( uint32_t cascadeIndex = 0; cascadeIndex < cascadeCount; ++cascadeIndex ) {
+        const uint32_t tileX = cascadeIndex % kAtlasGrid;
+        const uint32_t tileY = cascadeIndex / kAtlasGrid;
+        Rhi::CommandListSetViewport( aCmd, Rhi::Viewport{ static_cast< float >( tileX * kMapSize ), static_cast< float >( tileY * kMapSize ), static_cast< float >( kMapSize ),
+                                                          static_cast< float >( kMapSize ), 0.f, 1.f } );
+        Rhi::CommandListSetScissor( aCmd, Rhi::Scissor{ static_cast< int32_t >( tileX * kMapSize ), static_cast< int32_t >( tileY * kMapSize ), kMapSize, kMapSize } );
+        const float depthBiasConstant = aInput.myDepthBiasConstants != nullptr ? aInput.myDepthBiasConstants[ cascadeIndex ] : 0.0f;
+        const float depthBiasSlope    = aInput.myDepthBiasSlopes != nullptr ? aInput.myDepthBiasSlopes[ cascadeIndex ] : 0.0f;
+        Rhi::CommandListSetDepthBias( aCmd, depthBiasConstant, 0.0f, depthBiasSlope );
+        const glm::mat4 lightViewProj = aInput.myLightViewProj != nullptr ? aInput.myLightViewProj[ cascadeIndex ] : glm::mat4( 1.0f );
+        Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( lightViewProj ), &lightViewProj );
 
-    for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
-        const DrawItem& draw = aInput.myDraws[ i ];
-        Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
-        Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
-        Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
-        if ( aInput.myDrawCallsOut != nullptr ) {
-            ( *aInput.myDrawCallsOut )++;
+        for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
+            const DrawItem& draw = aInput.myDraws[ i ];
+            Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
+            Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
+            Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
+            if ( aInput.myDrawCallsOut != nullptr ) {
+                ( *aInput.myDrawCallsOut )++;
+            }
+            Rhi::CommandListDrawIndexed( aCmd, draw.myIndexCount, 1, 0, 0, 0 );
         }
-        Rhi::CommandListDrawIndexed( aCmd, draw.myIndexCount, 1, 0, 0, 0 );
     }
 
     Rhi::CommandListEndRenderPass( aCmd );

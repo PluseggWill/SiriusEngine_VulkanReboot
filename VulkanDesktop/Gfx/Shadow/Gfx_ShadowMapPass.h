@@ -14,7 +14,10 @@
 // Depth pre-transition to DepthStencilAttachment stays in the RenderCore facade when needed.
 namespace Gfx_ShadowMapPass {
 
-constexpr uint32_t kMapSize = 2048u;
+constexpr uint32_t kMapSize      = 2048u;
+constexpr uint32_t kCascadeCount = 4u;
+constexpr uint32_t kAtlasGrid    = 2u;
+constexpr uint32_t kAtlasSize    = kMapSize * kAtlasGrid;
 
 struct DrawItem {
     Rhi_Buffer myVertexBuffer{};
@@ -32,13 +35,14 @@ struct GpuResources {
 };
 
 struct RecordInput {
-    glm::mat4       myLightViewProj{ 1.0f };
-    float           myDepthBiasConstant = 0.0f;
-    float           myDepthBiasSlope    = 0.0f;
-    bool            myDebugLabels       = false;
-    const DrawItem* myDraws             = nullptr;
-    uint32_t        myDrawCount         = 0;
-    uint32_t*       myDrawCallsOut      = nullptr;  // optional: increment per indexed draw
+    const glm::mat4* myLightViewProj      = nullptr;
+    const float*     myDepthBiasConstants = nullptr;
+    const float*     myDepthBiasSlopes    = nullptr;
+    uint32_t         myCascadeCount       = 1u;
+    bool             myDebugLabels        = false;
+    const DrawItem*  myDraws              = nullptr;
+    uint32_t         myDrawCount          = 0;
+    uint32_t*        myDrawCallsOut       = nullptr;  // optional: increment per indexed draw
 };
 
 struct PassState {

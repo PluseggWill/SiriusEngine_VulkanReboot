@@ -180,7 +180,7 @@ void UtilLightingPanel::BuildSunContents( Gpu_EnvironmentData& anEnvironment, bo
 void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingSettings ) {
     ImGui::Checkbox( "Shadows enabled", &aLightingSettings.myShadowsEnabled );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Directional shadow map (2048). Auto-disabled when sun is below horizon (Z-up)." );
+        ImGui::SetTooltip( "Directional cascaded shadow atlas (4x2048 tiles). Auto-disabled when sun is below horizon (Z-up)." );
     }
     ImGui::Checkbox( "IBL enabled", &aLightingSettings.myIblEnabled );
     ImGui::SliderFloat( "IBL intensity", &aLightingSettings.myIblIntensity, 0.f, 3.f );

@@ -4,15 +4,23 @@
 
 #include <cstdint>
 
+constexpr uint32_t kGpuMaxShadowCascades = 4u;
+
 // std140 UBO — Set 0 binding eVk_LightingGlobalsBinding.
-// myShadowParams: x = SSR enabled (0/1), y = specular occlusion enabled (0/1), z = shadow compare, w = 1/shadowMapSize.
+// myShadowParams: x = SSR enabled (0/1), y = specular occlusion enabled (0/1), z = shadow compare, w = active cascade count.
+// myShadowExtra: x = 1/atlasSize, y = normalBiasTexels, z = cascadeFadeFraction, w = unused.
 struct Gpu_LightingGlobals {
-    alignas( 16 ) glm::mat4 myLightViewProj{};
-    alignas( 16 ) glm::vec4 myShadowParams{ 0.0f, 0.0f, 1.0f, 0.0f };
+    alignas( 16 ) glm::mat4 myLightViewProj[ kGpuMaxShadowCascades ]{};
+    alignas( 16 ) glm::vec4 myCascadeSplits{ 0.0f };
+    alignas( 16 ) glm::vec4 myCascadeTexelSize{ 0.0f };
+    alignas( 16 ) glm::vec4 myCascadeAtlasScaleOffset[ kGpuMaxShadowCascades ]{};
+    alignas( 16 ) glm::vec4 myShadowParams{ 0.0f, 0.0f, 1.0f, 1.0f };
+    alignas( 16 ) glm::vec4 myShadowExtra{ 0.0f, 0.75f, 0.08f, 0.0f };
+    alignas( 16 ) glm::vec4 myShadowViewWorldPos{ 0.0f, 0.0f, 0.0f, 1.0f };
     alignas( 16 ) glm::vec4 myIblParams{ 1.0f, 1.0f, 0.0f, 0.0f };
 };
 
-static_assert( sizeof( Gpu_LightingGlobals ) == 96, "Gpu_LightingGlobals must be std140-compatible (96 bytes)" );
+static_assert( sizeof( Gpu_LightingGlobals ) == 416, "Gpu_LightingGlobals must be std140-compatible (416 bytes)" );
 
 struct Gpu_LightingSettings {
     bool      myShadowsEnabled              = true;
@@ -51,11 +59,17 @@ struct Gpu_LightingSettings {
 inline Gpu_LightingGlobals Gpu_BuildLightingGlobals( const Gpu_LightingSettings& aSettings, const glm::mat4& aLightViewProj, float aPrefilterMaxMipLevel,
                                                      bool aEnableShadowCompare, uint32_t aShadowMapSize ) {
     Gpu_LightingGlobals globals{};
-    globals.myLightViewProj  = aLightViewProj;
+    for ( uint32_t i = 0; i < kGpuMaxShadowCascades; ++i ) {
+        globals.myLightViewProj[ i ]           = aLightViewProj;
+        globals.myCascadeAtlasScaleOffset[ i ] = glm::vec4( 1.0f, 1.0f, 0.0f, 0.0f );
+        globals.myCascadeSplits[ i ]           = 256.0f;
+        globals.myCascadeTexelSize[ i ]        = 0.0f;
+    }
     globals.myShadowParams.x = aSettings.mySsrEnabled ? 1.0f : 0.0f;
     globals.myShadowParams.y = aSettings.mySpecularOcclusionEnabled ? 1.0f : 0.0f;
     globals.myShadowParams.z = aEnableShadowCompare ? 1.0f : 0.0f;
-    globals.myShadowParams.w = aShadowMapSize > 0u ? 1.0f / static_cast< float >( aShadowMapSize ) : 0.0f;
+    globals.myShadowParams.w = 1.0f;
+    globals.myShadowExtra.x  = aShadowMapSize > 0u ? 1.0f / static_cast< float >( aShadowMapSize ) : 0.0f;
     globals.myIblParams.x    = aSettings.myIblIntensity;
     globals.myIblParams.y    = aSettings.myIblEnabled ? 1.0f : 0.0f;
     globals.myIblParams.z    = aPrefilterMaxMipLevel;

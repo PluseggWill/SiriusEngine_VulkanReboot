@@ -28,6 +28,73 @@ float Pbr_ShadowCompareTap(sampler2DShadow shadowMap, vec2 shadowUv, float compa
     return texture(shadowMap, vec3(shadowUv, compareDepth));
 }
 
+uint Pbr_SelectShadowCascade(vec3 worldPos, vec3 viewWorldPos, vec4 cascadeSplits, vec4 shadowParams)
+{
+    const uint cascadeCount = clamp(uint(shadowParams.w + 0.5), 1u, 4u);
+    const float viewDistance = length(worldPos - viewWorldPos);
+    for (uint i = 0u; i < cascadeCount - 1u; ++i) {
+        if (viewDistance <= cascadeSplits[i]) {
+            return i;
+        }
+    }
+    return cascadeCount - 1u;
+}
+
+float Pbr_ShadowCompareCascade(sampler2DShadow shadowMap, mat4 lightViewProj, vec4 atlasScaleOffset, vec3 worldPos, float atlasTexelSize)
+{
+    vec2 shadowUv;
+    float compareDepth;
+    Pbr_ShadowProject(lightViewProj, worldPos, shadowUv, compareDepth);
+    if (!Pbr_ShadowCoordIsValid(shadowUv, compareDepth)) {
+        return 1.0;
+    }
+
+    const vec2 atlasUv = shadowUv * atlasScaleOffset.xy + atlasScaleOffset.zw;
+    const vec2 atlasMin = atlasScaleOffset.zw;
+    const vec2 atlasMax = atlasScaleOffset.zw + atlasScaleOffset.xy;
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const vec2 tapUv = atlasUv + vec2(float(x), float(y)) * atlasTexelSize;
+            visibility += tapUv.x >= atlasMin.x && tapUv.x <= atlasMax.x && tapUv.y >= atlasMin.y && tapUv.y <= atlasMax.y ? Pbr_ShadowCompareTap(shadowMap, tapUv, compareDepth) : 1.0;
+        }
+    }
+    return visibility / 9.0;
+}
+
+float Pbr_ShadowVisibilityCsm(sampler2DShadow shadowMap, mat4 lightViewProj[4], vec4 cascadeSplits, vec4 cascadeTexelSize, vec4 cascadeAtlasScaleOffset[4], vec3 worldPos,
+                              vec3 worldNormal, vec3 viewWorldPos, vec4 shadowParams, vec4 shadowExtra)
+{
+    if (shadowParams.z < 0.5) {
+        return 1.0;
+    }
+
+    const uint cascadeCount = clamp(uint(shadowParams.w + 0.5), 1u, 4u);
+    const uint cascadeIndex = Pbr_SelectShadowCascade(worldPos, viewWorldPos, cascadeSplits, shadowParams);
+    const float viewDistance = length(worldPos - viewWorldPos);
+    const vec3 safeNormal = dot(worldNormal, worldNormal) > 1e-6 ? normalize(worldNormal) : vec3(0.0);
+    const vec3 normalOffset = safeNormal * cascadeTexelSize[cascadeIndex] * shadowExtra.y;
+    const float visibility = Pbr_ShadowCompareCascade(shadowMap, lightViewProj[cascadeIndex], cascadeAtlasScaleOffset[cascadeIndex], worldPos + normalOffset, shadowExtra.x);
+
+    if (cascadeIndex + 1u >= cascadeCount) {
+        const float farSplit = cascadeSplits[cascadeIndex];
+        const float farFadeWidth = max(farSplit * shadowExtra.z, 0.001);
+        const float farFade = smoothstep(farSplit - farFadeWidth, farSplit, viewDistance);
+        return mix(visibility, 1.0, farFade);
+    }
+
+    const float splitEnd = cascadeSplits[cascadeIndex];
+    const float fadeWidth = max(splitEnd * shadowExtra.z, 0.001);
+    const float fade = smoothstep(splitEnd - fadeWidth, splitEnd, viewDistance);
+    if (fade <= 0.0) {
+        return visibility;
+    }
+
+    const vec3 nextOffset = safeNormal * cascadeTexelSize[cascadeIndex + 1u] * shadowExtra.y;
+    const float nextVisibility = Pbr_ShadowCompareCascade(shadowMap, lightViewProj[cascadeIndex + 1u], cascadeAtlasScaleOffset[cascadeIndex + 1u], worldPos + nextOffset, shadowExtra.x);
+    return mix(visibility, nextVisibility, fade);
+}
+
 float Pbr_ShadowVisibility(sampler2DShadow shadowMap, mat4 lightViewProj, vec3 worldPos, vec4 shadowParams)
 {
     if (shadowParams.z < 0.5) {
