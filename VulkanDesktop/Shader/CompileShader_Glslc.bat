@@ -121,6 +121,13 @@ if errorlevel 1 (
 )
 call "%~dp0ShaderBuild_Common.bat" log INFO SHADER_GLSLC "Vertex OK: Shader_Generated\ShadowMapVert.spv"
 
+"%GLSLC%" -I%SHADER_DIR% "%SHADER_DIR%ShadowMapObjectTable.vert" -o "%GEN_DIR%ShadowMapObjectTableVert.spv"
+if errorlevel 1 (
+    call "%~dp0ShaderBuild_Common.bat" log ERROR SHADER_GLSLC "Vertex failed: ShadowMapObjectTable.vert"
+    exit /b 1
+)
+call "%~dp0ShaderBuild_Common.bat" log INFO SHADER_GLSLC "Vertex OK: Shader_Generated\ShadowMapObjectTableVert.spv"
+
 "%GLSLC%" -I%SHADER_DIR% "%SHADER_DIR%ShadowMap.frag" -o "%GEN_DIR%ShadowMapFrag.spv"
 if errorlevel 1 (
     call "%~dp0ShaderBuild_Common.bat" log ERROR SHADER_GLSLC "Fragment failed: ShadowMap.frag"

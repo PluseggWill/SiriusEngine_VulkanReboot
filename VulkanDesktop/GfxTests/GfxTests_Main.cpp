@@ -16,6 +16,7 @@
 #include "../Gfx/Lighting/Gfx_LightingMath.h"
 #include "../Gfx/PostEffect/Gfx_TemporalJitter.h"
 #include "../Gfx/Scene/Gfx_SceneSoA.h"
+#include "../RenderContract/Gpu_ShadowObjectData.h"
 #include "../RenderCore/Vk_DescriptorPolicy.h"
 #include "../RenderCore/Vk_RhiBackend.h"
 #include "../RenderCore/Vk_RhiDevice.h"
@@ -341,6 +342,11 @@ void TestSunElevationShadowGate() {
     Expect( globals.myShadowParams.z == 0.0f, "below-horizon sun clears shadow compare flag" );
     Expect( globals.myShadowParams.w >= 1.0f, "shadow cascade count uploaded" );
     Expect( globals.myShadowExtra.x > 0.0f, "shadow atlas texel stride uploaded" );
+}
+
+void TestShadowObjectDataContract() {
+    Expect( sizeof( Gpu_ShadowObjectData ) == 64, "Gpu_ShadowObjectData std430 size" );
+    Expect( alignof( Gpu_ShadowObjectData ) >= 16, "Gpu_ShadowObjectData alignment" );
 }
 
 void TestEntityGpuRecordSync() {
@@ -691,6 +697,7 @@ void TestRhiOpaqueDeviceAndCommandList() {
     Expect( static_cast< bool >( device ), "Rhi DeviceCreateHeadless returns handle" );
     Expect( Rhi::DeviceIsValid( device ), "Rhi DeviceIsValid after headless create" );
     Expect( !Rhi::DeviceHasLogicalDevice( device ), "Headless Rhi device has no logical device" );
+    Expect( !Rhi::DeviceSupportsDrawIndexedIndirectCount( device ), "Headless Rhi device has no indirect-count support" );
 
     Rhi_CommandList list = Rhi::DeviceCreateCommandList( device );
     Expect( static_cast< bool >( list ), "Rhi DeviceCreateCommandList returns handle" );
@@ -836,6 +843,7 @@ void TestRhiGraphicsRecordingSurface() {
     Rhi::CommandListDraw( list, 3, 1, 0, 0 );
     Rhi::CommandListDrawIndexed( list, 3, 1, 0, 0, 0 );
     Rhi::CommandListDrawIndexedIndirect( list, ib, 0, 1, 20 );
+    Rhi::CommandListDrawIndexedIndirectCount( list, ib, 0, vb, 0, 1, 20 );
     Rhi::CommandListEndRenderPass( list );
 
     Rhi::MemoryBarrierDesc mem{};
@@ -850,6 +858,11 @@ void TestRhiGraphicsRecordingSurface() {
     Expect( ( static_cast< uint32_t >( depthStages ) & static_cast< uint32_t >( Rhi_PipelineStage::LateFragmentTests ) ) != 0, "LateFragmentTests flag set" );
     const Rhi_Access indirectRead = Rhi_Access::IndirectCommandRead | Rhi_Access::VertexAttributeRead;
     Expect( ( static_cast< uint32_t >( indirectRead ) & static_cast< uint32_t >( Rhi_Access::IndirectCommandRead ) ) != 0, "IndirectCommandRead flag set" );
+    const Rhi_PipelineStage compactToIndirectStages = Rhi_PipelineStage::ComputeShader | Rhi_PipelineStage::DrawIndirect;
+    const Rhi_Access        compactToIndirectAccess = Rhi_Access::ShaderWrite | Rhi_Access::IndirectCommandRead;
+    Expect( ( static_cast< uint32_t >( compactToIndirectStages ) & static_cast< uint32_t >( Rhi_PipelineStage::DrawIndirect ) ) != 0, "DrawIndirect stage flag set" );
+    Expect( ( static_cast< uint32_t >( compactToIndirectAccess ) & static_cast< uint32_t >( Rhi_Access::ShaderWrite ) ) != 0,
+            "Compute write access flag set for indirect compact" );
     Expect( ( static_cast< uint32_t >( static_cast< Rhi_BufferUsage >( Rhi_BufferUsage::Storage | Rhi_BufferUsage::Indirect ) )
               & static_cast< uint32_t >( Rhi_BufferUsage::Indirect ) )
                 != 0,
@@ -924,6 +937,7 @@ int main() {
     TestVulkanViewportClipZContract();
     TestDirectionalShadowSetupForSmallScene();
     TestSunElevationShadowGate();
+    TestShadowObjectDataContract();
     TestEntityGpuRecordSync();
     TestEntityIndirectSlot();
     TestCpuGpuCullParityDemoViews();

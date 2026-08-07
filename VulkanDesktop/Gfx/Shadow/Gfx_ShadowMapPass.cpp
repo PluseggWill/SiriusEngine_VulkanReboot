@@ -3,6 +3,7 @@
 #include "../Gfx_Vertex.h"
 
 #include <algorithm>
+#include <array>
 
 namespace {
 
@@ -20,7 +21,8 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return true;
     }
     if ( !Rhi::DeviceHasLogicalDevice( aDevice ) || aDesc.myDepthFormat == Rhi_Format::Undefined || !aDesc.myObjectSetLayout || aDesc.myVertSpirv == nullptr
-         || aDesc.myVertSpirvBytes == 0 || aDesc.myFragSpirv == nullptr || aDesc.myFragSpirvBytes == 0 ) {
+         || aDesc.myVertSpirvBytes == 0 || aDesc.myObjectTableVertSpirv == nullptr || aDesc.myObjectTableVertSpirvBytes == 0 || aDesc.myFragSpirv == nullptr
+         || aDesc.myFragSpirvBytes == 0 || aDesc.myShadowObjectBuffers == nullptr || aDesc.myFramesInFlight == 0u ) {
         return false;
     }
 
@@ -85,6 +87,58 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return false;
     }
 
+    const std::array< Rhi::DescriptorSetLayoutBinding, 1 > objectTableBindings = { {
+        { 0, Rhi_DescriptorType::StorageBuffer, 1, Rhi_ShaderStage::Vertex },
+    } };
+    Rhi::DescriptorSetLayoutDesc                           objectTableLayoutDesc{};
+    objectTableLayoutDesc.myBindings     = objectTableBindings.data();
+    objectTableLayoutDesc.myBindingCount = static_cast< uint32_t >( objectTableBindings.size() );
+    aState.myObjectTableSetLayout        = Rhi::DeviceCreateDescriptorSetLayout( aDevice, objectTableLayoutDesc );
+    if ( !aState.myObjectTableSetLayout ) {
+        DestroyResources( aDevice, aState );
+        return false;
+    }
+
+    Rhi::PipelineLayoutDesc objectTablePipelineLayoutDesc{};
+    objectTablePipelineLayoutDesc.mySetLayouts     = &aState.myObjectTableSetLayout;
+    objectTablePipelineLayoutDesc.mySetLayoutCount = 1;
+    objectTablePipelineLayoutDesc.myPushRanges     = &push;
+    objectTablePipelineLayoutDesc.myPushRangeCount = 1;
+    aState.myObjectTableLayout                     = Rhi::DeviceCreatePipelineLayout( aDevice, objectTablePipelineLayoutDesc );
+    if ( !aState.myObjectTableLayout ) {
+        DestroyResources( aDevice, aState );
+        return false;
+    }
+
+    const std::array< Rhi::DescriptorPoolSize, 1 > objectTablePoolSizes = { {
+        { Rhi_DescriptorType::StorageBuffer, aDesc.myFramesInFlight },
+    } };
+    Rhi::DescriptorPoolDesc                        objectTablePoolDesc{};
+    objectTablePoolDesc.myMaxSets       = aDesc.myFramesInFlight;
+    objectTablePoolDesc.myPoolSizes     = objectTablePoolSizes.data();
+    objectTablePoolDesc.myPoolSizeCount = static_cast< uint32_t >( objectTablePoolSizes.size() );
+    aState.myObjectTablePool            = Rhi::DeviceCreateDescriptorPool( aDevice, objectTablePoolDesc );
+    if ( !aState.myObjectTablePool ) {
+        DestroyResources( aDevice, aState );
+        return false;
+    }
+
+    aState.myObjectTableSets.assign( aDesc.myFramesInFlight, Rhi_DescriptorSet{} );
+    for ( uint32_t frame = 0; frame < aDesc.myFramesInFlight; ++frame ) {
+        aState.myObjectTableSets[ frame ] = Rhi::DeviceAllocateDescriptorSet( aDevice, aState.myObjectTablePool, aState.myObjectTableSetLayout );
+        if ( !aState.myObjectTableSets[ frame ] ) {
+            DestroyResources( aDevice, aState );
+            return false;
+        }
+        Rhi::DescriptorBufferWrite write{};
+        write.mySet        = aState.myObjectTableSets[ frame ];
+        write.myBinding    = 0;
+        write.myType       = Rhi_DescriptorType::StorageBuffer;
+        write.myBuffer     = aDesc.myShadowObjectBuffers[ frame ];
+        write.myRangeBytes = 0;
+        Rhi::DeviceUpdateDescriptorBuffers( aDevice, &write, 1 );
+    }
+
     Rhi::SamplerDesc compareSampler{};
     compareSampler.myMagFilter     = Rhi_Filter::Linear;
     compareSampler.myMinFilter     = Rhi_Filter::Linear;
@@ -111,10 +165,12 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return false;
     }
 
-    Rhi_ShaderModule vert = Rhi::DeviceCreateShaderModule( aDevice, aDesc.myVertSpirv, aDesc.myVertSpirvBytes );
-    Rhi_ShaderModule frag = Rhi::DeviceCreateShaderModule( aDevice, aDesc.myFragSpirv, aDesc.myFragSpirvBytes );
-    if ( !vert || !frag ) {
+    Rhi_ShaderModule vert            = Rhi::DeviceCreateShaderModule( aDevice, aDesc.myVertSpirv, aDesc.myVertSpirvBytes );
+    Rhi_ShaderModule objectTableVert = Rhi::DeviceCreateShaderModule( aDevice, aDesc.myObjectTableVertSpirv, aDesc.myObjectTableVertSpirvBytes );
+    Rhi_ShaderModule frag            = Rhi::DeviceCreateShaderModule( aDevice, aDesc.myFragSpirv, aDesc.myFragSpirvBytes );
+    if ( !vert || !objectTableVert || !frag ) {
         Rhi::DeviceDestroyShaderModule( aDevice, vert );
+        Rhi::DeviceDestroyShaderModule( aDevice, objectTableVert );
         Rhi::DeviceDestroyShaderModule( aDevice, frag );
         DestroyResources( aDevice, aState );
         return false;
@@ -137,9 +193,15 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     pipeDesc.myVertexInput            = Gfx_MakeStandardVertexInputDesc();
 
     aState.myPipeline = Rhi::DeviceCreateGraphicsPipeline( aDevice, pipeDesc );
+
+    pipeDesc.myVertexShader      = objectTableVert;
+    pipeDesc.myLayout            = aState.myObjectTableLayout;
+    aState.myObjectTablePipeline = Rhi::DeviceCreateGraphicsPipeline( aDevice, pipeDesc );
+
     Rhi::DeviceDestroyShaderModule( aDevice, vert );
+    Rhi::DeviceDestroyShaderModule( aDevice, objectTableVert );
     Rhi::DeviceDestroyShaderModule( aDevice, frag );
-    if ( !aState.myPipeline ) {
+    if ( !aState.myPipeline || !aState.myObjectTablePipeline ) {
         DestroyResources( aDevice, aState );
         return false;
     }
@@ -152,8 +214,26 @@ void DestroyResources( Rhi_Device& aDevice, PassState& aState ) {
     if ( aState.myPipeline ) {
         Rhi::DeviceDestroyPipeline( aDevice, aState.myPipeline );
     }
+    if ( aState.myObjectTablePipeline ) {
+        Rhi::DeviceDestroyPipeline( aDevice, aState.myObjectTablePipeline );
+    }
     if ( aState.myLayout ) {
         Rhi::DeviceDestroyPipelineLayout( aDevice, aState.myLayout );
+    }
+    if ( aState.myObjectTableLayout ) {
+        Rhi::DeviceDestroyPipelineLayout( aDevice, aState.myObjectTableLayout );
+    }
+    for ( Rhi_DescriptorSet& set : aState.myObjectTableSets ) {
+        if ( set ) {
+            Rhi::DeviceDestroyDescriptorSet( aDevice, set );
+        }
+    }
+    aState.myObjectTableSets.clear();
+    if ( aState.myObjectTablePool ) {
+        Rhi::DeviceDestroyDescriptorPool( aDevice, aState.myObjectTablePool );
+    }
+    if ( aState.myObjectTableSetLayout ) {
+        Rhi::DeviceDestroyDescriptorSetLayout( aDevice, aState.myObjectTableSetLayout );
     }
     if ( aState.myCompareSampler ) {
         Rhi::DeviceDestroySampler( aDevice, aState.myCompareSampler );
@@ -194,6 +274,9 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
 
     Rhi::CommandListBeginRenderPass( aCmd, begin );
     Rhi::CommandListBindPipeline( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myPipeline );
+    if ( aGpu.myRecordMode == RecordMode::DirectObjectTable || aGpu.myRecordMode == RecordMode::IndirectCpu ) {
+        Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet );
+    }
     const uint32_t cascadeCount = std::max( 1u, std::min( aInput.myCascadeCount, kCascadeCount ) );
     for ( uint32_t cascadeIndex = 0; cascadeIndex < cascadeCount; ++cascadeIndex ) {
         const uint32_t tileX = cascadeIndex % kAtlasGrid;
@@ -207,27 +290,44 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
         const glm::mat4 lightViewProj = aInput.myLightViewProj != nullptr ? aInput.myLightViewProj[ cascadeIndex ] : glm::mat4( 1.0f );
         Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( lightViewProj ), &lightViewProj );
 
-        Rhi_Buffer boundVertexBuffer{};
-        Rhi_Buffer boundIndexBuffer{};
-        uint32_t   boundDynamicOffset = UINT32_MAX;
-        for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
-            const DrawItem& draw = aInput.myDraws[ i ];
-            if ( boundVertexBuffer.myId != draw.myVertexBuffer.myId ) {
-                Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
-                boundVertexBuffer = draw.myVertexBuffer;
+        if ( aGpu.myRecordMode == RecordMode::IndirectCpu ) {
+            for ( uint32_t groupIndex = 0; groupIndex < aInput.myIndirectGroupCount; ++groupIndex ) {
+                const IndirectGroup& group = aInput.myIndirectGroups[ groupIndex ];
+                if ( group.myDrawCount == 0u ) {
+                    continue;
+                }
+                Rhi::CommandListBindVertexBuffer( aCmd, 0, group.myVertexBuffer, 0 );
+                Rhi::CommandListBindIndexBuffer( aCmd, group.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
+                if ( aInput.myDrawCallsOut != nullptr ) {
+                    ( *aInput.myDrawCallsOut )++;
+                }
+                Rhi::CommandListDrawIndexedIndirect( aCmd, aInput.myIndirectBuffer, group.myIndirectOffsetBytes, group.myDrawCount, 20u );
             }
-            if ( boundIndexBuffer.myId != draw.myIndexBuffer.myId ) {
-                Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
-                boundIndexBuffer = draw.myIndexBuffer;
+        }
+        else {
+            Rhi_Buffer boundVertexBuffer{};
+            Rhi_Buffer boundIndexBuffer{};
+            uint32_t   boundDynamicOffset = UINT32_MAX;
+            for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
+                const DrawItem& draw = aInput.myDraws[ i ];
+                if ( boundVertexBuffer.myId != draw.myVertexBuffer.myId ) {
+                    Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
+                    boundVertexBuffer = draw.myVertexBuffer;
+                }
+                if ( boundIndexBuffer.myId != draw.myIndexBuffer.myId ) {
+                    Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
+                    boundIndexBuffer = draw.myIndexBuffer;
+                }
+                if ( aGpu.myRecordMode == RecordMode::DirectDynamicUbo && boundDynamicOffset != draw.myDynamicOffset ) {
+                    Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
+                    boundDynamicOffset = draw.myDynamicOffset;
+                }
+                if ( aInput.myDrawCallsOut != nullptr ) {
+                    ( *aInput.myDrawCallsOut )++;
+                }
+                const uint32_t firstInstance = aGpu.myRecordMode == RecordMode::DirectObjectTable ? draw.myObjectIndex : 0u;
+                Rhi::CommandListDrawIndexed( aCmd, draw.myIndexCount, 1, 0, 0, firstInstance );
             }
-            if ( boundDynamicOffset != draw.myDynamicOffset ) {
-                Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
-                boundDynamicOffset = draw.myDynamicOffset;
-            }
-            if ( aInput.myDrawCallsOut != nullptr ) {
-                ( *aInput.myDrawCallsOut )++;
-            }
-            Rhi::CommandListDrawIndexed( aCmd, draw.myIndexCount, 1, 0, 0, 0 );
         }
     }
 

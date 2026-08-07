@@ -46,9 +46,29 @@ namespace {
         throw std::runtime_error( "tuning: unknown AO method: " + aName );
     }
 
+    Gpu_ShadowRecordMode ShadowRecordModeFromString( const std::string& aName ) {
+        if ( aName == Gpu_ShadowRecordModeLabel( Gpu_ShadowRecordMode::DirectDynamicUbo ) ) {
+            return Gpu_ShadowRecordMode::DirectDynamicUbo;
+        }
+        if ( aName == Gpu_ShadowRecordModeLabel( Gpu_ShadowRecordMode::DirectObjectTable ) ) {
+            return Gpu_ShadowRecordMode::DirectObjectTable;
+        }
+        if ( aName == Gpu_ShadowRecordModeLabel( Gpu_ShadowRecordMode::IndirectCpu ) ) {
+            return Gpu_ShadowRecordMode::IndirectCpu;
+        }
+        if ( aName == Gpu_ShadowRecordModeLabel( Gpu_ShadowRecordMode::IndirectGpuShared ) ) {
+            return Gpu_ShadowRecordMode::IndirectGpuShared;
+        }
+        if ( aName == Gpu_ShadowRecordModeLabel( Gpu_ShadowRecordMode::IndirectGpuCascade ) ) {
+            return Gpu_ShadowRecordMode::IndirectGpuCascade;
+        }
+        throw std::runtime_error( "tuning: unknown shadow record mode: " + aName );
+    }
+
     nlohmann::json LightingToJson( const Gfx_LightingSettings& aLighting ) {
         return nlohmann::json{
             { "shadowsEnabled", aLighting.myShadowsEnabled },
+            { "shadowRecordMode", Gpu_ShadowRecordModeLabel( aLighting.myShadowRecordMode ) },
             { "shadowCascadeCount", aLighting.myShadowCascadeCount },
             { "shadowMaxDistance", aLighting.myShadowMaxDistance },
             { "shadowSplitLambda", aLighting.myShadowSplitLambda },
@@ -85,6 +105,9 @@ namespace {
     void LightingFromJson( const nlohmann::json& aJson, Gfx_LightingSettings& aOut ) {
         if ( aJson.contains( "shadowsEnabled" ) ) {
             aOut.myShadowsEnabled = aJson[ "shadowsEnabled" ].get< bool >();
+        }
+        if ( aJson.contains( "shadowRecordMode" ) ) {
+            aOut.myShadowRecordMode = ShadowRecordModeFromString( aJson[ "shadowRecordMode" ].get< std::string >() );
         }
         if ( aJson.contains( "shadowCascadeCount" ) ) {
             aOut.myShadowCascadeCount = std::clamp( aJson[ "shadowCascadeCount" ].get< uint32_t >(), 1u, 4u );

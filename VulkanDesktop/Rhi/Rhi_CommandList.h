@@ -66,6 +66,9 @@ void CommandListDrawIndexed( Rhi_CommandList& aList, uint32_t aIndexCount, uint3
 
 void CommandListDrawIndexedIndirect( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint32_t aDrawCount, uint32_t aStrideBytes );
 
+void CommandListDrawIndexedIndirectCount( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, Rhi_Buffer aCountBuffer, uint64_t aCountOffsetBytes,
+                                          uint32_t aMaxDrawCount, uint32_t aStrideBytes );
+
 void CommandListFillBuffer( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint64_t aSizeBytes, uint32_t aData );
 
 struct BufferCopy {

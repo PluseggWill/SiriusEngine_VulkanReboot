@@ -229,6 +229,16 @@ void UtilLightingPanel::BuildShadowContents( Gfx_LightingSettings& aLightingSett
         ImGui::SetTooltip( "Directional cascaded shadow atlas. Auto-disabled when sun is below horizon (Z-up)." );
     }
 
+    const char* recordModeLabels[] = { "directDynamicUbo", "directObjectTable", "indirectCpu", "indirectGpuShared", "indirectGpuCascade" };
+    int         recordModeIndex    = static_cast< int >( aLightingSettings.myShadowRecordMode );
+    if ( ImGui::Combo( "Record mode", &recordModeIndex, recordModeLabels, IM_ARRAYSIZE( recordModeLabels ) ) ) {
+        recordModeIndex                      = std::clamp( recordModeIndex, 0, 4 );
+        aLightingSettings.myShadowRecordMode = static_cast< Gpu_ShadowRecordMode >( recordModeIndex );
+    }
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "directObjectTable is the SIG-P1 object SSBO path. Indirect modes currently fall back until their prerequisites are landed." );
+    }
+
     int cascadeCount = static_cast< int >( aLightingSettings.myShadowCascadeCount );
     if ( ImGui::SliderInt( "Cascade count", &cascadeCount, 1, 4 ) ) {
         aLightingSettings.myShadowCascadeCount = static_cast< uint32_t >( std::clamp( cascadeCount, 1, 4 ) );

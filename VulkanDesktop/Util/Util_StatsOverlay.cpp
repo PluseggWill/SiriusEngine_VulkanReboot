@@ -49,9 +49,17 @@ void UtilStatsOverlay::BuildContents( const Util_FrameStats& aStats ) {
 
     if ( ImGui::CollapsingHeader( "Shadow stats", ImGuiTreeNodeFlags_None ) ) {
         ImGui::Text( "Shadow pass: %s", aStats.myShadowPassActive ? "active" : "inactive" );
+        ImGui::Text( "Record mode: requested=%s effective=%s", Gpu_ShadowRecordModeLabel( aStats.myShadowRequestedRecordMode ),
+                     Gpu_ShadowRecordModeLabel( aStats.myShadowEffectiveRecordMode ) );
+        if ( aStats.myShadowFallbackReason != Gpu_ShadowRecordFallbackReason::None ) {
+            ImGui::TextColored( ImVec4( 1.0f, 0.72f, 0.25f, 1.0f ), "Fallback: %s", Gpu_ShadowRecordFallbackReasonLabel( aStats.myShadowFallbackReason ) );
+        }
         ImGui::Text( "Map: %u  cascades: %u", aStats.myShadowMapSize, aStats.myShadowCascadeCount );
         ImGui::Text( "Candidates: %u  culled: %u", aStats.myShadowCandidateDraws, aStats.myShadowCulledDraws );
         ImGui::Text( "Casters: %u draws  %llu indices", aStats.myShadowCasterDraws, static_cast< unsigned long long >( aStats.myShadowIndexCount ) );
+        ImGui::Text( "Objects: %u  indirect cmds: %u  mesh groups: %u", aStats.myShadowObjectCount, aStats.myShadowIndirectCommands, aStats.myShadowMeshGroups );
+        ImGui::Text( "Cascade cmds: [%u, %u, %u, %u]", aStats.myShadowCommandsPerCascade[ 0 ], aStats.myShadowCommandsPerCascade[ 1 ], aStats.myShadowCommandsPerCascade[ 2 ],
+                     aStats.myShadowCommandsPerCascade[ 3 ] );
         ImGui::Text( "Ortho: %.2f x %.2f  texel: %.4f wu", aStats.myShadowOrthoWidth, aStats.myShadowOrthoHeight, aStats.myShadowWorldTexelSize );
         ImGui::Separator();
         ImGui::Text( "Contact soft: %s", aStats.myContactSoftActive ? "active" : "inactive" );

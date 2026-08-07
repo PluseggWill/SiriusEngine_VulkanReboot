@@ -8,12 +8,19 @@ void Util_FrameStats::ResetPerFrameCounters() {
     myPipelineBinds    = 0;
     myMaterialSetBinds = 0;
 
-    myShadowPassActive      = false;
-    myShadowMapSize         = 0;
-    myShadowCascadeCount    = 0;
-    myShadowCandidateDraws  = 0;
-    myShadowCulledDraws     = 0;
-    myShadowCasterDraws     = 0;
+    myShadowPassActive          = false;
+    myShadowMapSize             = 0;
+    myShadowCascadeCount        = 0;
+    myShadowCandidateDraws      = 0;
+    myShadowCulledDraws         = 0;
+    myShadowCasterDraws         = 0;
+    myShadowRequestedRecordMode = Gpu_ShadowRecordMode::DirectDynamicUbo;
+    myShadowEffectiveRecordMode = Gpu_ShadowRecordMode::DirectDynamicUbo;
+    myShadowFallbackReason      = Gpu_ShadowRecordFallbackReason::None;
+    myShadowObjectCount         = 0;
+    myShadowIndirectCommands    = 0;
+    myShadowMeshGroups          = 0;
+    myShadowCommandsPerCascade.fill( 0 );
     myShadowIndexCount      = 0;
     myShadowOrthoWidth      = 0.f;
     myShadowOrthoHeight     = 0.f;
@@ -21,6 +28,18 @@ void Util_FrameStats::ResetPerFrameCounters() {
     myContactSoftActive     = false;
     myContactSoftDispatches = 0;
     myContactSoftPixelCount = 0;
+}
+
+void Util_FrameStats::SetShadowRecordMetrics( Gpu_ShadowRecordMode aRequestedMode, Gpu_ShadowRecordMode aEffectiveMode, Gpu_ShadowRecordFallbackReason aFallbackReason,
+                                              uint32_t aObjectCount, uint32_t aIndirectCommands, uint32_t aMeshGroups,
+                                              const std::array< uint32_t, kGpuMaxShadowCascades >& aCommandsPerCascade ) {
+    myShadowRequestedRecordMode = aRequestedMode;
+    myShadowEffectiveRecordMode = aEffectiveMode;
+    myShadowFallbackReason      = aFallbackReason;
+    myShadowObjectCount         = aObjectCount;
+    myShadowIndirectCommands    = aIndirectCommands;
+    myShadowMeshGroups          = aMeshGroups;
+    myShadowCommandsPerCascade  = aCommandsPerCascade;
 }
 
 void Util_FrameStats::SetDrawStreamMetrics( uint32_t aActiveEntities, uint32_t aVisibleOpaqueDraws, uint32_t aVisibleTransparentDraws, uint32_t aOpaqueBatchRuns,

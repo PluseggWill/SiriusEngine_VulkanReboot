@@ -23,6 +23,14 @@ struct Vk_FrameData {
     void*              myInstanceSlabMapped = nullptr;
     VkDescriptorSet    myObjectDescriptor;  // set 2 | UNIFORM_BUFFER_DYNAMIC | instance slab
 
+    // SIG-P1: dense shadow object table SSBO, indexed by firstInstance/gl_InstanceIndex.
+    Vk_AllocatedBuffer myShadowObjectBuffer;
+    void*              myShadowObjectMapped = nullptr;
+
+    // SIG-P3: CPU-built shadow indexed-indirect commands, grouped by mesh buffers.
+    Vk_AllocatedBuffer myShadowIndirectBuffer;
+    void*              myShadowIndirectMapped = nullptr;
+
     // M2 prep §A: CPU-filled VkDrawIndexedIndirectCommand[] + Gpu_DrawTemplate[] (GPU cull will consume same layout).
     // Partitioned per view via myDrawBufferBaseIndex in Gfx_FrameRenderPacket (see Vk_FrameDrawPrep).
     Vk_AllocatedBuffer myDrawIndirectBuffer;

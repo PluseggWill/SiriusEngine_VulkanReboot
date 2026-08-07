@@ -20,6 +20,8 @@ void DeviceDestroy( Rhi_Device& aDevice );
 // True when a logical device is available (wrap path or future full create).
 [[nodiscard]] bool DeviceHasLogicalDevice( const Rhi_Device& aDevice );
 
+[[nodiscard]] bool DeviceSupportsDrawIndexedIndirectCount( const Rhi_Device& aDevice );
+
 [[nodiscard]] Rhi_CommandList DeviceCreateCommandList( Rhi_Device& aDevice );
 
 void CommandListDestroy( Rhi_CommandList& aList );

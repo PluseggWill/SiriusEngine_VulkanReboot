@@ -28,6 +28,9 @@ struct Vk_DeviceContext {
     VkCommandPool myGraphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool myTransferCommandPool = VK_NULL_HANDLE;
 
+    bool                              myDrawIndirectCountSupported  = false;
+    PFN_vkCmdDrawIndexedIndirectCount myCmdDrawIndexedIndirectCount = nullptr;
+
     VmaAllocator myAllocator = VK_NULL_HANDLE;
 
     Vk_DeletionQueue myDeletionQueue;

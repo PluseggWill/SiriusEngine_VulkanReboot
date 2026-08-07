@@ -340,6 +340,8 @@ private:
 
     void CreateInstanceSlabs();
 
+    void CreateShadowObjectBuffers();
+
     void CreateDrawTemplateBuffers();
 
     void CreateEntityRecordBuffers();

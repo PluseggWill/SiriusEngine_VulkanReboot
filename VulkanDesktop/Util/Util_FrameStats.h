@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include "../RenderContract/Gpu_LightingGlobals.h"
+
 constexpr int FRAME_HISTORY_COUNT = 120;
 
 // Rolling frame metrics for ImGui Performance overlay and optional --perf-log.
@@ -21,19 +23,26 @@ struct Util_FrameStats {
     uint32_t myMaterialSetBinds = 0;
 
     // Shadow baseline metrics (SHD-A1). CPU-visible counters only; GPU timestamps land later.
-    bool     myShadowPassActive      = false;
-    uint32_t myShadowMapSize         = 0;
-    uint32_t myShadowCascadeCount    = 0;
-    uint32_t myShadowCandidateDraws  = 0;
-    uint32_t myShadowCulledDraws     = 0;
-    uint32_t myShadowCasterDraws     = 0;
-    uint64_t myShadowIndexCount      = 0;
-    float    myShadowOrthoWidth      = 0.f;
-    float    myShadowOrthoHeight     = 0.f;
-    float    myShadowWorldTexelSize  = 0.f;
-    bool     myContactSoftActive     = false;
-    uint32_t myContactSoftDispatches = 0;
-    uint32_t myContactSoftPixelCount = 0;
+    bool                                          myShadowPassActive          = false;
+    uint32_t                                      myShadowMapSize             = 0;
+    uint32_t                                      myShadowCascadeCount        = 0;
+    uint32_t                                      myShadowCandidateDraws      = 0;
+    uint32_t                                      myShadowCulledDraws         = 0;
+    uint32_t                                      myShadowCasterDraws         = 0;
+    Gpu_ShadowRecordMode                          myShadowRequestedRecordMode = Gpu_ShadowRecordMode::DirectDynamicUbo;
+    Gpu_ShadowRecordMode                          myShadowEffectiveRecordMode = Gpu_ShadowRecordMode::DirectDynamicUbo;
+    Gpu_ShadowRecordFallbackReason                myShadowFallbackReason      = Gpu_ShadowRecordFallbackReason::None;
+    uint32_t                                      myShadowObjectCount         = 0;
+    uint32_t                                      myShadowIndirectCommands    = 0;
+    uint32_t                                      myShadowMeshGroups          = 0;
+    std::array< uint32_t, kGpuMaxShadowCascades > myShadowCommandsPerCascade{};
+    uint64_t                                      myShadowIndexCount      = 0;
+    float                                         myShadowOrthoWidth      = 0.f;
+    float                                         myShadowOrthoHeight     = 0.f;
+    float                                         myShadowWorldTexelSize  = 0.f;
+    bool                                          myContactSoftActive     = false;
+    uint32_t                                      myContactSoftDispatches = 0;
+    uint32_t                                      myContactSoftPixelCount = 0;
 
     // Post-cull draw stream (set each frame before record; not cleared by ResetPerFrameCounters).
     uint32_t myActiveEntities          = 0;
@@ -65,6 +74,9 @@ struct Util_FrameStats {
                                uint32_t aTransparentBatchRuns );
     void SetShadowMapMetrics( uint32_t aMapSize, uint32_t aCascadeCount, uint32_t aCasterDraws, uint64_t aIndexCount, float aOrthoWidth, float aOrthoHeight,
                               float aWorldTexelSize );
+    void SetShadowRecordMetrics( Gpu_ShadowRecordMode aRequestedMode, Gpu_ShadowRecordMode aEffectiveMode, Gpu_ShadowRecordFallbackReason aFallbackReason,
+                                 uint32_t aObjectCount, uint32_t aIndirectCommands, uint32_t aMeshGroups,
+                                 const std::array< uint32_t, kGpuMaxShadowCascades >& aCommandsPerCascade );
     void SetShadowCasterCullMetrics( uint32_t aCandidateDraws, uint32_t aCulledDraws );
     void SetContactSoftMetrics( uint32_t aDispatches, uint32_t aPixelCount );
     void RecordInputLatency( float aInputToPresentMs, float aGpuFenceWaitMs, bool aVsyncFifo, float aFrameMs );

@@ -743,6 +743,11 @@ bool DeviceHasLogicalDevice( const Rhi_Device& aDevice ) {
     return HasLogicalDevice( AsDevice( aDevice ) );
 }
 
+bool DeviceSupportsDrawIndexedIndirectCount( const Rhi_Device& aDevice ) {
+    const DeviceImpl* impl = AsDevice( aDevice );
+    return HasLogicalDevice( impl ) && impl->myVk->myDeviceCtx.myDrawIndirectCountSupported;
+}
+
 Rhi_CommandList DeviceCreateCommandList( Rhi_Device& aDevice ) {
     DeviceImpl* deviceImpl = AsDevice( aDevice );
     if ( deviceImpl == nullptr ) {
@@ -964,6 +969,25 @@ void CommandListDrawIndexedIndirect( Rhi_CommandList& aList, Rhi_Buffer aBuffer,
         return;
     }
     vkCmdDrawIndexedIndirect( impl->myCmd, buffer, static_cast< VkDeviceSize >( aOffsetBytes ), aDrawCount, aStrideBytes );
+}
+
+void CommandListDrawIndexedIndirectCount( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, Rhi_Buffer aCountBuffer, uint64_t aCountOffsetBytes,
+                                          uint32_t aMaxDrawCount, uint32_t aStrideBytes ) {
+    CommandListImpl* impl = AsCmd( aList );
+    if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE || aMaxDrawCount == 0 || aStrideBytes == 0 ) {
+        return;
+    }
+    DeviceImpl* device = impl->myDevice;
+    if ( device == nullptr || device->myVk == nullptr || device->myVk->myDeviceCtx.myCmdDrawIndexedIndirectCount == nullptr ) {
+        return;
+    }
+    const VkBuffer buffer      = ResolveVkBuffer( impl, aBuffer );
+    const VkBuffer countBuffer = ResolveVkBuffer( impl, aCountBuffer );
+    if ( buffer == VK_NULL_HANDLE || countBuffer == VK_NULL_HANDLE ) {
+        return;
+    }
+    device->myVk->myDeviceCtx.myCmdDrawIndexedIndirectCount( impl->myCmd, buffer, static_cast< VkDeviceSize >( aOffsetBytes ), countBuffer,
+                                                             static_cast< VkDeviceSize >( aCountOffsetBytes ), aMaxDrawCount, aStrideBytes );
 }
 
 void CommandListFillBuffer( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint64_t aSizeBytes, uint32_t aData ) {

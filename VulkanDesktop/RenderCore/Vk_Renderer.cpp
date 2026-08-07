@@ -10,6 +10,7 @@
 #include "../Gfx/Scene/Gfx_SceneApply.h"
 #include "../Gfx/Scene/Gfx_SceneDesc.h"
 #include "../Platform/Pf_PlatformHost.h"
+#include "../RenderContract/Gpu_ShadowObjectData.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_DebugMessenger.h"
 #include "../Util/Util_EngineConfig.h"
@@ -190,6 +191,7 @@ void Vk_Renderer::InitRenderDevice() {
 
     CreateFrameData();
     CreateInstanceSlabs();
+    CreateShadowObjectBuffers();
     CreateDrawTemplateBuffers();
     CreateEntityRecordBuffers();
     Vk_GpuCull::Init( *this );
@@ -515,6 +517,11 @@ void Vk_Renderer::CreateLogicalDevice() {
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value(), 0, &myRhi.myDeviceCtx.myGraphicsQueue );
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value(), 0, &myRhi.myDeviceCtx.myPresentQueue );
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value(), 0, &myRhi.myDeviceCtx.myTransferQueue );
+
+    myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount =
+        reinterpret_cast< PFN_vkCmdDrawIndexedIndirectCount >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdDrawIndexedIndirectCount" ) );
+    myRhi.myDeviceCtx.myDrawIndirectCountSupported = myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount != nullptr;
+    UtilLogger::Info( "VULKAN", std::string( "drawIndexedIndirectCount=" ) + ( myRhi.myDeviceCtx.myDrawIndirectCountSupported ? "yes" : "no" ) );
 }
 
 void Vk_Renderer::CreateSurface() {
@@ -600,6 +607,41 @@ void Vk_Renderer::CreateInstanceSlabs() {
 
     UtilLogger::Debug( "RESOURCE", "Instance slab: entries=" + std::to_string( VkDescriptorPolicy::kMaxInstanceSlabEntries )
                                        + " stride=" + std::to_string( InstanceSlabStride() ) + " bytes/frame=" + std::to_string( slabSize ) );
+}
+
+void Vk_Renderer::CreateShadowObjectBuffers() {
+    const VkDeviceSize shadowObjectBytes   = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxInstanceSlabEntries ) * sizeof( Gpu_ShadowObjectData );
+    const VkDeviceSize shadowIndirectBytes = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxInstanceSlabEntries ) * sizeof( Gpu_DrawIndirectCommand );
+
+    for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
+        CreateBuffer( shadowObjectBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer, true );
+        CreateBuffer( shadowIndirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer, true );
+
+        void* mapped         = nullptr;
+        void* indirectMapped = nullptr;
+        vmaMapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer.myAllocation, &mapped );
+        vmaMapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer.myAllocation, &indirectMapped );
+        myFrameCtx.myFrameDatas[ i ].myShadowObjectMapped   = mapped;
+        myFrameCtx.myFrameDatas[ i ].myShadowIndirectMapped = indirectMapped;
+
+        myRhi.myDeviceCtx.myDeletionQueue.pushFunction( [ = ]() {
+            if ( myFrameCtx.myFrameDatas[ i ].myShadowObjectMapped != nullptr ) {
+                vmaUnmapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer.myAllocation );
+                myFrameCtx.myFrameDatas[ i ].myShadowObjectMapped = nullptr;
+            }
+            if ( myFrameCtx.myFrameDatas[ i ].myShadowIndirectMapped != nullptr ) {
+                vmaUnmapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer.myAllocation );
+                myFrameCtx.myFrameDatas[ i ].myShadowIndirectMapped = nullptr;
+            }
+            vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer.myBuffer,
+                              myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer.myAllocation );
+            vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer.myBuffer,
+                              myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer.myAllocation );
+        } );
+    }
+
+    UtilLogger::Debug( "RESOURCE", "Shadow object table: entries=" + std::to_string( VkDescriptorPolicy::kMaxInstanceSlabEntries )
+                                       + " objectBytes/frame=" + std::to_string( shadowObjectBytes ) + " indirectBytes/frame=" + std::to_string( shadowIndirectBytes ) );
 }
 
 // M2 prep: persistently mapped indirect + template SSBO rings (CPU fill in FillDrawTemplates; P3 GPU cull reuses layout).

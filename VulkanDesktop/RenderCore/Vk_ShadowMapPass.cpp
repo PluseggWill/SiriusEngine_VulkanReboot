@@ -2,8 +2,12 @@
 #include "Vk_ShadowMapPass.h"
 
 #include "../Gfx/Gfx_RenderPacket.h"
+#include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 #include "../Gfx/Lighting/Gfx_LightingMath.h"
 #include "../Gfx/Shadow/Gfx_ShadowMapPass.h"
+#include "../RenderContract/Gpu_DrawTemplate.h"
+#include "../RenderContract/Gpu_ObjectData.h"
+#include "../RenderContract/Gpu_ShadowObjectData.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "Vk_DescriptorPolicy.h"
@@ -12,6 +16,7 @@
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
 
+#include "../Rhi/Rhi_Device.h"
 #include "../Rhi/Rhi_Enums.h"
 
 #include <array>
@@ -21,8 +26,49 @@
 
 namespace {
 
-constexpr char kShadowVertSpv[] = "VulkanDesktop/Shader_Generated/ShadowMapVert.spv";
-constexpr char kShadowFragSpv[] = "VulkanDesktop/Shader_Generated/ShadowMapFrag.spv";
+struct ShadowRecordModeResolution {
+    Gpu_ShadowRecordMode           myRequested = Gpu_ShadowRecordMode::DirectDynamicUbo;
+    Gpu_ShadowRecordMode           myEffective = Gpu_ShadowRecordMode::DirectDynamicUbo;
+    Gpu_ShadowRecordFallbackReason myReason    = Gpu_ShadowRecordFallbackReason::None;
+};
+
+ShadowRecordModeResolution ResolveShadowRecordMode( const Gfx_LightingSettings& aSettings, bool aObjectTableAvailable, bool aIndirectCpuAvailable,
+                                                    bool aIndirectCountSupported ) {
+    ShadowRecordModeResolution resolution{};
+    resolution.myRequested = aSettings.myShadowRecordMode;
+    switch ( aSettings.myShadowRecordMode ) {
+    case Gpu_ShadowRecordMode::DirectDynamicUbo:
+        resolution.myEffective = Gpu_ShadowRecordMode::DirectDynamicUbo;
+        resolution.myReason    = Gpu_ShadowRecordFallbackReason::None;
+        break;
+    case Gpu_ShadowRecordMode::DirectObjectTable:
+        resolution.myEffective = aObjectTableAvailable ? Gpu_ShadowRecordMode::DirectObjectTable : Gpu_ShadowRecordMode::DirectDynamicUbo;
+        resolution.myReason    = aObjectTableAvailable ? Gpu_ShadowRecordFallbackReason::None : Gpu_ShadowRecordFallbackReason::ObjectTableMissing;
+        break;
+    case Gpu_ShadowRecordMode::IndirectCpu:
+        resolution.myEffective = aObjectTableAvailable && aIndirectCpuAvailable ? Gpu_ShadowRecordMode::IndirectCpu
+                                 : aObjectTableAvailable                        ? Gpu_ShadowRecordMode::DirectObjectTable
+                                                                                : Gpu_ShadowRecordMode::DirectDynamicUbo;
+        resolution.myReason    = aObjectTableAvailable && aIndirectCpuAvailable ? Gpu_ShadowRecordFallbackReason::None : Gpu_ShadowRecordFallbackReason::IndirectCpuMissing;
+        break;
+    case Gpu_ShadowRecordMode::IndirectGpuShared:
+    case Gpu_ShadowRecordMode::IndirectGpuCascade:
+        resolution.myEffective = aObjectTableAvailable && aIndirectCpuAvailable ? Gpu_ShadowRecordMode::IndirectCpu
+                                 : aObjectTableAvailable                        ? Gpu_ShadowRecordMode::DirectObjectTable
+                                                                                : Gpu_ShadowRecordMode::DirectDynamicUbo;
+        resolution.myReason    = aIndirectCountSupported ? Gpu_ShadowRecordFallbackReason::IndirectGpuMissing : Gpu_ShadowRecordFallbackReason::IndirectCountUnsupported;
+        break;
+    default:
+        resolution.myEffective = Gpu_ShadowRecordMode::DirectDynamicUbo;
+        resolution.myReason    = Gpu_ShadowRecordFallbackReason::ObjectTableMissing;
+        break;
+    }
+    return resolution;
+}
+
+constexpr char kShadowVertSpv[]            = "VulkanDesktop/Shader_Generated/ShadowMapVert.spv";
+constexpr char kShadowObjectTableVertSpv[] = "VulkanDesktop/Shader_Generated/ShadowMapObjectTableVert.spv";
+constexpr char kShadowFragSpv[]            = "VulkanDesktop/Shader_Generated/ShadowMapFrag.spv";
 
 Rhi_Format MapDepthFormat( VkFormat aFormat ) {
     switch ( aFormat ) {
@@ -59,22 +105,35 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_ShadowMapPass: unsupported depth format" );
     }
 
-    const std::string         vertPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kShadowVertSpv );
-    const std::string         fragPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kShadowFragSpv );
-    const std::vector< char > vertSpv  = LoadSpirvBytes( vertPath );
-    const std::vector< char > fragSpv  = LoadSpirvBytes( fragPath );
+    const std::string         vertPath            = UtilLoader::ResolvePath( aCore.EngineConfig(), kShadowVertSpv );
+    const std::string         objectTableVertPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kShadowObjectTableVertSpv );
+    const std::string         fragPath            = UtilLoader::ResolvePath( aCore.EngineConfig(), kShadowFragSpv );
+    const std::vector< char > vertSpv             = LoadSpirvBytes( vertPath );
+    const std::vector< char > objectTableVertSpv  = LoadSpirvBytes( objectTableVertPath );
+    const std::vector< char > fragSpv             = LoadSpirvBytes( fragPath );
 
     Gfx_ShadowMapPass::ResourcesInitDesc desc{};
     desc.myDepthFormat = depthFormat;
     // Object set layout borrow — only referenced while the shadow pipeline layout is built.
     desc.myObjectSetLayout = RhiVulkan::DescriptorSetLayoutAdopt( aCore.myGfxRhiDevice, aCore.mySceneGpuCtx.myObjectSetLayout );
-    desc.myVertSpirv       = vertSpv.data();
-    desc.myVertSpirvBytes  = vertSpv.size();
-    desc.myFragSpirv       = fragSpv.data();
-    desc.myFragSpirvBytes  = fragSpv.size();
+    std::array< Rhi_Buffer, MAX_FRAMES_IN_FLIGHT > shadowObjectBuffers{};
+    for ( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i ) {
+        shadowObjectBuffers[ i ] = RhiVulkan::BufferAdopt( aCore.myGfxRhiDevice, aCore.myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer.myBuffer );
+    }
+    desc.myShadowObjectBuffers       = shadowObjectBuffers.data();
+    desc.myFramesInFlight            = MAX_FRAMES_IN_FLIGHT;
+    desc.myVertSpirv                 = vertSpv.data();
+    desc.myVertSpirvBytes            = vertSpv.size();
+    desc.myObjectTableVertSpirv      = objectTableVertSpv.data();
+    desc.myObjectTableVertSpirvBytes = objectTableVertSpv.size();
+    desc.myFragSpirv                 = fragSpv.data();
+    desc.myFragSpirvBytes            = fragSpv.size();
 
     const bool created = Gfx_ShadowMapPass::CreateResources( aCore.myGfxRhiDevice, desc, aCore.myPasses.myShadowMapState.myGfx );
     Rhi::DeviceDestroyDescriptorSetLayout( aCore.myGfxRhiDevice, desc.myObjectSetLayout );
+    for ( Rhi_Buffer& buffer : shadowObjectBuffers ) {
+        Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, buffer );
+    }
     if ( !created ) {
         throw std::runtime_error( "Vk_ShadowMapPass: Gfx CreateResources failed" );
     }
@@ -191,8 +250,19 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
         return;
     }
 
+    Vk_FrameData& frame                = aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ];
+    const bool    objectTableAvailable = aCore.myPasses.myShadowMapState.myGfx.myObjectTablePipeline && frame.myShadowObjectMapped != nullptr
+                                      && frame.myInstanceSlabMapped != nullptr
+                                      && aCore.myFrameCtx.myCurrentFrame < aCore.myPasses.myShadowMapState.myGfx.myObjectTableSets.size();
+    const bool indirectCpuAvailable           = objectTableAvailable && frame.myShadowIndirectMapped != nullptr && frame.myShadowIndirectBuffer.myBuffer != VK_NULL_HANDLE;
+    const bool indirectCountSupported         = Rhi::DeviceSupportsDrawIndexedIndirectCount( aCore.myGfxRhiDevice );
+    ShadowRecordModeResolution modeResolution = ResolveShadowRecordMode( aCore.myLightingSettings, objectTableAvailable, indirectCpuAvailable, indirectCountSupported );
+    std::array< uint32_t, kGpuMaxShadowCascades > commandCounts{};
+
     const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
     if ( !Gfx_LightingMath::Gfx_ShouldCompareDirectionalShadows( aCore.myLightingSettings.myShadowsEnabled, sunDir ) ) {
+        aCore.myFrameStats.SetShadowRecordMetrics( modeResolution.myRequested, modeResolution.myEffective, Gpu_ShadowRecordFallbackReason::ShadowsDisabled, 0u, 0u, 0u,
+                                                   commandCounts );
         Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( aCore, aCore.myFrameCtx.myCurrentFrame );
         return;
     }
@@ -220,7 +290,14 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
     // Per-frame borrows of RenderCore-owned mesh buffers; destroyed right after Record.
     std::vector< Gfx_ShadowMapPass::DrawItem > draws;
     draws.reserve( aCasterPass.myDraws.size() );
-    uint64_t shadowIndexCount = 0;
+    uint64_t                                        shadowIndexCount   = 0;
+    auto* const                                     shadowObjectBase   = static_cast< Gpu_ShadowObjectData* >( frame.myShadowObjectMapped );
+    auto* const                                     shadowIndirectBase = static_cast< Gpu_DrawIndirectCommand* >( frame.myShadowIndirectMapped );
+    const char* const                               instanceSlabBase   = static_cast< const char* >( frame.myInstanceSlabMapped );
+    uint32_t                                        shadowObjectCount  = 0;
+    std::vector< Gfx_ShadowMapPass::IndirectGroup > indirectGroups;
+    indirectGroups.reserve( aCasterPass.myBatchRuns.size() );
+    bool indirectOverflow = false;
     for ( const Gfx_BatchRun& batch : aCasterPass.myBatchRuns ) {
         for ( uint32_t drawIndex = 0; drawIndex < batch.myDrawCount; ++drawIndex ) {
             const Gfx_DrawInstance&     draw = aCasterPass.myDraws[ batch.myFirstDrawIndex + drawIndex ];
@@ -230,22 +307,76 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
             item.myIndexBuffer   = RhiVulkan::BufferAdopt( aCore.myGfxRhiDevice, mesh.myIndexBuffer.myBuffer );
             item.myIndexCount    = mesh.myIndexCount;
             item.myDynamicOffset = draw.myInstanceDataOffset;
+            item.myObjectIndex   = shadowObjectCount;
+            if ( ( modeResolution.myEffective == Gpu_ShadowRecordMode::DirectObjectTable || modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu )
+                 && shadowObjectBase != nullptr && instanceSlabBase != nullptr ) {
+                const auto* objectData                        = reinterpret_cast< const Gpu_ObjectData* >( instanceSlabBase + draw.myInstanceDataOffset );
+                shadowObjectBase[ shadowObjectCount ].myModel = objectData->model;
+            }
+            if ( modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu && shadowIndirectBase != nullptr ) {
+                if ( shadowObjectCount >= VkDescriptorPolicy::kMaxInstanceSlabEntries ) {
+                    indirectOverflow = true;
+                }
+                else {
+                    Gpu_DrawIndirectCommand command{};
+                    command.indexCount                      = mesh.myIndexCount;
+                    command.instanceCount                   = 1u;
+                    command.firstIndex                      = 0u;
+                    command.vertexOffset                    = 0;
+                    command.firstInstance                   = shadowObjectCount;
+                    shadowIndirectBase[ shadowObjectCount ] = command;
+
+                    if ( indirectGroups.empty() || indirectGroups.back().myVertexBuffer.myId != item.myVertexBuffer.myId
+                         || indirectGroups.back().myIndexBuffer.myId != item.myIndexBuffer.myId ) {
+                        Gfx_ShadowMapPass::IndirectGroup group{};
+                        group.myVertexBuffer        = item.myVertexBuffer;
+                        group.myIndexBuffer         = item.myIndexBuffer;
+                        group.myIndirectOffsetBytes = static_cast< uint64_t >( shadowObjectCount ) * sizeof( Gpu_DrawIndirectCommand );
+                        group.myDrawCount           = 1u;
+                        indirectGroups.push_back( group );
+                    }
+                    else {
+                        indirectGroups.back().myDrawCount++;
+                    }
+                }
+            }
+            ++shadowObjectCount;
             draws.push_back( item );
             shadowIndexCount += static_cast< uint64_t >( mesh.myIndexCount );
         }
+    }
+    if ( indirectOverflow ) {
+        modeResolution.myEffective = objectTableAvailable ? Gpu_ShadowRecordMode::DirectObjectTable : Gpu_ShadowRecordMode::DirectDynamicUbo;
+        modeResolution.myReason    = Gpu_ShadowRecordFallbackReason::IndirectCpuMissing;
+        indirectGroups.clear();
     }
 
     aCore.myFrameStats.SetShadowMapMetrics( Gfx_ShadowMapPass::kAtlasSize, shadowSetup.myCascadeCount, static_cast< uint32_t >( draws.size() ),
                                             shadowIndexCount * static_cast< uint64_t >( shadowSetup.myCascadeCount ), shadowSetup.myCascades[ 0 ].myOrthoWidth,
                                             shadowSetup.myCascades[ 0 ].myOrthoHeight, shadowSetup.myCascades[ 0 ].myWorldTexelSize );
+    for ( uint32_t i = 0; i < shadowSetup.myCascadeCount && i < commandCounts.size(); ++i ) {
+        commandCounts[ i ] = static_cast< uint32_t >( draws.size() );
+    }
+    const bool     usesObjectTable = modeResolution.myEffective == Gpu_ShadowRecordMode::DirectObjectTable || modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu;
+    const uint32_t reportedObjectCount      = usesObjectTable ? shadowObjectCount : 0u;
+    const uint32_t reportedIndirectCommands = modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu ? shadowObjectCount : 0u;
+    const uint32_t reportedMeshGroups       = modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu ? static_cast< uint32_t >( indirectGroups.size() ) : 0u;
+    aCore.myFrameStats.SetShadowRecordMetrics( modeResolution.myRequested, modeResolution.myEffective, modeResolution.myReason, reportedObjectCount, reportedIndirectCommands,
+                                               reportedMeshGroups, commandCounts );
 
     const auto&                     gfx = state.myGfx;
     Gfx_ShadowMapPass::GpuResources gpu{};
-    gpu.myPipeline    = gfx.myPipeline;
-    gpu.myLayout      = gfx.myLayout;
-    gpu.myObjectSet   = RhiVulkan::DescriptorSetAdopt( aCore.myGfxRhiDevice, aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
-    gpu.myRenderPass  = gfx.myRenderPass;
-    gpu.myFramebuffer = gfx.myFramebuffer;
+    const bool                      useObjectTable = usesObjectTable;
+    gpu.myPipeline                                 = useObjectTable ? gfx.myObjectTablePipeline : gfx.myPipeline;
+    gpu.myLayout                                   = useObjectTable ? gfx.myObjectTableLayout : gfx.myLayout;
+    gpu.myObjectSet                                = useObjectTable
+                                                         ? gfx.myObjectTableSets[ aCore.myFrameCtx.myCurrentFrame ]
+                                                         : RhiVulkan::DescriptorSetAdopt( aCore.myGfxRhiDevice, aCore.myFrameCtx.myFrameDatas[ aCore.myFrameCtx.myCurrentFrame ].myObjectDescriptor );
+    gpu.myRecordMode                               = modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu         ? Gfx_ShadowMapPass::RecordMode::IndirectCpu
+                                                     : modeResolution.myEffective == Gpu_ShadowRecordMode::DirectObjectTable ? Gfx_ShadowMapPass::RecordMode::DirectObjectTable
+                                                                                                                             : Gfx_ShadowMapPass::RecordMode::DirectDynamicUbo;
+    gpu.myRenderPass                               = gfx.myRenderPass;
+    gpu.myFramebuffer                              = gfx.myFramebuffer;
 
     Gfx_ShadowMapPass::RecordInput                            input{};
     std::array< glm::mat4, Gfx_ShadowMapPass::kCascadeCount > cascadeMatrices{};
@@ -263,11 +394,24 @@ void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, const Gfx_P
     input.myDebugLabels        = aEmitDebugLabels;
     input.myDraws              = draws.data();
     input.myDrawCount          = static_cast< uint32_t >( draws.size() );
-    input.myDrawCallsOut       = &aCore.myFrameStats.myDrawCalls;
+    Rhi_Buffer shadowIndirectBuffer{};
+    if ( modeResolution.myEffective == Gpu_ShadowRecordMode::IndirectCpu ) {
+        shadowIndirectBuffer       = RhiVulkan::BufferAdopt( aCore.myGfxRhiDevice, frame.myShadowIndirectBuffer.myBuffer );
+        input.myIndirectBuffer     = shadowIndirectBuffer;
+        input.myIndirectGroups     = indirectGroups.data();
+        input.myIndirectGroupCount = static_cast< uint32_t >( indirectGroups.size() );
+    }
+    input.myDrawCallsOut = &aCore.myFrameStats.myDrawCalls;
 
     Gfx_ShadowMapPass::Record( frameCmd.Get(), gpu, input );
 
-    Rhi::DeviceDestroyDescriptorSet( aCore.myGfxRhiDevice, gpu.myObjectSet );
+    if ( shadowIndirectBuffer ) {
+        Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, shadowIndirectBuffer );
+    }
+
+    if ( !useObjectTable ) {
+        Rhi::DeviceDestroyDescriptorSet( aCore.myGfxRhiDevice, gpu.myObjectSet );
+    }
     for ( Gfx_ShadowMapPass::DrawItem& item : draws ) {
         Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myVertexBuffer );
         Rhi::DeviceDestroyBuffer( aCore.myGfxRhiDevice, item.myIndexBuffer );
