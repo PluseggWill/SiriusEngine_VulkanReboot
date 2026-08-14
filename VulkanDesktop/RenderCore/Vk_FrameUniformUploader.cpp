@@ -89,11 +89,11 @@ void Vk_FrameUniformUploader::UpdateEnvironment( const Vk_Renderer& aCore, uint3
 
 void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, uint32_t aCurrentFrame, const Gfx_LightingMath::Gfx_CsmSetup& aCsmSetup ) {
 
-    const float prefilterMaxMip = aCore.myIblResourcesState.myInitialized ? aCore.myIblResourcesState.myPrefilterMaxMipLevel : 0.0f;
+    const float prefilterMaxMip = aCore.myPasses.myIblResourcesState.myInitialized ? aCore.myPasses.myIblResourcesState.myPrefilterMaxMipLevel : 0.0f;
 
     const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
 
-    Gpu_LightingGlobals globals =
+Gpu_LightingGlobals globals =
         Gfx_BuildLightingGlobals( aCore.myLightingSettings, aCsmSetup.myLightViewProj, aCsmSetup.myCascadeSplits, prefilterMaxMip, sunDir, aCsmSetup.myMapSize );
 
     char* mapData = nullptr;
@@ -113,7 +113,7 @@ void Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( const Vk_Renderer&
 
     const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
 
-    const auto csmParams = BuildCsmParams( aCore );
+const auto csmParams = BuildCsmParams( aCore );
     const auto csmSetup  = Gfx_LightingMath::Gfx_ComputeCsmSetup( sunDir, sceneBounds, aCore.myPrimaryCamera.myEye, aCore.myPrimaryCamera.myView, csmParams,
                                                                   aCore.myShadowMapState.myMapSizeActual );
 

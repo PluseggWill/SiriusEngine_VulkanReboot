@@ -7,22 +7,15 @@
 #include <cmath>
 #include <limits>
 
-// Global for v0 demo sort-key table generation (scene-load will pass view/resource context).
-static uint16_t gMaterialTableGeneration = 0;
-
-void Gfx_SetMaterialTableGenerationForExtract( uint16_t aGeneration ) {
-    gMaterialTableGeneration = aGeneration;
-}
-
 namespace {
 constexpr float kDepthBucketScale = 256.0f;
 
-void AppendDraw( Gfx_ExtractResult& aOut, uint32_t aSlot, const Gfx_SceneSoA& aScene, uint16_t aDepthBucket ) {
+void AppendDraw( Gfx_ExtractResult& aOut, uint32_t aSlot, const Gfx_SceneSoA& aScene, uint16_t aDepthBucket, uint16_t aMaterialTableGeneration ) {
     const uint32_t meshId     = aScene.GetLogicalMeshId( aSlot );
     const uint32_t materialId = aScene.GetMaterialId( aSlot );
     // GfxTests and other CPU-only callers may run extract without full engine init.
     const uint16_t shaderPerm = Gfx_ShaderPermutation::IsInitialized() ? static_cast< uint16_t >( Gfx_ShaderPermutation::GetActiveId() ) : 0;
-    const uint16_t permSlot   = Gfx_ShaderPermutation::EncodeSortKeyPermSlot( shaderPerm, gMaterialTableGeneration );
+    const uint16_t permSlot   = Gfx_ShaderPermutation::EncodeSortKeyPermSlot( shaderPerm, aMaterialTableGeneration );
     const uint64_t sortKey    = Gfx_PackOpaqueSortKey( permSlot, materialId, meshId, aDepthBucket );
 
     Gfx_DrawInstance draw{};
@@ -57,7 +50,7 @@ float Gfx_ComputeEyeSpaceZ( const glm::mat4& aView, const glm::vec3& aWorldPosit
     return eye.z;
 }
 
-void Gfx_ExtractDrawInstances( const Gfx_SceneSoA& aScene, const Gfx_CullViewParams& aView, Gfx_FrameExtract& aOut ) {
+void Gfx_ExtractDrawInstances( const Gfx_SceneSoA& aScene, const Gfx_CullViewParams& aView, uint16_t aMaterialTableGeneration, Gfx_FrameExtract& aOut ) {
     aOut.myOpaque.myVisibleEntityIndices.clear();
     aOut.myOpaque.myDrawInstances.clear();
     aOut.myTransparent.myVisibleEntityIndices.clear();
@@ -74,10 +67,10 @@ void Gfx_ExtractDrawInstances( const Gfx_SceneSoA& aScene, const Gfx_CullViewPar
         const float       eyeSpaceZ   = Gfx_ComputeEyeSpaceZ( aView.myView, Gfx_BoundsCenter( bounds ) );
         const uint16_t    depthBucket = Gfx_ComputeDepthBucket( eyeSpaceZ );
         if ( aScene.GetRenderFlags( slot ) == Gfx_RenderTransparent ) {
-            AppendDraw( aOut.myTransparent, slot, aScene, depthBucket );
+            AppendDraw( aOut.myTransparent, slot, aScene, depthBucket, aMaterialTableGeneration );
         }
         else {
-            AppendDraw( aOut.myOpaque, slot, aScene, depthBucket );
+            AppendDraw( aOut.myOpaque, slot, aScene, depthBucket, aMaterialTableGeneration );
         }
     }
 }

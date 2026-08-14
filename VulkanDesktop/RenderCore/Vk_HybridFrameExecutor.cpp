@@ -1,4 +1,4 @@
-#include "Vk_FrameGraph.h"
+#include "Vk_HybridFrameExecutor.h"
 
 #include "../Gfx/Gfx_FramePacketValidation.h"
 #include "../Gfx/Gfx_RenderPipeline.h"
@@ -35,7 +35,7 @@ void BindHybridSceneDescriptors( Vk_Renderer& aCore, VkCommandBuffer aCommandBuf
     }
 }
 
-void RecordShadow( Vk_FrameGraphContext& aCtx ) {
+void RecordShadow( Vk_HybridFrameExecutorContext& aCtx ) {
     constexpr uint32_t           viewIndex       = 0;
     const Gfx_FrameRenderPacket* packet          = viewIndex < aCtx.myViewCount ? &( *aCtx.myViewPackets )[ viewIndex ] : nullptr;
     const bool                   emitDebugLabels = aCtx.myCore->AreCommandDebugLabelsEnabled();
@@ -48,12 +48,12 @@ void RecordShadow( Vk_FrameGraphContext& aCtx ) {
     }
 }
 
-void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
+void RecordGBuffer( Vk_HybridFrameExecutorContext& aCtx ) {
     Vk_Renderer&                aCore           = *aCtx.myCore;
     const Vk_RenderMaterialPath materialPath    = aCore.myRhi.myDeviceCtx.myMaterialPath;
     const bool                  bindless        = materialPath == Vk_RenderMaterialPath::Bindless;
     const VkPipelineLayout      frameBindLayout = bindless ? aCore.mySceneGpuCtx.myBindlessPipelineLayout : aCore.mySceneGpuCtx.myPipelineLayout;
-    const VkPipeline            gbufferPipeline = bindless ? aCore.myGBufferState.myGBufferPipelineBindless : aCore.myGBufferState.myGBufferPipeline;
+    const VkPipeline            gbufferPipeline = bindless ? aCore.myPasses.myGBufferState.myGBufferPipelineBindless : aCore.myPasses.myGBufferState.myGBufferPipeline;
 
     const bool     legacyDirectDraw = aCtx.myToggles->myLegacyDirectDraw;
     const bool     gpuCullRecord    = aCtx.myToggles->myGpuCullEnabled && !legacyDirectDraw;
@@ -68,15 +68,15 @@ void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
         Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( aCore, aCore.myFrameCtx.myCurrentFrame );
     }
 
-    Rhi_CommandList rpCmd{};
-    bool            gbufferRpOpen = false;
+    Rhi_CommandList                    rpCmd{};
+    bool                               gbufferRpOpen = false;
+    Gfx_HybridDeferredPass::GBufferGpu gpu{};
     if ( aCore.myGfxRhiDevice ) {
         rpCmd = Rhi::DeviceCreateCommandList( aCore.myGfxRhiDevice );
         RhiVulkan::CommandListBindVk( rpCmd, aCtx.myCommandBuffer );
 
-        Gfx_HybridDeferredPass::GBufferGpu gpu{};
-        gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.myGBufferState.myRenderPass );
-        gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.myGBufferState.myFramebuffer );
+        gpu.myRenderPass  = aCore.myPasses.myGBufferState.myGfx.myRenderPass;
+        gpu.myFramebuffer = aCore.myPasses.myGBufferState.myGfx.myFramebuffer;
         gpu.myWidth       = aCore.mySwapchainCtx.mySwapChainExtent.width;
         gpu.myHeight      = aCore.mySwapchainCtx.mySwapChainExtent.height;
         gbufferRpOpen     = Gfx_HybridDeferredPass::BeginGBuffer( rpCmd, gpu );
@@ -106,25 +106,23 @@ void RecordGBuffer( Vk_FrameGraphContext& aCtx ) {
     if ( rpCmd ) {
         Rhi::CommandListDestroy( rpCmd );
     }
-
-    aCore.myGBufferState.myDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 }
 
-void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
+void RecordDeferredTransparent( Vk_HybridFrameExecutorContext& aCtx ) {
     Vk_Renderer& aCore = *aCtx.myCore;
 
     Vk_ShadowMapPass::CmdBarrierForDeferredRead( aCore, aCtx.myCommandBuffer );
     Vk_FgBarrierCompiler::CmdCopyGBufferDepthToSwapchain( aCore, aCtx.myCommandBuffer );
 
-    Rhi_CommandList rpCmd{};
-    bool            hybridRpOpen = false;
+    Rhi_CommandList                   rpCmd{};
+    bool                              hybridRpOpen = false;
+    Gfx_HybridDeferredPass::HybridGpu gpu{};
     if ( aCore.myGfxRhiDevice ) {
         rpCmd = Rhi::DeviceCreateCommandList( aCore.myGfxRhiDevice );
         RhiVulkan::CommandListBindVk( rpCmd, aCtx.myCommandBuffer );
 
-        Gfx_HybridDeferredPass::HybridGpu gpu{};
-        gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.myPostProcessState.myHybridRenderPass );
-        gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.myPostProcessState.myHybridFramebuffer );
+        gpu.myRenderPass  = aCore.myPasses.myPostProcessState.myRhiHybridRenderPass;
+        gpu.myFramebuffer = aCore.myPasses.myPostProcessState.myRhiHybridFramebuffer;
         gpu.myWidth       = aCore.mySwapchainCtx.mySwapChainExtent.width;
         gpu.myHeight      = aCore.mySwapchainCtx.mySwapChainExtent.height;
         hybridRpOpen      = Gfx_HybridDeferredPass::BeginHybrid( rpCmd, gpu );
@@ -181,7 +179,7 @@ void RecordDeferredTransparent( Vk_FrameGraphContext& aCtx ) {
     Vk_SsrPass::RecordHistoryUpdate( aCore, aCtx.myCommandBuffer );
 }
 
-void RecordPass( Gfx_PassId aPassId, Vk_FrameGraphContext& aCtx ) {
+void RecordPass( Gfx_PassId aPassId, Vk_HybridFrameExecutorContext& aCtx ) {
     switch ( aPassId ) {
     case Gfx_PassId::Shadow:
         RecordShadow( aCtx );
@@ -234,9 +232,9 @@ void RecordPass( Gfx_PassId aPassId, Vk_FrameGraphContext& aCtx ) {
 
 }  // namespace
 
-namespace Vk_FrameGraph {
+namespace Vk_HybridFrameExecutor {
 
-void Execute( Vk_FrameGraphContext& aCtx ) {
+void Execute( Vk_HybridFrameExecutorContext& aCtx ) {
     static bool sChainLoggedOnce = false;
     if ( !sChainLoggedOnce ) {
         UtilLogger::Info( "FG", Gfx_RenderPipeline::HybridDeferredChainLabel() );
@@ -253,4 +251,4 @@ void Execute( Vk_FrameGraphContext& aCtx ) {
     }
 }
 
-}  // namespace Vk_FrameGraph
+}  // namespace Vk_HybridFrameExecutor

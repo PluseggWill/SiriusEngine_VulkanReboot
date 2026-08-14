@@ -7,7 +7,7 @@
 
 #include <glm/glm.hpp>
 
-#include "Gfx_SceneSoA.h"
+#include "../Gfx_RenderFlags.h"
 
 // Canonical on-disk scene description (AoS, string ids). Parsed from Data/Scenes/*.json.
 // Hydration into Gfx_SceneSoA + resource table ids is scene-load Phase C (not here).

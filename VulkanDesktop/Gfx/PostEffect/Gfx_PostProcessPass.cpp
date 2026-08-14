@@ -453,14 +453,6 @@ void Destroy( Rhi_Device& aDevice, PassState& aState ) {
     DestroyComputeResources( aDevice, aState );
 }
 
-bool CreateComputePipelines( Rhi_Device& aDevice, const ComputePipelinesInitDesc& aDesc, ComputePassState& aState ) {
-    return CreateComputeResources( aDevice, aDesc, aState );
-}
-
-void DestroyComputePipelines( Rhi_Device& aDevice, ComputePassState& aState ) {
-    DestroyComputeResources( aDevice, aState );
-}
-
 }  // namespace Gfx_PostProcessPass
 
 namespace {

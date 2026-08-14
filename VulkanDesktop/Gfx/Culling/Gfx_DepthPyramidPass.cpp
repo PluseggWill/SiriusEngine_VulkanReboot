@@ -1,7 +1,5 @@
 #include "Gfx_DepthPyramidPass.h"
 
-#include "../PostEffect/Gfx_AoSettings.h"
-
 #include <algorithm>
 #include <array>
 

@@ -19,7 +19,8 @@ void CommandListEndDebugLabel( Rhi_CommandList& aList );
 
 struct ImageBarrier {
     Rhi_Texture       myTexture{};
-    Rhi_ImageLayout   myOldLayout = Rhi_ImageLayout::Undefined;
+    // Auto uses the backend-tracked layout. Use Undefined only when intentionally discarding prior contents.
+    Rhi_ImageLayout   myOldLayout = Rhi_ImageLayout::Auto;
     Rhi_ImageLayout   myNewLayout = Rhi_ImageLayout::General;
     Rhi_PipelineStage mySrcStage  = Rhi_PipelineStage::TopOfPipe;
     Rhi_PipelineStage myDstStage  = Rhi_PipelineStage::BottomOfPipe;
@@ -62,6 +63,20 @@ void CommandListDispatch( Rhi_CommandList& aList, uint32_t aGroupCountX, uint32_
 void CommandListDraw( Rhi_CommandList& aList, uint32_t aVertexCount, uint32_t aInstanceCount, uint32_t aFirstVertex, uint32_t aFirstInstance );
 
 void CommandListDrawIndexed( Rhi_CommandList& aList, uint32_t aIndexCount, uint32_t aInstanceCount, uint32_t aFirstIndex, int32_t aVertexOffset, uint32_t aFirstInstance );
+
+void CommandListDrawIndexedIndirect( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint32_t aDrawCount, uint32_t aStrideBytes );
+
+void CommandListFillBuffer( Rhi_CommandList& aList, Rhi_Buffer aBuffer, uint64_t aOffsetBytes, uint64_t aSizeBytes, uint32_t aData );
+
+struct BufferCopy {
+    Rhi_Buffer mySrc{};
+    Rhi_Buffer myDst{};
+    uint64_t   mySrcOffsetBytes = 0;
+    uint64_t   myDstOffsetBytes = 0;
+    uint64_t   mySizeBytes      = 0;
+};
+
+void CommandListCopyBuffer( Rhi_CommandList& aList, const BufferCopy& aCopy );
 
 void CommandListBindVertexBuffer( Rhi_CommandList& aList, uint32_t aBinding, Rhi_Buffer aBuffer, uint64_t aOffsetBytes = 0 );
 
@@ -125,6 +140,24 @@ struct RenderPassBeginInfo {
 
 void CommandListBeginRenderPass( Rhi_CommandList& aList, const RenderPassBeginInfo& aInfo );
 void CommandListEndRenderPass( Rhi_CommandList& aList );
+
+struct ClearAttachment {
+    ClearValue myValue{};
+    // Vulkan color attachment index in the active render pass; ignored for depth/stencil clears.
+    uint32_t myColorAttachmentIndex = 0;
+};
+
+struct ClearRect {
+    int32_t  myX              = 0;
+    int32_t  myY              = 0;
+    uint32_t myWidth          = 0;
+    uint32_t myHeight         = 0;
+    uint32_t myBaseArrayLayer = 0;
+    uint32_t myLayerCount     = 1;
+};
+
+// Clears attachments inside the currently active render pass.
+void CommandListClearAttachments( Rhi_CommandList& aList, const ClearAttachment* aAttachments, uint32_t aAttachmentCount, const ClearRect* aRects, uint32_t aRectCount );
 
 struct ImageCopy {
     Rhi_Texture     mySrc{};

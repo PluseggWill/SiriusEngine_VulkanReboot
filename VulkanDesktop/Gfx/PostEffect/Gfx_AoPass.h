@@ -56,17 +56,16 @@ struct RecordInput {
     Gfx_AoSettings mySettings{};
     glm::mat4      myView{ 1.0f };
     glm::mat4      myProj{ 1.0f };
-    uint32_t       myWidth                                                      = 0;
-    uint32_t       myHeight                                                     = 0;
-    uint32_t       myFrameIndex                                                 = 0;
-    bool           myDebugLabels                                                = false;
-    bool           myContactSoftActive                                          = false;
-    bool           mySharedTemporalHistoryValid                                 = false;
-    uint32_t*      myTemporalReadIndex                                          = nullptr;
-    bool*          myTemporalHistoryReady                                       = nullptr;
-    LayoutState*   myLayouts                                                    = nullptr;
-    void ( *myPrepareTemporalDescriptors )( void* aUser, uint32_t aFrameIndex ) = nullptr;
-    void* myPrepareTemporalUser                                                 = nullptr;
+    uint32_t       myWidth                      = 0;
+    uint32_t       myHeight                     = 0;
+    uint32_t       myFrameIndex                 = 0;
+    bool           myDebugLabels                = false;
+    bool           myContactSoftActive          = false;
+    bool           mySharedTemporalHistoryValid = false;
+    uint32_t       myTemporalReadIndex          = 0;
+    uint32_t       myTemporalWriteIndex         = 1;
+    bool           myTemporalHistoryReady       = false;
+    LayoutState*   myLayouts                    = nullptr;
 };
 
 struct PassState {

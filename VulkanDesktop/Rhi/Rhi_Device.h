@@ -48,7 +48,8 @@ struct TextureDesc {
 [[nodiscard]] Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc );
 void                      DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture );
 
-// One-shot layout transition (uses transfer queue path on the wrapped device).
+// One-shot layout transition. Pass Rhi_ImageLayout::Auto for oldLayout to use backend-tracked state;
+// pass Undefined only when intentionally discarding prior contents.
 void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, Rhi_ImageLayout aOldLayout, Rhi_ImageLayout aNewLayout );
 
 // Staging upload for small 2D textures; leaves image in ShaderReadOnly.
@@ -105,6 +106,10 @@ void                             DeviceDestroyDescriptorPool( Rhi_Device& aDevic
 
 // Allocated sets are freed when the pool is destroyed.
 [[nodiscard]] Rhi_DescriptorSet DeviceAllocateDescriptorSet( Rhi_Device& aDevice, Rhi_DescriptorPool aPool, Rhi_DescriptorSetLayout aLayout );
+
+// Drops a set's handle mapping (allocated or adopted). Set storage is owned by its pool
+// (allocated) or by an external owner (adopted) — this never frees the set itself.
+void DeviceDestroyDescriptorSet( Rhi_Device& aDevice, Rhi_DescriptorSet& aSet );
 
 struct PushConstantRangeDesc {
     Rhi_ShaderStage myStages      = Rhi_ShaderStage::Compute;
@@ -181,7 +186,27 @@ struct GraphicsPipelineDesc {
     bool                  myBlendEnable            = false;
     bool                  myDynamicViewportScissor = true;
     bool                  myDynamicDepthBias       = false;
-    bool                  myStandardGfxVertexInput = false;
+
+    struct VertexBindingDesc {
+        uint32_t myBinding     = 0;
+        uint32_t myStrideBytes = 0;
+    };
+
+    struct VertexAttributeDesc {
+        uint32_t         myLocation    = 0;
+        uint32_t         myBinding     = 0;
+        Rhi_VertexFormat myFormat      = Rhi_VertexFormat::Undefined;
+        uint32_t         myOffsetBytes = 0;
+    };
+
+    struct VertexInputDesc {
+        const VertexBindingDesc*   myBindings       = nullptr;
+        uint32_t                   myBindingCount   = 0;
+        const VertexAttributeDesc* myAttributes     = nullptr;
+        uint32_t                   myAttributeCount = 0;
+    };
+
+    VertexInputDesc myVertexInput{};
 };
 
 [[nodiscard]] Rhi_Pipeline DeviceCreateGraphicsPipeline( Rhi_Device& aDevice, const GraphicsPipelineDesc& aDesc );

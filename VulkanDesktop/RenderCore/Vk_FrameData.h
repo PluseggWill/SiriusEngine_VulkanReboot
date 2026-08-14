@@ -38,5 +38,4 @@ struct Vk_FrameData {
     Vk_AllocatedBuffer myGpuCullIndirectBuffer;
     void*              myGpuCullIndirectMapped = nullptr;
     Vk_AllocatedBuffer myGpuCullVisibleCountBuffer;  // GPU-only atomic visible count (reset via vkCmdFillBuffer)
-    VkDescriptorSet    myGpuCullDescriptorSet = VK_NULL_HANDLE;
 };

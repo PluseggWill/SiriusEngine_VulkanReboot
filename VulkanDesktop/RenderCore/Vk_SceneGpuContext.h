@@ -2,7 +2,7 @@
 
 #include "Vk_FrameDrawPrep.h"
 #include "Vk_ResourceTables.h"
-#include "Vk_Types.h"  // Vk_RenderObject
+#include "Vk_Types.h"  // Vk_AllocatedBuffer / Vk_TextureResource / Vk_DeletionQueue
 
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -40,9 +40,8 @@ struct Vk_SceneGpuContext {
 
     Vk_TextureResource myAoFallbackWhite{};  // 1×1 white R8G8B8A8_UNORM, bound to Set 0 binding 8 (aoMap)
 
-    Vk_ResourceTables              myResourceTables;
-    std::vector< Vk_RenderObject > myRenderObjects;
-    Vk_FrameDrawPrep               myDrawPrep;
+    Vk_ResourceTables myResourceTables;
+    Vk_FrameDrawPrep  myDrawPrep;
 
     Vk_DeletionQueue mySceneDeletionQueue;
 };

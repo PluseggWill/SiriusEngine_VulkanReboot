@@ -197,10 +197,4 @@ void DestroyComputeResources( Rhi_Device& aDevice, PassState& aState );
 void DestroyTonemapResources( Rhi_Device& aDevice, PassState& aState );
 void Destroy( Rhi_Device& aDevice, PassState& aState );
 
-// Legacy aliases used while RC migrates call sites.
-using ComputePassState         = PassState;
-using ComputePipelinesInitDesc = ComputeInitDesc;
-[[nodiscard]] bool CreateComputePipelines( Rhi_Device& aDevice, const ComputePipelinesInitDesc& aDesc, ComputePassState& aState );
-void               DestroyComputePipelines( Rhi_Device& aDevice, ComputePassState& aState );
-
 }  // namespace Gfx_PostProcessPass

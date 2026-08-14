@@ -407,33 +407,33 @@ void Vk_DescriptorSystem::CreateTextureSampler( Vk_Renderer& aCore ) {
 }
 
 void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
-    if ( !aCore.myIblResourcesState.myInitialized || !aCore.myShadowMapState.myInitialized ) {
+    if ( !aCore.myPasses.myIblResourcesState.myInitialized || !aCore.myPasses.myShadowMapState.myInitialized ) {
         throw std::runtime_error( "CreateDescriptorSets requires IBL and shadow map resources (InitRenderDevice order)" );
     }
 
     VkDescriptorImageInfo shadowInfo{};
-    shadowInfo.sampler     = RhiVulkan::SamplerGetVk( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myCompareSampler );
-    shadowInfo.imageView   = RhiVulkan::TextureGetVkView( aCore.myGfxRhiDevice, aCore.myShadowMapState.myGfx.myDepth );
+    shadowInfo.sampler     = RhiVulkan::SamplerGetVk( aCore.myGfxRhiDevice, aCore.myPasses.myShadowMapState.myGfx.myCompareSampler );
+    shadowInfo.imageView   = RhiVulkan::TextureGetVkView( aCore.myGfxRhiDevice, aCore.myPasses.myShadowMapState.myGfx.myDepth );
     shadowInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
     VkDescriptorImageInfo irradianceInfo{};
-    irradianceInfo.sampler     = aCore.myIblResourcesState.myCubemapSampler;
-    irradianceInfo.imageView   = aCore.myIblResourcesState.myIrradiance.ImageView();
+    irradianceInfo.sampler     = aCore.myPasses.myIblResourcesState.myCubemapSampler;
+    irradianceInfo.imageView   = aCore.myPasses.myIblResourcesState.myIrradiance.ImageView();
     irradianceInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
     VkDescriptorImageInfo prefilterInfo{};
-    prefilterInfo.sampler     = aCore.myIblResourcesState.myCubemapSampler;
-    prefilterInfo.imageView   = aCore.myIblResourcesState.myPrefilter.ImageView();
+    prefilterInfo.sampler     = aCore.myPasses.myIblResourcesState.myCubemapSampler;
+    prefilterInfo.imageView   = aCore.myPasses.myIblResourcesState.myPrefilter.ImageView();
     prefilterInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
     VkDescriptorImageInfo brdfLutInfo{};
-    brdfLutInfo.sampler     = aCore.myIblResourcesState.myBrdfLutSampler;
-    brdfLutInfo.imageView   = aCore.myIblResourcesState.myBrdfLut.ImageView();
+    brdfLutInfo.sampler     = aCore.myPasses.myIblResourcesState.myBrdfLutSampler;
+    brdfLutInfo.imageView   = aCore.myPasses.myIblResourcesState.myBrdfLut.ImageView();
     brdfLutInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
     VkDescriptorImageInfo skyInfo{};
-    skyInfo.sampler     = aCore.myIblResourcesState.myCubemapSampler;
-    skyInfo.imageView   = aCore.myIblResourcesState.mySky.ImageView();
+    skyInfo.sampler     = aCore.myPasses.myIblResourcesState.myCubemapSampler;
+    skyInfo.imageView   = aCore.myPasses.myIblResourcesState.mySky.ImageView();
     skyInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
     // 1×1 white fallback for aoMap binding (forward path; deferred path binds the actual AO texture at runtime).

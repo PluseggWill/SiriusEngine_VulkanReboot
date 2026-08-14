@@ -25,30 +25,32 @@ void CommandListBindVk( Rhi_CommandList& aList, VkCommandBuffer aCommandBuffer )
 [[nodiscard]] VkCommandBuffer CommandListGetVk( const Rhi_CommandList& aList );
 
 // Non-owning adopt helpers for gradual pass migration (Gfx still uses Rhi types).
-[[nodiscard]] Rhi_Pipeline            PipelineAdopt( VkPipeline aPipeline );
-[[nodiscard]] Rhi_PipelineLayout      PipelineLayoutAdopt( VkPipelineLayout aLayout );
-[[nodiscard]] Rhi_DescriptorSet       DescriptorSetAdopt( VkDescriptorSet aSet );
-[[nodiscard]] Rhi_DescriptorSetLayout DescriptorSetLayoutAdopt( VkDescriptorSetLayout aLayout );
-[[nodiscard]] Rhi_Sampler             SamplerAdopt( VkSampler aSampler );
-[[nodiscard]] Rhi_RenderPass          RenderPassAdopt( VkRenderPass aRenderPass );
-[[nodiscard]] Rhi_Framebuffer         FramebufferAdopt( VkFramebuffer aFramebuffer );
+// CONTRACT: adopt registers the native handle in aDevice's tables as non-owned, so every
+// resolve is a table lookup (never a pointer reinterpret). Destroy the returned handle with
+// the matching Rhi::DeviceDestroy* (Rhi::DeviceDestroyDescriptorSet for sets) once the last
+// Rhi use is done — adopted entries are only erased from the tables, never vkDestroy'd.
+// Double-adopting the same native handle returns distinct ids (no dedupe).
+[[nodiscard]] Rhi_Pipeline            PipelineAdopt( const Rhi_Device& aDevice, VkPipeline aPipeline );
+[[nodiscard]] Rhi_PipelineLayout      PipelineLayoutAdopt( const Rhi_Device& aDevice, VkPipelineLayout aLayout );
+[[nodiscard]] Rhi_DescriptorSet       DescriptorSetAdopt( const Rhi_Device& aDevice, VkDescriptorSet aSet );
+[[nodiscard]] Rhi_DescriptorSetLayout DescriptorSetLayoutAdopt( const Rhi_Device& aDevice, VkDescriptorSetLayout aLayout );
+[[nodiscard]] Rhi_Sampler             SamplerAdopt( const Rhi_Device& aDevice, VkSampler aSampler );
+[[nodiscard]] Rhi_RenderPass          RenderPassAdopt( const Rhi_Device& aDevice, VkRenderPass aRenderPass );
+[[nodiscard]] Rhi_Framebuffer         FramebufferAdopt( const Rhi_Device& aDevice, VkFramebuffer aFramebuffer );
 // Registers a non-owned image/view on aDevice so barriers / TextureGetVk* work.
 [[nodiscard]] Rhi_Texture TextureAdopt( const Rhi_Device& aDevice, VkImage aImage, VkImageView aView, VkFormat aFormat, uint32_t aMipLevels );
-[[nodiscard]] Rhi_Buffer  BufferAdopt( VkBuffer aBuffer );
+[[nodiscard]] Rhi_Buffer  BufferAdopt( const Rhi_Device& aDevice, VkBuffer aBuffer );
 
 [[nodiscard]] VkPipeline            PipelineGetVk( const Rhi_Device& aDevice, Rhi_Pipeline aPipeline );
 [[nodiscard]] VkPipelineLayout      PipelineLayoutGetVk( const Rhi_Device& aDevice, Rhi_PipelineLayout aLayout );
 [[nodiscard]] VkDescriptorSet       DescriptorSetGetVk( const Rhi_Device& aDevice, Rhi_DescriptorSet aSet );
-[[nodiscard]] VkPipeline            PipelineGetVk( Rhi_Pipeline aPipeline );            // adopt-only fallback
-[[nodiscard]] VkPipelineLayout      PipelineLayoutGetVk( Rhi_PipelineLayout aLayout );  // adopt-only fallback
-[[nodiscard]] VkDescriptorSet       DescriptorSetGetVk( Rhi_DescriptorSet aSet );       // adopt-only fallback
 [[nodiscard]] VkRenderPass          RenderPassGetVk( const Rhi_Device& aDevice, Rhi_RenderPass aRenderPass );
 [[nodiscard]] VkFramebuffer         FramebufferGetVk( const Rhi_Device& aDevice, Rhi_Framebuffer aFramebuffer );
-[[nodiscard]] VkRenderPass          RenderPassGetVk( Rhi_RenderPass aRenderPass );     // adopt-only fallback
-[[nodiscard]] VkFramebuffer         FramebufferGetVk( Rhi_Framebuffer aFramebuffer );  // adopt-only fallback
 [[nodiscard]] VkBuffer              BufferGetVk( const Rhi_Device& aDevice, Rhi_Buffer aBuffer );
 [[nodiscard]] VkImage               TextureGetVkImage( const Rhi_Device& aDevice, Rhi_Texture aTexture );
 [[nodiscard]] VkImageView           TextureGetVkView( const Rhi_Device& aDevice, Rhi_Texture aTexture );
+[[nodiscard]] VkImageLayout         TextureGetVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture );
+void                                TextureNoteVkLayout( const Rhi_Device& aDevice, Rhi_Texture aTexture, VkImageLayout aLayout );
 [[nodiscard]] VkSampler             SamplerGetVk( const Rhi_Device& aDevice, Rhi_Sampler aSampler );
 [[nodiscard]] VkDescriptorSetLayout DescriptorSetLayoutGetVk( const Rhi_Device& aDevice, Rhi_DescriptorSetLayout aLayout );
 [[nodiscard]] VkDescriptorPool      DescriptorPoolGetVk( const Rhi_Device& aDevice, Rhi_DescriptorPool aPool );

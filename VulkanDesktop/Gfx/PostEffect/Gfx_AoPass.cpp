@@ -229,21 +229,11 @@ void RecordClassicBlur( Rhi_CommandList& aCmd, const Gfx_AoPass::GpuResources& a
 
 void RecordTemporalFilter( Rhi_CommandList& aCmd, const Gfx_AoPass::GpuResources& aGpu, Gfx_AoPass::RecordInput& aInput ) {
     if ( !aInput.mySettings.myTemporalEnabled ) {
-        if ( aInput.myTemporalHistoryReady != nullptr ) {
-            *aInput.myTemporalHistoryReady = false;
-        }
-        return;
-    }
-    if ( aInput.myTemporalReadIndex == nullptr || aInput.myTemporalHistoryReady == nullptr ) {
         return;
     }
 
-    if ( aInput.myPrepareTemporalDescriptors != nullptr ) {
-        aInput.myPrepareTemporalDescriptors( aInput.myPrepareTemporalUser, aInput.myFrameIndex );
-    }
-
-    const uint32_t    readIndex    = ( *aInput.myTemporalReadIndex ) % 2u;
-    const uint32_t    writeIndex   = ( readIndex + 1u ) % 2u;
+    const uint32_t    readIndex    = aInput.myTemporalReadIndex % 2u;
+    const uint32_t    writeIndex   = aInput.myTemporalWriteIndex % 2u;
     const Rhi_Texture historyRead  = readIndex == 0 ? aGpu.myAoHistory0 : aGpu.myAoHistory1;
     const Rhi_Texture historyWrite = writeIndex == 0 ? aGpu.myAoHistory0 : aGpu.myAoHistory1;
 
@@ -251,7 +241,7 @@ void RecordTemporalFilter( Rhi_CommandList& aCmd, const Gfx_AoPass::GpuResources
                   Rhi_PipelineStage::ComputeShader, Rhi_PipelineStage::ComputeShader );
     aInput.myLayouts->myAoRaw = Rhi_ImageLayout::ShaderReadOnly;
 
-    const bool              historyReady        = *aInput.myTemporalHistoryReady;
+    const bool              historyReady        = aInput.myTemporalHistoryReady;
     const Rhi_ImageLayout   historyReadOld      = historyReady ? Rhi_ImageLayout::ShaderReadOnly : Rhi_ImageLayout::Undefined;
     const Rhi_PipelineStage historyReadSrcStage = historyReady ? Rhi_PipelineStage::ComputeShader : Rhi_PipelineStage::TopOfPipe;
     BarrierColor( aCmd, historyRead, historyReadOld, Rhi_ImageLayout::ShaderReadOnly, historyReady ? Rhi_Access::ShaderWrite : Rhi_Access::None, Rhi_Access::ShaderRead,
@@ -293,9 +283,7 @@ void RecordTemporalFilter( Rhi_CommandList& aCmd, const Gfx_AoPass::GpuResources
     BarrierColor( aCmd, historyWrite, Rhi_ImageLayout::TransferSrc, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::TransferRead, Rhi_Access::ShaderRead,
                   Rhi_PipelineStage::Transfer, Rhi_PipelineStage::FragmentShader | Rhi_PipelineStage::ComputeShader );
 
-    *aInput.myTemporalReadIndex    = writeIndex;
-    *aInput.myTemporalHistoryReady = true;
-    aInput.myLayouts->myAoRaw      = Rhi_ImageLayout::ShaderReadOnly;
+    aInput.myLayouts->myAoRaw = Rhi_ImageLayout::ShaderReadOnly;
 }
 
 void TransitionRawForDeferred( Rhi_CommandList& aCmd, Rhi_Texture aRaw, Gfx_AoPass::LayoutState& aLayouts ) {

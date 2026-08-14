@@ -229,7 +229,7 @@ void Vk_GfxPipelineCache::CreateHybridResolveGfxPipelines( Vk_Renderer& aCore ) 
 
     UtilLogger::Info( "PIPELINE", "Creating hybrid-resolve transparent pipelines." );
 
-    const VkRenderPass hybridRenderPass = aCore.myPostProcessState.myHybridRenderPass;
+    const VkRenderPass hybridRenderPass = aCore.myPasses.myPostProcessState.myHybridRenderPass;
 
     VkShaderModule vertShaderModule = aCore.CreateShaderModule( aCore.GetSceneVertShaderPath() );
     VkShaderModule fragShaderModule = aCore.CreateShaderModule( aCore.GetSceneFragShaderPath() );

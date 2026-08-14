@@ -95,6 +95,10 @@ bool Vk_Renderer::HasLoadedScene() const {
     return mySceneGpuLoaded;
 }
 
+uint16_t Vk_Renderer::GetMaterialTableGeneration() const {
+    return mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration();
+}
+
 void Vk_Renderer::SetSize( const uint32_t aWidth, const uint32_t aHeight ) {
     myPlatformCtx.myWidth  = aWidth;
     myPlatformCtx.myHeight = aHeight;
@@ -136,6 +140,7 @@ void Vk_Renderer::Clear() {
     // Device-lifetime Gfx resources (ShadowMap Init in InitRenderDevice) must free VMA
     // allocations before the allocator is destroyed via myDeletionQueue.
     Vk_ShadowMapPass::Destroy( *this );
+    Vk_GpuCull::Destroy( *this );
     Rhi::DeviceDestroy( myGfxRhiDevice );
 
     mySwapchainCtx.mySwapChainDeletionQueue.flush();
@@ -249,7 +254,6 @@ void Vk_Renderer::LoadSceneGpuResources( const Gfx_SceneGpuLoadParams& aLoadPara
     }
 
     Vk_DescriptorSystem::InitSceneDescriptors( *this );
-    Gfx_SetMaterialTableGenerationForExtract( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() );
     InitImGui();
     mySceneGpuLoaded = true;
     Vk_Temporal::NotifySceneSwap( *this );
@@ -297,7 +301,6 @@ void Vk_Renderer::UnloadSceneGpuResources() {
 
     mySceneGpuCtx.myDrawPrep.ClearFrameOutputs();
     mySceneGpuCtx.myDrawPrep.ResetLogState();
-    Gfx_SetMaterialTableGenerationForExtract( 0 );
 
     myLoadedSceneLogicalPath.clear();
     myBoundSceneSoA  = nullptr;
@@ -335,7 +338,6 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     // Sampler maxLod is created once at scene load; mip growth after hot reload is uncommon for DDS packs.
 
     Vk_DescriptorSystem::RecreateMaterialDescriptors( *this );
-    Gfx_SetMaterialTableGenerationForExtract( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() );
 
     UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources completed." );
 }
@@ -717,10 +719,6 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     vkWaitForFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence, VK_TRUE, UINT64_MAX );
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
 
-    if ( !Vk_SwapchainHost::AcquireNextImage( *this, frameData, aOut.myImageIndex ) ) {
-        return false;
-    }
-
     myFrameStats.ResetPerFrameCounters();
 
     const uint32_t activeViewCount = std::min( aViewCount, kGfxMaxRenderViews );
@@ -826,6 +824,11 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
         UtilLogger::Debug( "BINDLESS", "recording with materialTableGeneration=" + std::to_string( mySceneGpuCtx.myResourceTables.GetMaterialTableGeneration() )
                                            + " materialSetBinds=" + std::to_string( myFrameStats.myMaterialSetBinds ) );
         myBindlessLoggedOnce = true;
+    }
+
+    // Acquire only after CPU prep can no longer fail; an acquired image's semaphore must be waited by a submit.
+    if ( !Vk_SwapchainHost::AcquireNextImage( *this, frameData, aOut.myImageIndex ) ) {
+        return false;
     }
 
     aOut.myOk = true;

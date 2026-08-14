@@ -6,16 +6,13 @@
 #include "../Culling/Gfx_Bounds.h"
 #include <glm/glm.hpp>
 
+#include "../Gfx_RenderFlags.h"
+
 // Columnar scene store (S1 data plane). No Vulkan.
 
 struct Gfx_StableEntityId {
     uint32_t myIndex      = UINT32_MAX;
     uint32_t myGeneration = 0;
-};
-
-enum Gfx_RenderFlags : uint32_t {
-    Gfx_RenderOpaque      = 0,
-    Gfx_RenderTransparent = 1,
 };
 
 class Gfx_SceneSoA {

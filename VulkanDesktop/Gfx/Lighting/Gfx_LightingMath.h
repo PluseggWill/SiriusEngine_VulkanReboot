@@ -70,6 +70,7 @@ inline bool Gfx_ShouldCompareDirectionalShadows( bool aShadowsEnabled, const glm
     return aShadowsEnabled && Gfx_IsSunElevationValidForShadows( aSunDirectionTowardLight );
 }
 
+// Clip-convention contract for the Vulkan viewport/depth model, not a backend API dependency.
 inline glm::mat4 Gfx_VulkanStyleProjection( glm::mat4 aProjection ) {
     aProjection[ 1 ][ 1 ] *= -1.0f;
     return aProjection;
@@ -87,6 +88,7 @@ inline float Gfx_MapClipZToShadowCompareDepth( float aClipZ ) {
 
 // Directional reverse-Z ortho: nearDist/farDist are positive eye distances (nearDist < farDist).
 // ZO near/far args are swapped so near → clipZ≈1, far → clipZ≈0.
+// Clip-convention contract for the Vulkan viewport/depth model, not a backend API dependency.
 inline glm::mat4 Gfx_MakeVulkanOrthoReverseZ( float aLeft, float aRight, float aBottom, float aTop, float aNearDist, float aFarDist ) {
     return Gfx_VulkanStyleProjection( glm::orthoRH_ZO( aLeft, aRight, aBottom, aTop, aFarDist, aNearDist ) );
 }

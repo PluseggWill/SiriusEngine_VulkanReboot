@@ -44,7 +44,7 @@ std::vector< char > LoadSpirvBytes( const std::string& aPath ) {
 }
 
 bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
-    Vk_SsrState& state = aCore.mySsrState;
+    Vk_SsrState& state = aCore.myPasses.mySsrState;
     Rhi_Device&  rhi   = aCore.myGfxRhiDevice;
 
     const uint32_t width  = aCore.mySwapchainCtx.mySwapChainExtent.width;
@@ -67,18 +67,20 @@ bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
 }
 
 void UpdateDescriptorSetImpl( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
-    Vk_SsrState& state = aCore.mySsrState;
+    Vk_SsrState& state = aCore.myPasses.mySsrState;
     Rhi_Device&  rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || !state.myGfx.mySetsAllocated || !state.myGfx.myImagesReady ) {
         return;
     }
 
-    Rhi_Texture depthTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myDepth.Image(), aCore.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
-    Rhi_Texture normalTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myNormalRoughness.Image(), aCore.myGBufferState.myNormalRoughness.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture worldPosTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myWorldPosition.Image(), aCore.myGBufferState.myWorldPosition.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture albedoTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myAlbedo.Image(), aCore.myGBufferState.myAlbedo.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
+    Rhi_Texture depthTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+    Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
+                                                     VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
+                                                       VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture albedoTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myAlbedo.Image(), aCore.myPasses.myGBufferState.myAlbedo.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
 
     const uint32_t readIndex   = state.myHistoryWriteIndex;
     Rhi_Texture    historyRead = ( readIndex == 0 ) ? state.myGfx.myHistory0 : state.myGfx.myHistory1;
@@ -91,8 +93,8 @@ void UpdateDescriptorSetImpl( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     desc.myGBufferWorldPos = worldPosTex;
     desc.myGBufferAlbedo   = albedoTex;
     desc.myHistoryRead     = historyRead;
-    desc.myHiZ             = aCore.myDepthPyramidState.myGfx.myPyramid;
-    desc.myHiZSampler      = aCore.myDepthPyramidState.myGfx.myPyramidSampler;
+    desc.myHiZ             = aCore.myPasses.myDepthPyramidState.myGfx.myPyramid;
+    desc.myHiZSampler      = aCore.myPasses.myDepthPyramidState.myGfx.myPyramidSampler;
     Gfx_SsrPass::UpdateDescriptors( rhi, desc, state.myGfx );
 
     Rhi::DeviceDestroyTexture( rhi, depthTex );
@@ -109,7 +111,7 @@ void CreatePipeline( Vk_Renderer& aCore ) {
     pipeDesc.mySpirvCode      = spirv.data();
     pipeDesc.mySpirvBytes     = spirv.size();
     pipeDesc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
-    if ( !Gfx_SsrPass::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.mySsrState.myGfx ) ) {
+    if ( !Gfx_SsrPass::CreatePipeline( aCore.myGfxRhiDevice, pipeDesc, aCore.myPasses.mySsrState.myGfx ) ) {
         throw std::runtime_error( "Vk_SsrPass: Gfx CreatePipeline failed" );
     }
     UtilLogger::Info( "PIPELINE", "SSR compute pipeline created (Gfx)." );
@@ -124,24 +126,24 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
 }
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.mySsrState.myInitialized ) {
+    if ( !aCore.myPasses.mySsrState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_SsrPass::Destroy( aCore.myGfxRhiDevice, aCore.mySsrState.myGfx );
+        Gfx_SsrPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.mySsrState.myGfx );
     }
-    Vk_SsrPassDetail::gSsrLayout         = VK_IMAGE_LAYOUT_UNDEFINED;
-    Vk_SsrPassDetail::gHistoryLayouts    = { VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED };
-    aCore.mySsrState.myHistoryReady      = false;
-    aCore.mySsrState.myHistoryWriteIndex = 0u;
-    aCore.mySsrState.myInitialized       = false;
+    Vk_SsrPassDetail::gSsrLayout                  = VK_IMAGE_LAYOUT_UNDEFINED;
+    Vk_SsrPassDetail::gHistoryLayouts             = { VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED };
+    aCore.myPasses.mySsrState.myHistoryReady      = false;
+    aCore.myPasses.mySsrState.myHistoryWriteIndex = 0u;
+    aCore.myPasses.mySsrState.myInitialized       = false;
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    if ( !aCore.mySsrState.myInitialized ) {
+    if ( !aCore.myPasses.mySsrState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
@@ -150,35 +152,35 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_SsrPass: recreate images failed" );
     }
-    Vk_SsrPassDetail::gSsrLayout    = VK_IMAGE_LAYOUT_UNDEFINED;
-    aCore.mySsrState.myHistoryReady = false;
+    Vk_SsrPassDetail::gSsrLayout             = VK_IMAGE_LAYOUT_UNDEFINED;
+    aCore.myPasses.mySsrState.myHistoryReady = false;
     UpdateDescriptorSetImpl( aCore, 0xffffffffu );
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.mySsrState.myInitialized ) {
+    if ( aCore.myPasses.mySsrState.myInitialized ) {
         return;
     }
     if ( !aCore.myGfxRhiDevice ) {
         throw std::runtime_error( "Vk_SsrPass: myGfxRhiDevice required for Gfx Init" );
     }
-    if ( !aCore.myGBufferState.myInitialized || !aCore.myDepthPyramidState.myInitialized || !Vk_PostProcessPass::HasHybridResolve( aCore ) ) {
+    if ( !aCore.myPasses.myGBufferState.myInitialized || !aCore.myPasses.myDepthPyramidState.myInitialized || !Vk_PostProcessPass::HasHybridResolve( aCore ) ) {
         throw std::runtime_error( "Vk_SsrPass::Init requires GBuffer, DepthPyramid, and PostProcess hybrid resolve" );
     }
     UtilLogger::Info( "FG", "Vk_SsrPass::Init (Gfx create)." );
     CreatePipeline( aCore );
     if ( !CreateOrRefreshImages( aCore ) ) {
-        Gfx_SsrPass::Destroy( aCore.myGfxRhiDevice, aCore.mySsrState.myGfx );
+        Gfx_SsrPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.mySsrState.myGfx );
         throw std::runtime_error( "Vk_SsrPass: Gfx CreateOrRecreateImages failed" );
     }
-    aCore.mySsrState.myHistoryReady      = false;
-    aCore.mySsrState.myHistoryWriteIndex = 0u;
+    aCore.myPasses.mySsrState.myHistoryReady      = false;
+    aCore.myPasses.mySsrState.myHistoryWriteIndex = 0u;
     UpdateDescriptorSetImpl( aCore, 0xffffffffu );
-    aCore.mySsrState.myInitialized = true;
+    aCore.myPasses.mySsrState.myInitialized = true;
 }
 
 void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex ) {
-    Vk_SsrState& state = aCore.mySsrState;
+    Vk_SsrState& state = aCore.myPasses.mySsrState;
     if ( !state.myInitialized || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !state.myGfx.mySets[ aFrameIndex ] || !aCore.myGfxRhiDevice ) {
         return;
     }
@@ -228,7 +230,7 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
 }
 
 void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
-    Vk_SsrState& state = aCore.mySsrState;
+    Vk_SsrState& state = aCore.myPasses.mySsrState;
     if ( !state.myInitialized || !Vk_PostProcessPass::HasHybridResolve( aCore ) || !aCore.myGfxRhiDevice ) {
         return;
     }
@@ -238,7 +240,7 @@ void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
         return;
     }
 
-    const Rhi_Texture sceneColor = aCore.myPostProcessState.myGfx.mySceneColor;
+    const Rhi_Texture sceneColor = aCore.myPasses.myPostProcessState.myGfx.mySceneColor;
     if ( !sceneColor ) {
         return;
     }

@@ -102,10 +102,10 @@ void MaybeAutoFitDdgiVolume( Vk_Renderer& aCore, Vk_DeferredLightingState& aStat
 }
 
 bool CreateGfxPipelines( Vk_Renderer& aCore ) {
-    if ( !aCore.myGfxRhiDevice || !aCore.myPostProcessState.myRhiHybridRenderPass ) {
+    if ( !aCore.myGfxRhiDevice || !aCore.myPasses.myPostProcessState.myRhiHybridRenderPass ) {
         return false;
     }
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     Rhi_Device&               rhi   = aCore.myGfxRhiDevice;
 
     const std::string         vertPath     = UtilLoader::ResolvePath( aCore.EngineConfig(), kDeferredVertSpv );
@@ -119,7 +119,7 @@ bool CreateGfxPipelines( Vk_Renderer& aCore ) {
     deferredDesc.myVertSpirvBytes = deferredVert.size();
     deferredDesc.myFragSpirv      = deferredFrag.data();
     deferredDesc.myFragSpirvBytes = deferredFrag.size();
-    deferredDesc.myRenderPass     = aCore.myPostProcessState.myRhiHybridRenderPass;
+    deferredDesc.myRenderPass     = aCore.myPasses.myPostProcessState.myRhiHybridRenderPass;
     deferredDesc.mySampleCount    = 1;  // hybrid resolve color attachment is single-sample
     deferredDesc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
     if ( !Gfx_DeferredLightingPass::CreatePipeline( rhi, deferredDesc, state.myDeferredGfx ) ) {
@@ -145,7 +145,7 @@ bool CreateGfxPipelines( Vk_Renderer& aCore ) {
 
 // Atlas layout: width = probeCountX * probeCountY, height = probeCountZ.
 bool CreateOrRefreshDdgiImages( Vk_Renderer& aCore ) {
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     Rhi_Device&               rhi   = aCore.myGfxRhiDevice;
 
     // Always rebuild: probe counts may have changed and the CPU-side history must reset with the atlas.
@@ -176,13 +176,13 @@ bool CreateOrRefreshDdgiImages( Vk_Renderer& aCore ) {
 // All three sources are already Gfx-owned Rhi_Texture — no Vk adopt required.
 Rhi_Texture SelectDeferredContactTexture( const Vk_Renderer& aCore ) {
     const Gfx_AoSettings&       aoSettings = aCore.myAoSettings;
-    const Vk_ShadowAoSoftState& softState  = aCore.myShadowAoSoftState;
+    const Vk_ShadowAoSoftState& softState  = aCore.myPasses.myShadowAoSoftState;
 
     if ( aoSettings.myContactSoftEnabled && softState.myInitialized ) {
         return softState.myGfx.mySoftPing;
     }
-    if ( aoSettings.myEnabled && aCore.myAoState.myInitialized ) {
-        return aCore.myAoState.myGfx.myAoRaw;
+    if ( aoSettings.myEnabled && aCore.myPasses.myAoState.myInitialized ) {
+        return aCore.myPasses.myAoState.myGfx.myAoRaw;
     }
     if ( softState.myInitialized ) {
         return softState.myGfx.myFallbackContact;
@@ -192,34 +192,37 @@ Rhi_Texture SelectDeferredContactTexture( const Vk_Renderer& aCore ) {
 
 // Per in-flight frame: cluster-list SSBO differs; G-buffer/IBL/shadow views refresh on resize.
 void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     Rhi_Device&               rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !state.myDeferredGfx.mySetsAllocated ) {
         return;
     }
 
     // Temporary adopts for cross-pass Vk_TextureResource-backed resources (G-buffer, shadow map, IBL).
-    Rhi_Texture albedoTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myAlbedo.Image(), aCore.myGBufferState.myAlbedo.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
-    Rhi_Texture normalTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myNormalRoughness.Image(), aCore.myGBufferState.myNormalRoughness.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture worldPosTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myWorldPosition.Image(), aCore.myGBufferState.myWorldPosition.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture depthTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myDepth.Image(), aCore.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
-    Rhi_Texture motionVectorTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myMotionVector.Image(), aCore.myGBufferState.myMotionVector.ImageView(), VK_FORMAT_R16G16_SFLOAT, 1 );
+    Rhi_Texture albedoTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myAlbedo.Image(), aCore.myPasses.myGBufferState.myAlbedo.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
+    Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
+                                                     VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
+                                                       VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture depthTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+    Rhi_Texture motionVectorTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myMotionVector.Image(), aCore.myPasses.myGBufferState.myMotionVector.ImageView(),
+                                                           VK_FORMAT_R16G16_SFLOAT, 1 );
 
-    Rhi_Texture irradianceTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myIblResourcesState.myIrradiance.Image(), aCore.myIblResourcesState.myIrradiance.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
-    Rhi_Texture prefilterTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myIblResourcesState.myPrefilter.Image(), aCore.myIblResourcesState.myPrefilter.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
-    Rhi_Texture skyTex = RhiVulkan::TextureAdopt( rhi, aCore.myIblResourcesState.mySky.Image(), aCore.myIblResourcesState.mySky.ImageView(), VK_FORMAT_R8G8B8A8_SRGB, 1 );
-    Rhi_Texture brdfLutTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myIblResourcesState.myBrdfLut.Image(), aCore.myIblResourcesState.myBrdfLut.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
+    Rhi_Texture irradianceTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myIblResourcesState.myIrradiance.Image(),
+                                                         aCore.myPasses.myIblResourcesState.myIrradiance.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
+    Rhi_Texture prefilterTex  = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myIblResourcesState.myPrefilter.Image(),
+                                                         aCore.myPasses.myIblResourcesState.myPrefilter.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
+    Rhi_Texture skyTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myIblResourcesState.mySky.Image(), aCore.myPasses.myIblResourcesState.mySky.ImageView(), VK_FORMAT_R8G8B8A8_SRGB, 1 );
+    Rhi_Texture brdfLutTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myIblResourcesState.myBrdfLut.Image(), aCore.myPasses.myIblResourcesState.myBrdfLut.ImageView(),
+                                                      VK_FORMAT_R8G8B8A8_UNORM, 1 );
 
-    const Rhi_Sampler iblCubemapSampler = RhiVulkan::SamplerAdopt( aCore.myIblResourcesState.myCubemapSampler );
-    const Rhi_Sampler brdfLutSampler    = RhiVulkan::SamplerAdopt( aCore.myIblResourcesState.myBrdfLutSampler );
+    Rhi_Sampler iblCubemapSampler = RhiVulkan::SamplerAdopt( rhi, aCore.myPasses.myIblResourcesState.myCubemapSampler );
+    Rhi_Sampler brdfLutSampler    = RhiVulkan::SamplerAdopt( rhi, aCore.myPasses.myIblResourcesState.myBrdfLutSampler );
 
-    const Rhi_Buffer lightingGlobalsBuf = RhiVulkan::BufferAdopt( aCore.myLightingGlobalsBuffer.myBuffer );
+    Rhi_Buffer lightingGlobalsBuf = RhiVulkan::BufferAdopt( rhi, aCore.myLightingGlobalsBuffer.myBuffer );
 
     Gfx_DeferredLightingPass::DescriptorUpdateDesc desc{};
     desc.myFrameIndex                 = aFrameIndex;
@@ -227,16 +230,16 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     desc.myNormalRoughness            = normalTex;
     desc.myWorldPos                   = worldPosTex;
     desc.myDepth                      = depthTex;
-    desc.myLightsBuffer               = aCore.myClusterBuildState.myGfx.myLightsBuffer;
+    desc.myLightsBuffer               = aCore.myPasses.myClusterBuildState.myGfx.myLightsBuffer;
     desc.myLightsRangeBytes           = sizeof( Gpu_ClusterLight ) * Gfx_ClusterLighting::kMaxLights;
-    desc.myClusterListBuffer          = aCore.myClusterBuildState.myGfx.myClusterListBuffers[ aFrameIndex ];
+    desc.myClusterListBuffer          = aCore.myPasses.myClusterBuildState.myGfx.myClusterListBuffers[ aFrameIndex ];
     desc.myLightingGlobals            = lightingGlobalsBuf;
     desc.myLightingGlobalsOffsetBytes = aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * aFrameIndex;
     desc.myLightingGlobalsRangeBytes  = sizeof( Gpu_LightingGlobals );
-    desc.myShadowDepth                = aCore.myShadowMapState.myGfx.myDepth;
-    desc.myShadowCompareSampler       = aCore.myShadowMapState.myGfx.myCompareSampler;
-    desc.myShadowDepthRead            = aCore.myShadowMapState.myGfx.myDepth;
-    desc.myShadowDepthReadSampler     = aCore.myShadowMapState.myGfx.myDepthReadSampler;
+    desc.myShadowDepth                = aCore.myPasses.myShadowMapState.myGfx.myDepth;
+    desc.myShadowCompareSampler       = aCore.myPasses.myShadowMapState.myGfx.myCompareSampler;
+    desc.myShadowDepthRead            = aCore.myPasses.myShadowMapState.myGfx.myDepth;
+    desc.myShadowDepthReadSampler     = aCore.myPasses.myShadowMapState.myGfx.myDepthReadSampler;
     desc.myIrradianceIbl              = irradianceTex;
     desc.myPrefilterIbl               = prefilterTex;
     desc.myBrdfLut                    = brdfLutTex;
@@ -244,16 +247,20 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     desc.myBrdfLutSampler             = brdfLutSampler;
     desc.mySky                        = skyTex;
     desc.myAo                         = SelectDeferredContactTexture( aCore );
-    desc.myHiZ                        = aCore.myDepthPyramidState.myGfx.myPyramid;
-    desc.myHiZSampler                 = aCore.myDepthPyramidState.myGfx.myPyramidSampler;
+    desc.myHiZ                        = aCore.myPasses.myDepthPyramidState.myGfx.myPyramid;
+    desc.myHiZSampler                 = aCore.myPasses.myDepthPyramidState.myGfx.myPyramidSampler;
     desc.myDdgiIrradiance             = state.myDdgiGfx.myIrradianceAtlas;
     desc.myDdgiVisibility             = state.myDdgiGfx.myVisibilityAtlas;
-    desc.mySsr                        = aCore.mySsrState.myGfx.mySsrOutput;
-    desc.myBentNormal                 = aCore.myAoState.myGfx.myBentNormalHalf;
+    desc.mySsr                        = aCore.myPasses.mySsrState.myGfx.mySsrOutput;
+    desc.myBentNormal                 = aCore.myPasses.myAoState.myGfx.myBentNormalHalf;
     desc.myMotionVector               = motionVectorTex;
     desc.myFallback                   = albedoTex;
     Gfx_DeferredLightingPass::UpdateDescriptors( rhi, desc, state.myDeferredGfx );
 
+    // Release the temporary adopt records (textures below follow the same pattern).
+    Rhi::DeviceDestroySampler( rhi, iblCubemapSampler );
+    Rhi::DeviceDestroySampler( rhi, brdfLutSampler );
+    Rhi::DeviceDestroyBuffer( rhi, lightingGlobalsBuf );
     Rhi::DeviceDestroyTexture( rhi, albedoTex );
     Rhi::DeviceDestroyTexture( rhi, normalTex );
     Rhi::DeviceDestroyTexture( rhi, worldPosTex );
@@ -266,16 +273,16 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
 }
 
 void UpdateDdgiDescriptors( Vk_Renderer& aCore ) {
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     Rhi_Device&               rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || !state.myDdgiGfx.mySetsAllocated ) {
         return;
     }
 
-    Rhi_Texture worldPosTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myWorldPosition.Image(), aCore.myGBufferState.myWorldPosition.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture normalTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myNormalRoughness.Image(), aCore.myGBufferState.myNormalRoughness.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
+                                                       VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
+                                                     VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
 
     Gfx_DdgiPass::DescriptorUpdateDesc desc{};
     desc.myFramesInFlight  = MAX_FRAMES_IN_FLIGHT;
@@ -318,13 +325,13 @@ Gpu_DeferredLightingPushConstants BuildPushConstants( const Vk_Renderer& aCore )
     push.aoEnabled          = aCore.myAoSettings.myEnabled ? 1.0f : 0.0f;
     push.aoIntensity        = aCore.myAoSettings.myIntensity;
     push.aoPower            = aCore.myAoSettings.myPower;
-    push.contactSoftEnabled = ( aCore.myAoSettings.myContactSoftEnabled && aCore.myShadowAoSoftState.myInitialized ) ? 1.0f : 0.0f;
+    push.contactSoftEnabled = ( aCore.myAoSettings.myContactSoftEnabled && aCore.myPasses.myShadowAoSoftState.myInitialized ) ? 1.0f : 0.0f;
     push.ddgiEnabled        = aCore.myLightingSettings.myDdgiEnabled ? 1.0f : 0.0f;
     push.ddgiIntensity      = aCore.myLightingSettings.myDdgiIntensity;
     push.ddgiDebugOverlay   = aCore.myLightingSettings.myDdgiDebugOverlay;
-    push.ddgiProbeCountX    = aCore.myDeferredLightingState.myDdgiProbeCountX;
-    push.ddgiProbeCountY    = aCore.myDeferredLightingState.myDdgiProbeCountY;
-    push.ddgiProbeCountZ    = aCore.myDeferredLightingState.myDdgiProbeCountZ;
+    push.ddgiProbeCountX    = aCore.myPasses.myDeferredLightingState.myDdgiProbeCountX;
+    push.ddgiProbeCountY    = aCore.myPasses.myDeferredLightingState.myDdgiProbeCountY;
+    push.ddgiProbeCountZ    = aCore.myPasses.myDeferredLightingState.myDdgiProbeCountZ;
 
     // ddgiProbeCounts.w feature flags; ddgiVolume* / contactSoftParams.z repurposed when local probe active (DDGI off).
     uint32_t featureFlags = 0u;
@@ -365,13 +372,14 @@ Gpu_DeferredLightingPushConstants BuildPushConstants( const Vk_Renderer& aCore )
 }
 
 void UpdateAoDescriptorBinding( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     Rhi_Device&               rhi   = aCore.myGfxRhiDevice;
     if ( !rhi || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !state.myDeferredGfx.mySetsAllocated ) {
         return;
     }
 
-    Rhi_Texture albedoTex = RhiVulkan::TextureAdopt( rhi, aCore.myGBufferState.myAlbedo.Image(), aCore.myGBufferState.myAlbedo.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
+    Rhi_Texture albedoTex =
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myAlbedo.Image(), aCore.myPasses.myGBufferState.myAlbedo.ImageView(), VK_FORMAT_R8G8B8A8_UNORM, 1 );
 
     Gfx_DeferredLightingPass::AoBindingUpdateDesc desc{};
     desc.myFrameIndex = aFrameIndex;
@@ -387,22 +395,22 @@ void UpdateAoDescriptorBinding( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
 namespace Vk_DeferredLightingPass {
 
 void Destroy( Vk_Renderer& aCore ) {
-    if ( !aCore.myDeferredLightingState.myInitialized ) {
+    if ( !aCore.myPasses.myDeferredLightingState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
         vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
-        Gfx_DeferredLightingPass::Destroy( aCore.myGfxRhiDevice, aCore.myDeferredLightingState.myDeferredGfx );
-        Gfx_DdgiPass::Destroy( aCore.myGfxRhiDevice, aCore.myDeferredLightingState.myDdgiGfx );
+        Gfx_DeferredLightingPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDeferredLightingState.myDeferredGfx );
+        Gfx_DdgiPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDeferredLightingState.myDdgiGfx );
     }
-    ClearDdgiCpu( aCore.myDeferredLightingState );
-    aCore.myDeferredLightingState.myInitialized = false;
+    ClearDdgiCpu( aCore.myPasses.myDeferredLightingState );
+    aCore.myPasses.myDeferredLightingState.myInitialized = false;
 }
 
 void RefreshDescriptors( Vk_Renderer& aCore ) {
-    if ( !aCore.myDeferredLightingState.myInitialized ) {
+    if ( !aCore.myPasses.myDeferredLightingState.myInitialized ) {
         return;
     }
     for ( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i ) {
@@ -411,7 +419,7 @@ void RefreshDescriptors( Vk_Renderer& aCore ) {
 }
 
 void RecreateForExtent( Vk_Renderer& aCore ) {
-    if ( !aCore.myDeferredLightingState.myInitialized ) {
+    if ( !aCore.myPasses.myDeferredLightingState.myInitialized ) {
         return;
     }
     if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
@@ -422,7 +430,7 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_DeferredLightingPass: Gfx pipeline recreate failed" );
     }
 
-    aCore.myDeferredLightingState.myDdgiUpdateCursor = 0u;
+    aCore.myPasses.myDeferredLightingState.myDdgiUpdateCursor = 0u;
     if ( !CreateOrRefreshDdgiImages( aCore ) ) {
         throw std::runtime_error( "Vk_DeferredLightingPass: Gfx DDGI CreateOrRecreateImages failed" );
     }
@@ -432,14 +440,14 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
 }
 
 void Init( Vk_Renderer& aCore ) {
-    if ( aCore.myDeferredLightingState.myInitialized ) {
+    if ( aCore.myPasses.myDeferredLightingState.myInitialized ) {
         for ( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i ) {
             UpdateDescriptorSet( aCore, i );
         }
         return;
     }
-    if ( !aCore.myGBufferState.myInitialized || !aCore.myClusterBuildState.myInitialized || !aCore.myAoState.myInitialized || !aCore.myDepthPyramidState.myInitialized
-         || !aCore.mySsrState.myInitialized || !aCore.myPostProcessState.myInitialized ) {
+    if ( !aCore.myPasses.myGBufferState.myInitialized || !aCore.myPasses.myClusterBuildState.myInitialized || !aCore.myPasses.myAoState.myInitialized
+         || !aCore.myPasses.myDepthPyramidState.myInitialized || !aCore.myPasses.mySsrState.myInitialized || !aCore.myPasses.myPostProcessState.myInitialized ) {
         throw std::runtime_error( "Vk_DeferredLightingPass::Init requires GBuffer, ClusterBuild, DepthPyramid, SSR, SSAO, and PostProcess" );
     }
     if ( !aCore.myGfxRhiDevice ) {
@@ -447,11 +455,11 @@ void Init( Vk_Renderer& aCore ) {
     }
     UtilLogger::Info( "FG", "Vk_DeferredLightingPass::Init (Gfx create)." );
     CreatePipelineResources( aCore );
-    aCore.myDeferredLightingState.myInitialized = true;
+    aCore.myPasses.myDeferredLightingState.myInitialized = true;
 }
 
 void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex ) {
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     if ( !state.myInitialized || !aCore.myLightingSettings.myDdgiEnabled || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !state.myDdgiGfx.myPipeline
          || !state.myDdgiGfx.mySets[ aFrameIndex ] || !aCore.myGfxRhiDevice ) {
         if ( !aCore.myLightingSettings.myDdgiEnabled ) {
@@ -522,7 +530,7 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
 }
 
 void RecordDraw( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aFrameIndex ) {
-    Vk_DeferredLightingState& state = aCore.myDeferredLightingState;
+    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
     if ( !state.myInitialized || aFrameIndex >= MAX_FRAMES_IN_FLIGHT || !aCore.myGfxRhiDevice ) {
         return;
     }

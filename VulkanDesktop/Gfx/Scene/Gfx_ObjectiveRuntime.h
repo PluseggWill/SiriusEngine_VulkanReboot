@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Scene/Gfx_SceneDesc.h"
+#include "Gfx_SceneDesc.h"
+
+// Gameplay runtime parked beside scene data until a Sim layer exists (P-Sim).
 
 #include <glm/glm.hpp>
 

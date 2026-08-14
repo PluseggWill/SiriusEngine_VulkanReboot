@@ -18,11 +18,12 @@ struct Gfx_FrameDrawStreamParams {
     Gfx_CullViewParams  myView{};
     glm::vec3           myCameraEye{};
     glm::mat4           myCameraView{ 1.0f };
-    const Gfx_LodTable* myLodTable              = nullptr;
-    Gfx_LodState*       myLodState              = nullptr;
-    bool                myLodEnabled            = false;
-    uint32_t            myLodDebugLogicalMeshId = UINT32_MAX;
-    bool                myGpuCullEnabled        = false;  // skip CPU frustum cull; GPU indirect drives visibility
+    const Gfx_LodTable* myLodTable                = nullptr;
+    Gfx_LodState*       myLodState                = nullptr;
+    bool                myLodEnabled              = false;
+    uint32_t            myLodDebugLogicalMeshId   = UINT32_MAX;
+    bool                myGpuCullEnabled          = false;  // skip CPU frustum cull; GPU indirect drives visibility
+    uint16_t            myMaterialTableGeneration = 0;
 };
 
 struct Gfx_FrameDrawStreamLogState {
