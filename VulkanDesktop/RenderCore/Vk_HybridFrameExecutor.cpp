@@ -247,7 +247,9 @@ void Execute( Vk_HybridFrameExecutorContext& aCtx ) {
         if ( nodeIt == plan.myNodes.end() || !nodeIt->myEnabled ) {
             continue;
         }
+        aCtx.myCore->myGpuProfiler.BeginPass( aCtx.myCommandBuffer, aCtx.myFrameIndex, passId );
         RecordPass( passId, aCtx );
+        aCtx.myCore->myGpuProfiler.EndPass( aCtx.myCommandBuffer, aCtx.myFrameIndex, passId );
     }
 }
 

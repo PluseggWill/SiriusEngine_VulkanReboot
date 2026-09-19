@@ -244,7 +244,8 @@ Shipped: MeshImport `.smesh`, material hot reload, `sponza_imported.json`, root 
 
 **Plan:** [`vulkan-rhi-hardening-epic_Plan.md`](vulkan-rhi-hardening-epic_Plan.md) · Records: [`gfx-rhi-pass-migration_Plan.md`](Archived/plans/gfx-rhi-pass-migration_Plan.md) · Ownership: [`gfx-rhi-ownership-completion_Plan.md`](Archived/plans/gfx-rhi-ownership-completion_Plan.md) *(closed 2026-07-24)*
 
-- [ ] Presets; GPU timestamps; benchmark runbook; screenshots; FG transient RT pool.
+- [x] GPU timestamp query pools、capability tier、frame/pass 性能面板（modernization M0.1）。
+- [ ] Presets; benchmark runbook; screenshots; FG transient RT pool.
 - [ ] Bindless layout codegen; troubleshooting; licenses.
 - [ ] **RHI-D1–D3** WSI path.
 - [ ] MSAA vs TAA matrix; SSR follow-ups; pipeline_binary research.

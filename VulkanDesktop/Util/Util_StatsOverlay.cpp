@@ -34,6 +34,21 @@ void UtilStatsOverlay::BuildContents( const Util_FrameStats& aStats ) {
 
     ImGui::PlotLines( "GPU fence wait ms", aStats.myGpuFenceWaitHistory.data(), FRAME_HISTORY_COUNT, aStats.myFrameHistoryIndex, nullptr, 0.f, 20.f, ImVec2( -1.f, 48.f ) );
 
+    if ( ImGui::CollapsingHeader( "GPU timings", ImGuiTreeNodeFlags_DefaultOpen ) ) {
+        if ( !aStats.myGpuTimingsValid ) {
+            ImGui::TextDisabled( "Waiting for the first completed GPU frame..." );
+        }
+        else {
+            ImGui::Text( "GPU frame: %.3f ms", aStats.myGpuFrameMs );
+            ImGui::PlotLines( "GPU frame ms", aStats.myGpuFrameHistory.data(), FRAME_HISTORY_COUNT, aStats.myGpuHistoryIndex, nullptr, 0.f, 20.f, ImVec2( -1.f, 48.f ) );
+            for ( uint32_t i = 0; i < aStats.myGpuPassTimingCount; ++i ) {
+                const Util_GpuPassTiming& timing = aStats.myGpuPassTimings[ i ];
+                ImGui::Text( "  %-22s %.3f ms", timing.myName != nullptr ? timing.myName : "Unknown", timing.myMilliseconds );
+            }
+            ImGui::TextDisabled( "Timestamp scopes may overlap; pass values need not sum to the frame value." );
+        }
+    }
+
     if ( ImGui::CollapsingHeader( "Draw stats", ImGuiTreeNodeFlags_None ) ) {
         const uint32_t visibleDraws = aStats.myVisibleOpaqueDraws + aStats.myVisibleTransparentDraws;
         const uint32_t batchRuns    = aStats.myOpaqueBatchRuns + aStats.myTransparentBatchRuns;

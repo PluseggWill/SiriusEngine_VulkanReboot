@@ -238,6 +238,8 @@
     <ClCompile Include="RenderCore\Vk_RhiDevice.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiBackend.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiConversions.cpp" />
+    <ClCompile Include="RenderCore\Vk_DeviceCapabilities.cpp" />
+    <ClCompile Include="RenderCore\Vk_GpuProfiler.cpp" />
     <ClCompile Include="RenderCore\Vk_DescriptorSystem.cpp" />
     <ClCompile Include="RenderCore\Vk_ShaderEffectMeta.cpp" />
     <ClCompile Include="RenderCore\Vk_FrameUniformUploader.cpp" />
@@ -359,6 +361,8 @@
     <ClInclude Include="RenderCore\Vk_RhiDevice.h" />
     <ClInclude Include="RenderCore\Vk_RhiBackend.h" />
     <ClInclude Include="RenderCore\Vk_RhiConversions.h" />
+    <ClInclude Include="RenderCore\Vk_DeviceCapabilities.h" />
+    <ClInclude Include="RenderCore\Vk_GpuProfiler.h" />
     <ClInclude Include="Rhi\Rhi_Handles.h" />
     <ClInclude Include="Rhi\Rhi.h" />
     <ClInclude Include="Rhi\Rhi_Enums.h" />

@@ -139,6 +139,8 @@ void Vk_Renderer::Clear() {
 
     ShutdownImGui();
 
+    myGpuProfiler.Shutdown();
+
     // Device-lifetime Gfx resources (ShadowMap Init in InitRenderDevice) must free VMA
     // allocations before the allocator is destroyed via myDeletionQueue.
     Vk_ShadowMapPass::Destroy( *this );
@@ -191,6 +193,7 @@ void Vk_Renderer::InitRenderDevice() {
     Vk_SwapchainHost::Init( *this );
 
     CreateFrameData();
+    myGpuProfiler.Init( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myCapabilities, MAX_FRAMES_IN_FLIGHT );
     CreateInstanceSlabs();
     CreateDrawTemplateBuffers();
     CreateEntityRecordBuffers();
@@ -374,12 +377,14 @@ void Vk_Renderer::CreateInstance() {
     }
 
     VkApplicationInfo appInfo{};
-    appInfo.sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName   = "Hello Vulkan";
-    appInfo.applicationVersion = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.pEngineName        = "Sirius Engine";
-    appInfo.engineVersion      = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.apiVersion         = VK_API_VERSION_1_0;
+    appInfo.sType                                                  = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName                                       = "Hello Vulkan";
+    appInfo.applicationVersion                                     = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    appInfo.pEngineName                                            = "Sirius Engine";
+    appInfo.engineVersion                                          = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    myRhi.myDeviceCtx.myCapabilities.myLoaderApiVersion            = VkDeviceCapabilities::QueryLoaderApiVersion();
+    myRhi.myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion = VkDeviceCapabilities::ChooseInstanceApiVersion( myRhi.myDeviceCtx.myCapabilities.myLoaderApiVersion );
+    appInfo.apiVersion                                             = myRhi.myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion;
 
     uint32_t     glfwExtensionCount = 0;
     const char** glfwExtensions     = glfwGetRequiredInstanceExtensions( &glfwExtensionCount );
@@ -716,6 +721,7 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     const auto fenceWaitStart = std::chrono::high_resolution_clock::now();
     vkWaitForFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence, VK_TRUE, UINT64_MAX );
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
+    myGpuProfiler.ResolveFrame( myFrameCtx.myCurrentFrame, myFrameStats );
 
     myFrameStats.ResetPerFrameCounters();
     Vk_DeferredLightingPass::PrepareDdgiScene( *this, *aInput.myScene, *aInput.myLodTable );
@@ -848,6 +854,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     if ( vkBeginCommandBuffer( frameData.myCommandBuffer, &beginInfo ) != VK_SUCCESS ) {
         throw std::runtime_error( "failed to begin recording command buffer!" );
     }
+    myGpuProfiler.BeginFrame( frameData.myCommandBuffer, myFrameCtx.myCurrentFrame );
 
     Vk_GpuCull::RecordDispatches( *this, frameData.myCommandBuffer, aPrep, aToggles.myGpuCullEnabled );
 
@@ -863,6 +870,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     }
     ImGui::Render();
     Vk_ScenePasses::RecordImGui( contexts, frameData.myCommandBuffer, aPrep.myImageIndex );
+    myGpuProfiler.EndFrame( frameData.myCommandBuffer, myFrameCtx.myCurrentFrame );
 
     if ( vkEndCommandBuffer( frameData.myCommandBuffer ) != VK_SUCCESS ) {
         throw std::runtime_error( "failed to record command buffer!" );
@@ -927,7 +935,19 @@ void Vk_Renderer::LogM1PerfSnapshot() const {
                                   + " batchRuns=" + std::to_string( batchRuns ) + " (opaque=" + std::to_string( myFrameStats.myOpaqueBatchRuns ) + " transparent="
                                   + std::to_string( myFrameStats.myTransparentBatchRuns ) + ")" + " materialSetBinds=" + std::to_string( myFrameStats.myMaterialSetBinds )
                                   + " pipelineBinds=" + std::to_string( myFrameStats.myPipelineBinds ) + " drawCalls=" + std::to_string( myFrameStats.myDrawCalls )
-                                  + " materialPath=" + Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath ) );
+                                  + " materialPath=" + Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath )
+                                  + ( myFrameStats.myGpuTimingsValid ? " gpuFrameMs=" + std::to_string( myFrameStats.myGpuFrameMs ) : " gpuFrameMs=unavailable" ) );
+
+    if ( myFrameStats.myGpuTimingsValid ) {
+        std::string passSummary = "completed-pass-ms";
+        for ( uint32_t i = 0; i < myFrameStats.myGpuPassTimingCount; ++i ) {
+            const Util_GpuPassTiming& timing = myFrameStats.myGpuPassTimings[ i ];
+            passSummary += " ";
+            passSummary += timing.myName != nullptr ? timing.myName : "Unknown";
+            passSummary += "=" + std::to_string( timing.myMilliseconds );
+        }
+        UtilLogger::Info( "GPU-PROF", passSummary );
+    }
 }
 
 void Vk_Renderer::RefreshMaterialPipelinesAfterSwapchainRecreate() {

@@ -3,7 +3,13 @@
 #include <array>
 #include <cstdint>
 
-constexpr int FRAME_HISTORY_COUNT = 120;
+constexpr int FRAME_HISTORY_COUNT      = 120;
+constexpr int GPU_PASS_TIMING_CAPACITY = 16;
+
+struct Util_GpuPassTiming {
+    const char* myName         = nullptr;
+    float       myMilliseconds = 0.f;
+};
 
 // Rolling frame metrics for ImGui Performance overlay and optional --perf-log.
 // CONTRACT: DrawFrameGpu calls SetPendingFrameBreakdown; next PushFrameTime (BeginPlatformFrame) commits
@@ -21,6 +27,13 @@ struct Util_FrameStats {
     float    myShadowRecordMs   = 0.f;  // CPU command recording, not GPU execution.
     uint32_t myPipelineBinds    = 0;
     uint32_t myMaterialSetBinds = 0;
+
+    // Timestamp-query results. They arrive when an in-flight frame slot's fence
+    // signals, so these are the most recently completed GPU frame, not a CPU estimate.
+    float                                                      myGpuFrameMs         = 0.f;
+    bool                                                       myGpuTimingsValid    = false;
+    uint32_t                                                   myGpuPassTimingCount = 0;
+    std::array< Util_GpuPassTiming, GPU_PASS_TIMING_CAPACITY > myGpuPassTimings{};
 
     // Post-cull draw stream (set each frame before record; not cleared by ResetPerFrameCounters).
     uint32_t myActiveEntities          = 0;
@@ -41,8 +54,11 @@ struct Util_FrameStats {
     std::array< float, FRAME_HISTORY_COUNT > myPresentWaitHistory{};
     std::array< float, FRAME_HISTORY_COUNT > myGpuFenceWaitHistory{};
     std::array< float, FRAME_HISTORY_COUNT > myInputLagHistory{};
+    std::array< float, FRAME_HISTORY_COUNT > myGpuFrameHistory{};
     int                                      myFrameHistoryIndex  = 0;
     int                                      myHistorySampleCount = 0;
+    int                                      myGpuHistoryIndex    = 0;
+    int                                      myGpuHistoryCount    = 0;
 
     void ResetPerFrameCounters();
     void PushFrameTime( float aFrameMs );
@@ -50,6 +66,7 @@ struct Util_FrameStats {
     void SetPendingFrameBreakdown( float aWorkMs, float aPresentWaitMs, float aGpuFenceWaitMs, bool aVsyncFifo );
     void SetDrawStreamMetrics( uint32_t aActiveEntities, uint32_t aVisibleOpaqueDraws, uint32_t aVisibleTransparentDraws, uint32_t aOpaqueBatchRuns,
                                uint32_t aTransparentBatchRuns );
+    void SetGpuTimings( float aFrameMs, const Util_GpuPassTiming* somePassTimings, uint32_t aPassTimingCount );
     void RecordInputLatency( float aInputToPresentMs, float aGpuFenceWaitMs, bool aVsyncFifo, float aFrameMs );
 
 private:

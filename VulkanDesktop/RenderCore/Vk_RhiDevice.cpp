@@ -3,6 +3,7 @@
 
 #include "../Util/Util_Logger.h"
 #include "../Util/Util_ValidationLayers.h"
+#include "Vk_DeviceCapabilities.h"
 
 #include <stdexcept>
 
@@ -17,12 +18,14 @@ void Vk_RhiDevice::SetRequiredExtension( std::vector< const char* > someDeviceEx
 
 bool Vk_RhiDevice::CreateInstanceHeadless() {
     VkApplicationInfo appInfo{};
-    appInfo.sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName   = "Sirius GfxTests";
-    appInfo.applicationVersion = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.pEngineName        = "Sirius Engine";
-    appInfo.engineVersion      = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.apiVersion         = VK_API_VERSION_1_0;
+    appInfo.sType                                            = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName                                 = "Sirius GfxTests";
+    appInfo.applicationVersion                               = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    appInfo.pEngineName                                      = "Sirius Engine";
+    appInfo.engineVersion                                    = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    myDeviceCtx.myCapabilities.myLoaderApiVersion            = VkDeviceCapabilities::QueryLoaderApiVersion();
+    myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion = VkDeviceCapabilities::ChooseInstanceApiVersion( myDeviceCtx.myCapabilities.myLoaderApiVersion );
+    appInfo.apiVersion                                       = myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion;
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType                 = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

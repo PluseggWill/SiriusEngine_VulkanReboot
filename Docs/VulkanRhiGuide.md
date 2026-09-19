@@ -49,6 +49,8 @@ flowchart LR
 
 - `Vk_RhiBackend.cpp`：RHI 对象生命周期、句柄表、命令和资源实现。
 - `Vk_RhiConversions.cpp`：纯 RHI→Vulkan 枚举/flag 映射；无设备状态、无资源所有权。
+- `Vk_DeviceCapabilities.cpp`：协商 loader/instance/device 版本并形成可读的 capability tier。
+- `Vk_GpuProfiler.cpp`：每帧独立 timestamp query pool；在 fence 完成后读取 frame/pass GPU 时间。
 - `Vk_RhiDevice.cpp`：instance/device 状态和设备能力查询。
 - `Vk_ResourceContext.cpp`：VMA 分配、上传、copy、image view 和一次性 command buffer。
 - `Vk_RenderDevice.cpp`：按顺序创建 instance、surface、physical/logical device、queue、allocator。
@@ -214,3 +216,6 @@ powershell -ExecutionPolicy Bypass -File Scripts/Verify-Smoke.ps1
 
 修改 swapchain、同步、layout 或 descriptor 后，Debug smoke 应开启 validation layers，并检查日志中没有 `[VULKAN-VALIDATION]` error 和 `[RHI] Unknown ... id`。
 
+Performance 面板中的 `Frame ms` 是 CPU/平台帧时间，`GPU frame ms` 才是 GPU timestamp
+测得的 command buffer 时间。各 pass 可能在流水线上重叠，因此 pass 数值不保证严格相加等于
+GPU frame；它们适合比较同一机器、固定场景和固定配置下的前后变化。

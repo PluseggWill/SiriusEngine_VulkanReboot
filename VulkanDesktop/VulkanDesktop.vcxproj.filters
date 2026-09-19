@@ -295,6 +295,12 @@
     <ClCompile Include="RenderCore\Vk_RhiConversions.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
+    <ClCompile Include="RenderCore\Vk_DeviceCapabilities.cpp">
+      <Filter>RenderCore</Filter>
+    </ClCompile>
+    <ClCompile Include="RenderCore\Vk_GpuProfiler.cpp">
+      <Filter>RenderCore</Filter>
+    </ClCompile>
     <ClCompile Include="RenderCore\Vk_DescriptorSystem.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
@@ -646,6 +652,12 @@
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_RhiConversions.h">
+      <Filter>RenderCore</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Vk_DeviceCapabilities.h">
+      <Filter>RenderCore</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Vk_GpuProfiler.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="Rhi\Rhi_Handles.h">

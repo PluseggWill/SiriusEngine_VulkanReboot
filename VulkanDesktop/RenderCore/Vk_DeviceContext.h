@@ -2,6 +2,7 @@
 
 #include "Vk_Bindless.h"
 #include "Vk_DataStruct.h"
+#include "Vk_DeviceCapabilities.h"
 #include "Vk_Enum.h"
 #include "Vk_Types.h"
 
@@ -37,6 +38,7 @@ struct Vk_DeviceContext {
     bool                       myEnableValidationLayers = false;
 
     Vk_BindlessCapabilities myBindlessCaps{};
+    Vk_DeviceCapabilities   myCapabilities{};
     Vk_RenderMaterialPath   myMaterialPath = Vk_RenderMaterialPath::Batch;
 
     // 1x1 RGBA uploaded at device init; bindless texture-array slots [sceneTextureCount, kMax) only (not scene texture 0).

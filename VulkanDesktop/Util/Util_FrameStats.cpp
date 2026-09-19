@@ -20,6 +20,21 @@ void Util_FrameStats::SetDrawStreamMetrics( uint32_t aActiveEntities, uint32_t a
     myTransparentBatchRuns    = aTransparentBatchRuns;
 }
 
+void Util_FrameStats::SetGpuTimings( float aFrameMs, const Util_GpuPassTiming* somePassTimings, uint32_t aPassTimingCount ) {
+    myGpuFrameMs      = std::max( 0.f, aFrameMs );
+    myGpuTimingsValid = true;
+
+    myGpuPassTimings.fill( {} );
+    myGpuPassTimingCount = std::min( aPassTimingCount, static_cast< uint32_t >( myGpuPassTimings.size() ) );
+    for ( uint32_t i = 0; i < myGpuPassTimingCount; ++i ) {
+        myGpuPassTimings[ i ] = somePassTimings[ i ];
+    }
+
+    myGpuFrameHistory[ static_cast< size_t >( myGpuHistoryIndex ) ] = myGpuFrameMs;
+    myGpuHistoryIndex                                               = ( myGpuHistoryIndex + 1 ) % FRAME_HISTORY_COUNT;
+    myGpuHistoryCount                                               = std::min( myGpuHistoryCount + 1, FRAME_HISTORY_COUNT );
+}
+
 void Util_FrameStats::RecordInputLatency( float aInputToPresentMs, float aGpuFenceWaitMs, bool aVsyncFifo, float aFrameMs ) {
     myInputToPresentMs      = aInputToPresentMs;
     myGpuFenceWaitMs        = aGpuFenceWaitMs;

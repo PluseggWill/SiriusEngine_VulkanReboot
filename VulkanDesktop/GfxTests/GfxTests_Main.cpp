@@ -18,6 +18,7 @@
 #include "../Gfx/PostEffect/Gfx_TemporalJitter.h"
 #include "../Gfx/Scene/Gfx_SceneSoA.h"
 #include "../RenderCore/Vk_DescriptorPolicy.h"
+#include "../RenderCore/Vk_DeviceCapabilities.h"
 #include "../RenderCore/Vk_RhiBackend.h"
 #include "../RenderCore/Vk_RhiConversions.h"
 #include "../RenderCore/Vk_RhiDevice.h"
@@ -831,6 +832,18 @@ void TestRhiVulkanConversions() {
     Expect( ( stages & VK_PIPELINE_STAGE_TRANSFER_BIT ) != 0, "RHI transfer stage maps to Vulkan" );
 }
 
+void TestVulkanCapabilityTiers() {
+    Expect( VkDeviceCapabilities::ChooseInstanceApiVersion( VK_API_VERSION_1_0 ) == VK_API_VERSION_1_0, "Vulkan 1.0 loader remains compatible" );
+    Expect( VkDeviceCapabilities::ChooseInstanceApiVersion( VK_API_VERSION_1_1 ) == VK_API_VERSION_1_1, "Vulkan 1.1 loader remains compatible" );
+    Expect( VkDeviceCapabilities::ChooseInstanceApiVersion( VK_MAKE_API_VERSION( 0, 1, 4, 7 ) ) == VK_API_VERSION_1_2,
+            "instance version is capped by vendored Vulkan headers" );
+
+    Expect( VkDeviceCapabilities::ClassifyApiTier( VK_API_VERSION_1_0 ) == Vk_ApiTier::Vulkan10, "Vulkan 1.0 capability tier" );
+    Expect( VkDeviceCapabilities::ClassifyApiTier( VK_API_VERSION_1_1 ) == Vk_ApiTier::Vulkan11, "Vulkan 1.1 capability tier" );
+    Expect( VkDeviceCapabilities::ClassifyApiTier( VK_MAKE_API_VERSION( 0, 1, 3, 0 ) ) == Vk_ApiTier::Vulkan12OrNewer, "Vulkan 1.2+ capability tier" );
+    Expect( VkDeviceCapabilities::FormatApiVersion( VK_MAKE_API_VERSION( 0, 1, 2, 182 ) ) == "1.2.182", "Vulkan API version formatting" );
+}
+
 void TestRhiOpaqueDeviceAndCommandList() {
     // Gfx-facing path: only Rhi/ headers (vulkan included elsewhere in this TU for legacy Vk_RhiDevice test).
     Rhi_Device device = Rhi::DeviceCreateHeadless( false );
@@ -1138,6 +1151,7 @@ int main() {
     TestResolveEnableFlagsFromBuildInput();
     TestTemporalHaltonJitter();
     TestRhiVulkanConversions();
+    TestVulkanCapabilityTiers();
     TestRhiDeviceHeadlessConstruct();
     TestRhiOpaqueDeviceAndCommandList();
     TestRhiComputeCreateSurface();

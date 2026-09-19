@@ -7,6 +7,11 @@
 IBL、bindless 材质和 GPU frustum culling。它已经是功能较丰富的 renderer 原型；
 此前代码合并错误、视觉测试缺口和内容管线欠账使它尚不能被视为成熟产品。
 
+现代化基础阶段 M0.1 已完成：启动时会协商并记录 loader/instance/device Vulkan 版本、
+engine capability tier、timestamp/timeline/bindless/transfer queue 能力；每个 in-flight frame
+使用独立 timestamp query pool，Performance 面板显示最近完成 GPU frame 与各 HybridDeferred
+pass 的 GPU 时间。查询结果只在对应 frame fence 完成后读取，不会用 WAIT 阻塞 CPU。
+
 本轮恢复了可构建基线，并实际复现、修复了 CSM 阴影消失：非对称正交投影的 Y
 平移翻转遗漏、相机旋转方向错误、延迟通道级联方向重建错误。阴影现在支持与
 主画面一致的纹理 alpha 镂空，级联数量可在 1–4 间调整并保存。

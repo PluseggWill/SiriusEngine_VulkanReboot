@@ -34,6 +34,7 @@
 #include "Vk_FrameResult.h"
 
 #include "Vk_FrameDrawPrep.h"
+#include "Vk_GpuProfiler.h"
 #include "Vk_HybridFrameExecutor.h"
 #include "Vk_PassStates.h"
 #include "Vk_TemporalState.h"
@@ -258,6 +259,9 @@ public:
     Vk_SwapchainContext mySwapchainCtx;
 
     Vk_FrameContext myFrameCtx;
+
+    // Device-lifetime timestamp queries; one independent pool per in-flight frame.
+    Vk_GpuProfiler myGpuProfiler;
 
     Vk_SceneGpuContext mySceneGpuCtx;
 
