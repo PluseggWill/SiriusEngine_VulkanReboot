@@ -102,6 +102,7 @@ void ParseTextures( const Json& aRoot, Gfx_SceneDesc& aOut ) {
         Gfx_SceneTextureEntry texture{};
         texture.myId   = UtilJson::RequireString( entry, "id", "textures[]", kTag );
         texture.myPath = UtilJson::RequireString( entry, "path", "textures[]", kTag );
+        texture.mySrgb = entry.contains( "srgb" ) ? ( entry.at( "srgb" ).get< bool >() ? 1 : 0 ) : -1;
         UtilJson::RequireUniqueId( seenIds, texture.myId, "textures", kTag );
         aOut.myTextures.push_back( std::move( texture ) );
     }
@@ -137,12 +138,25 @@ void ParseMaterials( const Json& aRoot, Gfx_SceneDesc& aOut ) {
         material.myShaderId  = UtilJson::RequireString( entry, "shader", "materials[]", kTag );
         material.myTextureId = UtilJson::RequireString( entry, "texture", "materials[]", kTag );
         UtilJson::RequireUniqueId( seenIds, material.myId, "materials", kTag );
-        material.myBaseColorFactor = ParseBaseColor( entry );
-        material.myRoughness       = UtilJson::NumberOr( entry, "roughness", material.myRoughness, "materials[]", kTag );
-        material.myMetallic        = UtilJson::NumberOr( entry, "metallic", material.myMetallic, "materials[]", kTag );
-        material.myAlpha           = UtilJson::NumberOr( entry, "alpha", material.myAlpha, "materials[]", kTag );
-        material.myAlphaMode       = ParseAlphaMode( entry );
-        material.myIsTransparent   = UtilJson::BoolOr( entry, "transparent", false, "materials[]", kTag );
+        material.myBaseColorFactor  = ParseBaseColor( entry );
+        material.myNormalTexture    = entry.value( "normalTexture", std::string{} );
+        material.myOrmTexture       = entry.value( "ormTexture", std::string{} );
+        material.myEmissiveTexture  = entry.value( "emissiveTexture", std::string{} );
+        material.myOcclusionTexture = entry.value( "occlusionTexture", std::string{} );
+        material.myChannels.mySurface =
+            glm::vec4( entry.value( "alphaCutoff", 0.5f ), entry.value( "normalScale", 1.0f ), entry.value( "normalYSign", 1.0f ), entry.value( "occlusionStrength", 1.0f ) );
+        if ( entry.contains( "emissiveFactor" ) ) {
+            const auto& factor = entry.at( "emissiveFactor" );
+            if ( !factor.is_array() || factor.size() != 3 )
+                UtilJson::Fail( kTag, "emissiveFactor must contain three numbers" );
+            material.myChannels.myEmissiveFactor = glm::vec4( factor.at( 0 ).get< float >(), factor.at( 1 ).get< float >(), factor.at( 2 ).get< float >(), 1.0f );
+        }
+        material.myChannels.myEmissiveFactor.w = ( entry.value( "normalTwoChannel", false ) ? 1.0f : 0.0f ) + ( entry.value( "doubleSided", false ) ? 2.0f : 0.0f );
+        material.myRoughness                   = UtilJson::NumberOr( entry, "roughness", material.myRoughness, "materials[]", kTag );
+        material.myMetallic                    = UtilJson::NumberOr( entry, "metallic", material.myMetallic, "materials[]", kTag );
+        material.myAlpha                       = UtilJson::NumberOr( entry, "alpha", material.myAlpha, "materials[]", kTag );
+        material.myAlphaMode                   = ParseAlphaMode( entry );
+        material.myIsTransparent               = UtilJson::BoolOr( entry, "transparent", false, "materials[]", kTag );
         if ( material.myIsTransparent && !entry.contains( "alphaMode" ) ) {
             material.myAlphaMode = 2;  // blend when transparent flag set without explicit alphaMode
         }

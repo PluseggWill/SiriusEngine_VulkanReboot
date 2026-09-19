@@ -1,6 +1,7 @@
 #version 450
 
 #include "PbrDirect.glsl"
+#include "MaterialNormal.glsl"
 #include "PbrIbl.glsl"
 
 layout(set = 0, binding = 0) uniform CameraData {
@@ -29,7 +30,14 @@ layout(set = 1, binding = 1) uniform MaterialData {
     float metallic;
     float alpha;
     uint alphaMode;  // 0=opaque, 1=mask, 2=blend
+    vec4 emissiveFactor;
+    uvec4 channelTextures;
+    vec4 surface; // cutoff, normal scale, normal Y sign, occlusion strength
 } material;
+layout(set = 1, binding = 2) uniform sampler2D normalTexture;
+layout(set = 1, binding = 3) uniform sampler2D ormTexture;
+layout(set = 1, binding = 4) uniform sampler2D emissiveTexture;
+layout(set = 1, binding = 5) uniform sampler2D occlusionTexture;
 
 layout(location = 0) in vec3 inColor;
 layout(location = 1) in vec2 inTexCoord;
@@ -68,25 +76,36 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, vec3 aWorldPos)
 void main()
 {
     const float textureBlend = clamp(envData.fogDistances.z, 0.0, 1.0);
+    if (!gl_FrontFacing && material.emissiveFactor.w < 2.0) discard;
     const vec4 texSample = texture(texSampler, inTexCoord);
     const vec3 albedo = mix(inColor, texSample.rgb, textureBlend) * material.baseColorFactor.rgb;
     const float opacity = texSample.a * material.alpha * material.baseColorFactor.a;
-    if (material.alphaMode == kAlphaModeMask && opacity < 0.5) {
+    if (material.alphaMode == kAlphaModeMask && opacity < material.surface.x) {
         discard;
     }
 #ifdef ALPHA_CLIP
-    if (opacity < 0.5) {
+    if (opacity < material.surface.x) {
         discard;
     }
 #endif
 
-    const vec3 N = normalize(inWorldNormal);
+    vec3 N = normalize(inWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+    if (material.channelTextures.x != 0xffffffffu) N = MaterialNormal(N, inWorldPos, inTexCoord, texture(normalTexture, inTexCoord).xyz, material.surface, material.emissiveFactor.w);
+    vec3 orm = vec3(1.0);
+    if (material.channelTextures.y != 0xffffffffu) orm = texture(ormTexture, inTexCoord).rgb;
+    float occlusion = orm.r;
+    if (material.channelTextures.w != 0xffffffffu) occlusion = texture(occlusionTexture, inTexCoord).r;
+    occlusion = mix(1.0, occlusion, material.surface.w);
+    vec3 emission = material.emissiveFactor.rgb;
+    if (material.channelTextures.z != 0xffffffffu) emission *= texture(emissiveTexture, inTexCoord).rgb;
     const vec3 V = normalize(envData.viewWorldPos.xyz - inWorldPos);
-    const vec2 mr = Pbr_ClampMetallicRoughness(material.metallic, material.roughness);
+    const vec2 mr = Pbr_ClampMetallicRoughness(material.metallic * orm.b, material.roughness * orm.g);
 
     vec3 specularIbl;
     const vec3 camForward = cameraForwardWorld();
     vec3 color = Pbr_EvalSceneAmbient(N, V, albedo, mr.x, mr.y, envData.ambientColor.rgb, inWorldPos, envData.viewWorldPos.xyz, camForward, specularIbl);
+    color *= occlusion;
+    color += emission;
     color += specularIbl;  // specular IBL not AO-attenuated (environment-wide reflections)
 
     const vec3 sunRadiance = Pbr_EvalSceneSunRadiance(inWorldPos, envData.sunlightColor.rgb * envData.sunlightColor.a, envData.viewWorldPos.xyz, camForward);

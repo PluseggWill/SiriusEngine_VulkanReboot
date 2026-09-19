@@ -21,8 +21,8 @@ Gfx_LightingMath::Gfx_CsmParams BuildCsmParams( const Vk_Renderer& aCore ) {
     Gfx_LightingMath::Gfx_CsmParams params{};
     params.myCascadeCount = std::clamp( aCore.myLightingSettings.myCascadeCount, 1u, Gfx_ShadowMapPass::kMaxCascades );
     // Match shadow depth array layers (ImGui count can exceed resources until recreate exists).
-    if ( aCore.myShadowMapState.myInitialized && aCore.myShadowMapState.myGfx.myCascadeCount > 0u ) {
-        params.myCascadeCount = std::min( params.myCascadeCount, aCore.myShadowMapState.myGfx.myCascadeCount );
+    if ( aCore.myPasses.myShadowMapState.myInitialized && aCore.myPasses.myShadowMapState.myGfx.myCascadeCount > 0u ) {
+        params.myCascadeCount = std::min( params.myCascadeCount, aCore.myPasses.myShadowMapState.myGfx.myCascadeCount );
     }
     params.mySplitLambda = aCore.myLightingSettings.myCascadeSplitLambda;
     params.myNearPlane   = std::max( 0.01f, aCore.myPrimaryCamera.myNear );
@@ -93,7 +93,7 @@ void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, u
 
     const glm::vec3 sunDir = glm::normalize( glm::vec3( aCore.myEnvironmentData.mySunlightDirection ) );
 
-Gpu_LightingGlobals globals =
+    Gpu_LightingGlobals globals =
         Gfx_BuildLightingGlobals( aCore.myLightingSettings, aCsmSetup.myLightViewProj, aCsmSetup.myCascadeSplits, prefilterMaxMip, sunDir, aCsmSetup.myMapSize );
 
     char* mapData = nullptr;
@@ -113,9 +113,9 @@ void Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( const Vk_Renderer&
 
     const Gfx_Bounds sceneBounds = aCore.GetShadowCasterBounds();
 
-const auto csmParams = BuildCsmParams( aCore );
+    const auto csmParams = BuildCsmParams( aCore );
     const auto csmSetup  = Gfx_LightingMath::Gfx_ComputeCsmSetup( sunDir, sceneBounds, aCore.myPrimaryCamera.myEye, aCore.myPrimaryCamera.myView, csmParams,
-                                                                  aCore.myShadowMapState.myMapSizeActual );
+                                                                  aCore.myPasses.myShadowMapState.myMapSizeActual );
 
     UpdateLightingGlobals( aCore, aCurrentFrame, csmSetup );
 }

@@ -1,4 +1,5 @@
 #include "Vk_SwapchainHost.h"
+#include "../Util/Util_EngineConfig.h"
 
 #include "../Util/Util_Logger.h"
 #include "Vk_ClusterBuildPass.h"
@@ -359,6 +360,12 @@ void Vk_SwapchainHost::CreateSwapChain( Vk_Renderer& aCore, VkSwapchainKHR aSupe
     createInfo.imageExtent      = extent;
     createInfo.imageArrayLayers = 1;
     createInfo.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if ( !aCore.EngineConfig().GetCapturePath().empty() ) {
+        if ( ( swapChainSupport.myCapabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) == 0 ) {
+            throw std::runtime_error( "Surface does not support --capture transfer readback" );
+        }
+        createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
     // Graphics and present queues can differ on some GPUs.
     const uint32_t queueFamilyIndices[] = { aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value(),
                                             aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value() };
@@ -438,12 +445,14 @@ void Vk_SwapchainHost::CreateRenderPass( Vk_Renderer& aCore ) {
     subpass.pResolveAttachments     = nullptr;
 
     VkSubpassDependency dependency{};
-    dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
-    dependency.dstSubpass    = 0;
-    dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.srcAccessMask = 0;
-    dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    // The depth attachment is shared across swapchain images. Its discard/layout
+    // transition must still wait for the preceding frame's early/late depth writes.
+    dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependency.dstStageMask  = dependency.srcStageMask;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
     std::vector< VkAttachmentDescription > attachments;
     attachments.reserve( 3 );

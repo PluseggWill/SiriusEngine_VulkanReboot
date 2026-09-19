@@ -3,6 +3,7 @@
 #include "../Gfx/PostEffect/Gfx_AoMethod.h"
 #include "Util_Logger.h"
 
+#include <algorithm>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -48,6 +49,9 @@ namespace {
     nlohmann::json LightingToJson( const Gfx_LightingSettings& aLighting ) {
         return nlohmann::json{
             { "shadowsEnabled", aLighting.myShadowsEnabled },
+            { "cascadeCount", aLighting.myCascadeCount },
+            { "cascadeSplitLambda", aLighting.myCascadeSplitLambda },
+            { "cascadeDebugTint", aLighting.myCascadeDebugTint },
             { "iblEnabled", aLighting.myIblEnabled },
             { "iblIntensity", aLighting.myIblIntensity },
             { "specularOcclusionEnabled", aLighting.mySpecularOcclusionEnabled },
@@ -67,6 +71,7 @@ namespace {
             { "localProbeCenter", nlohmann::json::array( { aLighting.myLocalProbeCenter.x, aLighting.myLocalProbeCenter.y, aLighting.myLocalProbeCenter.z } ) },
             { "localProbeExtents", nlohmann::json::array( { aLighting.myLocalProbeExtents.x, aLighting.myLocalProbeExtents.y, aLighting.myLocalProbeExtents.z } ) },
             { "ddgiEnabled", aLighting.myDdgiEnabled },
+            { "ddgiAutoFitVolume", aLighting.myDdgiAutoFitVolume },
             { "ddgiStaggeredUpdate", aLighting.myDdgiStaggeredUpdate },
             { "ddgiIntensity", aLighting.myDdgiIntensity },
             { "ddgiDebugOverlay", aLighting.myDdgiDebugOverlay },
@@ -81,6 +86,12 @@ namespace {
     }
 
     void LightingFromJson( const nlohmann::json& aJson, Gfx_LightingSettings& aOut ) {
+        if ( aJson.contains( "cascadeCount" ) )
+            aOut.myCascadeCount = static_cast< uint32_t >( std::clamp( aJson[ "cascadeCount" ].get< int >(), 1, 4 ) );
+        if ( aJson.contains( "cascadeSplitLambda" ) )
+            aOut.myCascadeSplitLambda = std::clamp( aJson[ "cascadeSplitLambda" ].get< float >(), 0.0f, 1.0f );
+        if ( aJson.contains( "cascadeDebugTint" ) )
+            aOut.myCascadeDebugTint = std::clamp( aJson[ "cascadeDebugTint" ].get< float >(), 0.0f, 1.0f );
         if ( aJson.contains( "shadowsEnabled" ) ) {
             aOut.myShadowsEnabled = aJson[ "shadowsEnabled" ].get< bool >();
         }
@@ -140,6 +151,9 @@ namespace {
         }
         if ( aJson.contains( "ddgiEnabled" ) ) {
             aOut.myDdgiEnabled = aJson[ "ddgiEnabled" ].get< bool >();
+        }
+        if ( aJson.contains( "ddgiAutoFitVolume" ) ) {
+            aOut.myDdgiAutoFitVolume = aJson[ "ddgiAutoFitVolume" ].get< bool >();
         }
         if ( aJson.contains( "ddgiStaggeredUpdate" ) ) {
             aOut.myDdgiStaggeredUpdate = aJson[ "ddgiStaggeredUpdate" ].get< bool >();
@@ -252,15 +266,11 @@ namespace {
     }
 
     nlohmann::json PostToJson( const Gfx_PostSettings& aPost ) {
-        return nlohmann::json{ { "exposure", aPost.myExposure },
-                               { "taaEnabled", aPost.myTaaEnabled },
-                               { "taaBlend", aPost.myTaaBlend },
-                               { "taaVarianceGamma", aPost.myTaaVarianceGamma },
-                               { "taaSharpen", aPost.myTaaSharpen },
-                               { "tonemapEnabled", aPost.myTonemapEnabled },
-                               { "bloomEnabled", aPost.myBloomEnabled },
-                               { "bloomThreshold", aPost.myBloomThreshold },
-                               { "bloomIntensity", aPost.myBloomIntensity },
+        return nlohmann::json{ { "exposure", aPost.myExposure },           { "taaEnabled", aPost.myTaaEnabled },
+                               { "taaBlend", aPost.myTaaBlend },           { "taaVarianceGamma", aPost.myTaaVarianceGamma },
+                               { "taaSharpen", aPost.myTaaSharpen },       { "tonemapEnabled", aPost.myTonemapEnabled },
+                               { "bloomEnabled", aPost.myBloomEnabled },   { "bloomThreshold", aPost.myBloomThreshold },
+                               { "bloomSoftKnee", aPost.myBloomSoftKnee }, { "bloomIntensity", aPost.myBloomIntensity },
                                { "tonemapMode", aPost.myTonemapMode } };
     }
 
@@ -291,6 +301,9 @@ namespace {
         }
         if ( aJson.contains( "bloomIntensity" ) ) {
             aOut.myBloomIntensity = aJson[ "bloomIntensity" ].get< float >();
+        }
+        if ( aJson.contains( "bloomSoftKnee" ) ) {
+            aOut.myBloomSoftKnee = std::clamp( aJson[ "bloomSoftKnee" ].get< float >(), 0.0f, 1.0f );
         }
         if ( aJson.contains( "tonemapMode" ) ) {
             aOut.myTonemapMode = aJson[ "tonemapMode" ].get< int >();
@@ -418,7 +431,7 @@ void SaveToFile( const std::filesystem::path& aPath, const Snapshot& aSnapshot )
 
 void ResetTuning( const Util_EngineConfig& aConfig, Gfx_LightingSettings& aLighting, Gfx_AoSettings& anAo, Gfx_PostSettings& aPost, Util_CameraSettings& aCamera,
                   ViewportToggles& aViewport ) {
-    const std::filesystem::path path = DefaultPath( aConfig.GetAssetRoot() );
+    const std::filesystem::path path = aConfig.GetTuningPath();
     std::error_code             ec;
     std::filesystem::remove( path, ec );
 
@@ -428,7 +441,7 @@ void ResetTuning( const Util_EngineConfig& aConfig, Gfx_LightingSettings& aLight
     aCamera   = Util_CameraSettings{};
     aViewport = ViewportToggles{};
 
-    UtilLogger::Info( "CONFIG", "Reset renderer tuning (user-tuning.json removed if present)." );
+    UtilLogger::Info( "CONFIG", "Reset renderer tuning (selected tuning file removed if present)." );
 }
 
 }  // namespace Util_TuningPrefs

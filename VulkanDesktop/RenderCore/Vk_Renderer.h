@@ -332,6 +332,9 @@ public:
     Pf_PlatformHost*         myPlatformHost = nullptr;  // Non-owning; bound by Application for window/surface callbacks.
 
 private:
+    uint64_t myPerfLastLoggedFrameNumber = 0;
+    uint32_t myPerfActiveViewCount       = 1;
+
     void Clear();
 
     void SyncResourceContext();

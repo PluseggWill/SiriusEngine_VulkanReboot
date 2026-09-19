@@ -28,12 +28,13 @@ constexpr uint32_t kMapSizeFallback  = 512u;
 constexpr uint32_t kMaxCascades      = 4u;
 
 struct DrawItem {
-    Rhi_Buffer myVertexBuffer{};
-    Rhi_Buffer myIndexBuffer{};
-    uint32_t   myIndexCount    = 0;
-    uint32_t   myDynamicOffset = 0;
-    Gfx_Bounds myWorldBounds{};
-    bool       myHasWorldBounds = false;
+    Rhi_Buffer        myVertexBuffer{};
+    Rhi_Buffer        myIndexBuffer{};
+    uint32_t          myIndexCount    = 0;
+    uint32_t          myDynamicOffset = 0;
+    Rhi_DescriptorSet myMaterialSet{};
+    Gfx_Bounds        myWorldBounds{};
+    bool              myHasWorldBounds = false;
 };
 
 struct GpuResources {
@@ -76,6 +77,7 @@ struct ResourcesInitDesc {
     uint32_t                myMapSize      = kMapSizePreferred;
     uint32_t                myCascadeCount = kMaxCascades;
     Rhi_DescriptorSetLayout myObjectSetLayout{};
+    Rhi_DescriptorSetLayout myMaterialSetLayout{};
     const void*             myVertSpirv      = nullptr;
     size_t                  myVertSpirvBytes = 0;
     const void*             myFragSpirv      = nullptr;

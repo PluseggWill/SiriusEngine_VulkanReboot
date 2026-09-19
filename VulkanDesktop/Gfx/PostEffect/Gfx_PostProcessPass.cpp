@@ -218,8 +218,9 @@ void UpdateComputeDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& 
     }
 
     for ( uint32_t i = begin; i < end && i < frames; ++i ) {
-        const std::array< Rhi::DescriptorImageWrite, 2 > threshold = { {
-            { aState.myThresholdSets[ i ], 0, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, aState.mySceneColor, Rhi_ImageLayout::ShaderReadOnly },
+        const Rhi_Texture                                bloomSource = aDesc.myUseTaaResolved ? aState.myTaaResolved : aState.mySceneColor;
+        const std::array< Rhi::DescriptorImageWrite, 2 > threshold   = { {
+            { aState.myThresholdSets[ i ], 0, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, bloomSource, Rhi_ImageLayout::ShaderReadOnly },
             { aState.myThresholdSets[ i ], 1, Rhi_DescriptorType::StorageImage, {}, aState.myBloomPing, Rhi_ImageLayout::General },
         } };
         Rhi::DeviceUpdateDescriptorImages( aDevice, threshold.data(), static_cast< uint32_t >( threshold.size() ) );
@@ -517,7 +518,7 @@ void RecordBloom( Rhi_CommandList& aCmd, const BloomGpu& aGpu, BloomInput& aInpu
 
     Rhi::CommandListBindPipeline( aCmd, Rhi_PipelineBindPoint::Compute, aGpu.myThresholdPipeline );
     Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Compute, aGpu.myThresholdLayout, 0, aGpu.myThresholdSet );
-    const float thresholdPush[ 4 ] = { aInput.myThreshold, 0.f, 0.f, 0.f };
+    const float thresholdPush[ 4 ] = { aInput.myThreshold, aInput.mySoftKnee, 0.f, 0.f };
     Rhi::CommandListPushConstants( aCmd, aGpu.myThresholdLayout, Rhi_ShaderStage::Compute, 0, sizeof( thresholdPush ), thresholdPush );
     Rhi::CommandListDispatch( aCmd, ( aInput.myWidth + 7 ) / 8, ( aInput.myHeight + 7 ) / 8, 1 );
 

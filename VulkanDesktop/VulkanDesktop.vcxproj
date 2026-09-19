@@ -203,6 +203,7 @@
     <ClCompile Include="Gfx\Culling\Gfx_DepthPyramidPass.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_HybridDeferredPass.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_DdgiPass.cpp" />
+    <ClCompile Include="Gfx\Lighting\Gfx_DdgiScene.cpp" />
     <ClCompile Include="Gfx\PostEffect\Gfx_PostProcessPass.cpp" />
     <ClCompile Include="Gfx\PostEffect\Gfx_ShadowAoSoftPass.cpp" />
     <ClCompile Include="Gfx\Shadow\Gfx_ShadowMapPass.cpp" />
@@ -259,6 +260,7 @@
     <ClCompile Include="RenderCore\Vk_PostProcessPass.cpp" />
     <ClCompile Include="RenderCore\Vk_ShadowAoSoftPass.cpp" />
     <ClCompile Include="RenderCore\Vk_ShadowMapPass.cpp" />
+    <ClCompile Include="RenderCore\Vk_FrameCapture.cpp" />
     <ClCompile Include="RenderCore\Vk_SsrPass.cpp" />
     <ClCompile Include="RenderCore\Vk_Temporal.cpp" />
     <ClCompile Include="RenderCore\Vk_AoPass.cpp" />
@@ -391,6 +393,7 @@
     <ClInclude Include="Gfx\Culling\Gfx_DepthPyramidPass.h" />
     <ClInclude Include="Gfx\Lighting\Gfx_HybridDeferredPass.h" />
     <ClInclude Include="Gfx\Lighting\Gfx_DdgiPass.h" />
+    <ClInclude Include="Gfx\Lighting\Gfx_DdgiScene.h" />
     <ClInclude Include="Gfx\PostEffect\Gfx_PostProcessPass.h" />
     <ClInclude Include="Gfx\PostEffect\Gfx_ShadowAoSoftPass.h" />
     <ClInclude Include="Gfx\Shadow\Gfx_ShadowMapPass.h" />
@@ -421,9 +424,11 @@
     <ClInclude Include="RenderContract\Gpu_EnvironmentData.h" />
     <ClInclude Include="RenderContract\Gpu_LightingGlobals.h" />
     <ClInclude Include="RenderContract\Gpu_MaterialParams.h" />
+    <ClInclude Include="RenderContract\Gpu_Ddgi.h" />
     <ClInclude Include="RenderContract\Gpu_PostSettings.h" />
     <ClInclude Include="RenderCore\Vk_DeferredLightingPass.h" />
     <ClInclude Include="RenderCore\Vk_ShadowMapPass.h" />
+    <ClInclude Include="RenderCore\Vk_FrameCapture.h" />
     <ClInclude Include="RenderCore\Vk_IblResources.h" />
     <ClInclude Include="RenderCore\Vk_GBufferPass.h" />
     <ClInclude Include="RenderCore\Vk_ScenePasses.h" />
@@ -457,6 +462,7 @@
     <None Include="Scripts\RotateEngineLogs.bat" />
     <None Include="Shader\CompileShader.bat" />
     <None Include="Shader\CompileShader_Glslc.bat" />
+    <None Include="Shader\CompileShader_Staged.ps1" />
     <None Include="Shader\ShaderBuild_Common.bat" />
     <None Include="Shader\TriangleFrag.frag" />
     <None Include="Shader\TriangleFrag_Lit.frag" />
@@ -467,8 +473,8 @@
       <FileType>Document</FileType>
       <Message>Compiling GLSL shaders to SPIR-V (glslc)</Message>
       <Command>call "$(ProjectDir)Shader\CompileShader.bat"</Command>
-      <Outputs>$(ProjectDir)Shader_Generated\TriangleVert.spv;$(ProjectDir)Shader_Generated\TrianglePix.spv;$(ProjectDir)Shader_Generated\TrianglePix_AlphaClip.spv;$(ProjectDir)Shader_Generated\TrianglePix_Bindless.spv;$(ProjectDir)Shader_Generated\reflection_lit.json;$(ProjectDir)Shader_Generated\reflection_lit_bindless.json</Outputs>
-      <AdditionalInputs>$(ProjectDir)Shader\CompileShader.bat;$(ProjectDir)Shader\CompileShader_Glslc.bat;$(ProjectDir)Shader\ReflectShaders_Lit.bat;$(ProjectDir)Shader\ReflectShaders_LitBindless.bat;$(ProjectDir)Shader\ShaderBuild_Common.bat;$(ProjectDir)Shader\DescriptorContract_LitBatch.json;$(ProjectDir)Shader\DescriptorContract_LitBindless.json;$(ProjectDir)Shader\TriangleFrag_Lit.frag;$(ProjectDir)Shader\TriangleFrag_Lit_Bindless.frag;$(ProjectDir)Shader\GBuffer.frag;$(ProjectDir)Shader\GBufferFrag_Bindless.frag;$(ProjectDir)Shader\DeferredLighting.frag;$(ProjectDir)Shader\PbrDirect.glsl;$(ProjectDir)Shader\AoTemporal.comp;$(ProjectDir)Shader\DdgiProbeUpdate.comp;$(ProjectDir)Shader\TaaResolve.comp;$(ProjectDir)Tools\ShaderReflect\main.cpp;$(ProjectDir)Tools\ShaderReflect\BuildShaderReflect.bat;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs>$(ProjectDir)Shader_Generated\TriangleVert.spv;$(ProjectDir)Shader_Generated\TrianglePix.spv;$(ProjectDir)Shader_Generated\TrianglePix_AlphaClip.spv;$(ProjectDir)Shader_Generated\TrianglePix_Bindless.spv;$(ProjectDir)Shader_Generated\EntityCull.spv;$(ProjectDir)Shader_Generated\ClusterBuild.spv;$(ProjectDir)Shader_Generated\GBufferVert.spv;$(ProjectDir)Shader_Generated\GBufferFrag.spv;$(ProjectDir)Shader_Generated\GBufferFrag_Bindless.spv;$(ProjectDir)Shader_Generated\CompositeAlbedoVert.spv;$(ProjectDir)Shader_Generated\CompositeAlbedoFrag.spv;$(ProjectDir)Shader_Generated\DeferredLightingVert.spv;$(ProjectDir)Shader_Generated\DeferredLightingFrag.spv;$(ProjectDir)Shader_Generated\ShadowMapVert.spv;$(ProjectDir)Shader_Generated\ShadowMapFrag.spv;$(ProjectDir)Shader_Generated\ShadowMapFrag_Bindless.spv;$(ProjectDir)Shader_Generated\DepthPyramid.spv;$(ProjectDir)Shader_Generated\SsrTrace.spv;$(ProjectDir)Shader_Generated\Ssao.spv;$(ProjectDir)Shader_Generated\HbaoPlus.spv;$(ProjectDir)Shader_Generated\Gtao.spv;$(ProjectDir)Shader_Generated\AoUpsample.spv;$(ProjectDir)Shader_Generated\SsaoBlur.spv;$(ProjectDir)Shader_Generated\AoTemporal.spv;$(ProjectDir)Shader_Generated\DdgiProbeUpdate.spv;$(ProjectDir)Shader_Generated\DdgiMaterialBake.spv;$(ProjectDir)Shader_Generated\ShadowAoPack.spv;$(ProjectDir)Shader_Generated\ShadowAoBlur.spv;$(ProjectDir)Shader_Generated\TonemapVert.spv;$(ProjectDir)Shader_Generated\TonemapFrag.spv;$(ProjectDir)Shader_Generated\BloomThreshold.spv;$(ProjectDir)Shader_Generated\BloomBlur.spv;$(ProjectDir)Shader_Generated\TaaResolve.spv;$(ProjectDir)Shader_Generated\reflection_lit.json;$(ProjectDir)Shader_Generated\reflection_lit_bindless.json</Outputs>
+      <AdditionalInputs>$(ProjectDir)Shader\*.vert;$(ProjectDir)Shader\*.frag;$(ProjectDir)Shader\*.comp;$(ProjectDir)Shader\*.glsl;$(ProjectDir)Shader\CompileShader.bat;$(ProjectDir)Shader\CompileShader_Glslc.bat;$(ProjectDir)Shader\CompileShader_Staged.ps1;$(ProjectDir)Shader\ReflectShaders_Lit.bat;$(ProjectDir)Shader\ReflectShaders_LitBindless.bat;$(ProjectDir)Shader\ShaderBuild_Common.bat;$(ProjectDir)Shader\DescriptorContract_LitBatch.json;$(ProjectDir)Shader\DescriptorContract_LitBindless.json;$(ProjectDir)Shader\TriangleFrag_Lit.frag;$(ProjectDir)Shader\TriangleFrag_Lit_Bindless.frag;$(ProjectDir)Shader\GBuffer.frag;$(ProjectDir)Shader\GBufferFrag_Bindless.frag;$(ProjectDir)Shader\DeferredLighting.frag;$(ProjectDir)Shader\PbrDirect.glsl;$(ProjectDir)Shader\AoTemporal.comp;$(ProjectDir)Shader\DdgiProbeUpdate.comp;$(ProjectDir)Shader\TaaResolve.comp;$(ProjectDir)Tools\ShaderReflect\main.cpp;$(ProjectDir)Tools\ShaderReflect\BuildShaderReflect.bat;%(AdditionalInputs)</AdditionalInputs>
     </CustomBuild>
     <None Include="Shader_Generated\TriangleVert.spv" />
     <None Include="Shader_Generated\TrianglePix.spv" />

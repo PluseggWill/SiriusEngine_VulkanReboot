@@ -28,6 +28,8 @@ Completed work from [`Active-Plan.md`](Active-Plan.md). Per-task logs: [`Archive
 
 | Id | Closed | Outcome | Plan logs |
 |----|--------|---------|-----------|
+| **Bistro completion** | 2026-09-18 | Standard material import, TAA/SSR fixes, static batching/CSM optimization verified; DDGI acceptance failed for absent radiance/visibility | [`bistro-completion_Progress.md`](Archived/plans/bistro-completion_Progress.md) · [report](BistroCompletion-2026-09-18.md) |
+| **Renderer quality** | 2026-09-13 | Build restoration; CSM/MASK shadows, Bloom and GPU-cull fixes; validation-enabled GPU image regression | [`renderer-quality_Progress.md`](Archived/plans/renderer-quality_Progress.md) |
 | **DDS / BC** | 2026-07-29 | Runtime BC1–BC7 DDS upload + MeshImport texconv resize; bindless=256 | [`dds-texture-support_Plan.md`](Archived/plans/dds-texture-support_Plan.md) |
 | **S0** | 2026-05-23 | Toolchain, validation, asset root, shader pipeline | `Archived/plans/` (bootstrap, validation-layers, …) |
 | **S1 / M1** | 2026-05-26 | CPU draw stream (extract → sort → batch → record) | `draw-extract`, `scene-soa`, `bindless-v0`, … |

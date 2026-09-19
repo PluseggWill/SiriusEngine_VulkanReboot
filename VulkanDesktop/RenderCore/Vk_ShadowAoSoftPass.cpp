@@ -232,9 +232,10 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     input.myPongLayout  = &pongLayout;
     input.myAoRawLayout = useAoRaw ? &aoRawLayout : nullptr;
 
-    const glm::mat3 viewRot( aCore.myPrimaryCamera.myView );
-    input.myCameraEye     = aCore.myPrimaryCamera.myEye;
-    input.myCameraForward = glm::normalize( viewRot * glm::vec3( 0.0f, 0.0f, -1.0f ) );
+    const glm::mat3 viewRot = glm::transpose( glm::mat3( aCore.myPrimaryCamera.myView ) );
+    input.myCameraEye       = aCore.myPrimaryCamera.myEye;
+    input.myCameraForward   = glm::normalize( viewRot * glm::vec3( 0.0f, 0.0f, -1.0f ) );
+    input.myInvViewProj     = glm::inverse( aCore.myPrimaryCamera.myProj * aCore.myPrimaryCamera.myView );
 
     Gfx_ShadowAoSoftPass::Record( frameCmd.Get(), gpu, input );
 

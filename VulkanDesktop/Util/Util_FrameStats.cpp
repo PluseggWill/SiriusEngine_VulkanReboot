@@ -5,6 +5,8 @@
 
 void Util_FrameStats::ResetPerFrameCounters() {
     myDrawCalls        = 0;
+    myShadowDrawCalls  = 0;
+    myShadowRecordMs   = 0.f;
     myPipelineBinds    = 0;
     myMaterialSetBinds = 0;
 }
@@ -51,8 +53,9 @@ void Util_FrameStats::PushFrameTime( float aFrameMs ) {
     if ( aFrameMs > 0.f )
         myFps = 1000.f / aFrameMs;
 
-    myFrameWorkMs   = myPendingFrameWorkMs;
-    myPresentWaitMs = myPendingPresentWaitMs;
+    myFrameWorkMs    = myPendingFrameWorkMs;
+    myPresentWaitMs  = myPendingPresentWaitMs;
+    myGpuFenceWaitMs = myPendingGpuFenceWaitMs;
 
     // Commit wall-clock + breakdown for the frame that just finished (pending set in prior DrawFrameGpu).
     const int index                                         = myFrameHistoryIndex;

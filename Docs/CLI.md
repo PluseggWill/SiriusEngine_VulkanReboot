@@ -9,7 +9,7 @@
 ## 快速示例
 
 ```powershell
-# 默认：读 Config/engine.json，场景 Data/Scenes/bistro.json（需本地 ORCA：setup.ps1 -BistroSourceZip）；CI/Verify-Smoke 仍用 sponza
+# 默认：读 Config/engine.json，场景 Data/Scenes/sponza.json；Bistro 通过 engine.bistro.json 显式选择。
 .\VulkanDesktop.exe
 
 # 指定场景与资源根（cwd 任意）
@@ -60,7 +60,7 @@ powershell -File Scripts/Generate-BistroScene.ps1
 | `--help` / `-h` / `/?` | — | 打印用法到 stderr 并**立即退出**（不创建窗口、不初始化 Vulkan）。 |
 | `--config` `<file>` | 路径 | 指定 JSON 配置文件；默认 `<repo>/Config/engine.json`。文件不存在且显式传入 `--config` 时报错。 |
 | `--asset-root` `<dir>` | 目录 | **资源根目录**（含 `Data/`、`VulkanDesktop/`）。未指定时：config 里 `assetRoot` 非空则用其值，否则自动向上查找含 `VulkanDesktop.sln` 的目录。 |
-| `--scene` `<path>` | 仓库相对路径 | 启动时加载的场景 JSON，默认 `Data/Scenes/bistro.json`（`Config/engine.json` 可覆盖；缺 Bistro 资产时用 `--scene Data/Scenes/sponza.json`）。仅影响**首次** `LoadSceneResources`；运行中改场景用 ImGui Scene 面板。 |
+| `--scene` `<path>` | 仓库相对路径 | 启动时加载的场景 JSON，默认 `Data/Scenes/sponza.json`（`Config/engine.json` 可覆盖）。仅影响**首次** `LoadSceneResources`；运行中改场景用 ImGui Scene 面板。 |
 | `--width` `<n>` | 正整数 | 窗口宽度（像素），覆盖 config。 |
 | `--height` `<n>` | 正整数 | 窗口高度（像素），覆盖 config。 |
 | `--vsync` | — | 交换链优先 FIFO（垂直同步）。 |
@@ -74,7 +74,7 @@ powershell -File Scripts/Generate-BistroScene.ps1
 | `--no-lod-enabled` | — | 关闭 CPU mesh LOD（与 `features.lodEnabled: false` 默认一致）。 |
 | `--smoke-frames` `<n>` | 正整数 | 渲染 **n** 帧后（与 `--smoke-seconds` 同时设置时需**同时**满足）请求关闭，走完整 `UnloadScene` → `Shutdown`。 |
 | `--smoke-seconds` `<s>` | 正数 | 场景 `LoadSceneResources` 完成、进入主循环后至少运行 **s** 秒再请求关闭（任务收尾冒烟**推荐**）。 |
-| `--perf-log` `<path>` | 文件路径 | 每个完成的 `DrawFrame` 追加一行 JSONL（`schemaVersion` 1：`frameIndex`, `frameMs`, `drawCalls`, `visibleDraws`, `activeViews`, `materialPath`）。`visibleDraws` 为当前帧各视图之和。路径相对 asset root；配合 `engine.benchmark.json`（`vsync: false`）。汇总：`Scripts/Perf-JsonlSummary.ps1`。 |
+| `--perf-log` `<path>` | 文件路径 | 下一帧开始时导出上一完成帧的 JSONL（`schemaVersion` 2：`frameIndex`, `frameMs`, `drawCalls`, `visibleDraws`, `activeViews`, `materialPath`, `workMs`, `presentWaitMs`, `gpuFenceWaitMs`, `shadowDrawCalls`, `shadowRecordMs`）。最后一个无后继帧的样本不导出。时间为 CPU 观察值，不是 GPU timestamp；drawCalls 为计入统计的绘制命令数，GPU cull 的零实例命令也计入。路径相对 asset root；配合 `engine.benchmark.json`（`vsync: false`）。汇总：`Scripts/Perf-JsonlSummary.ps1`。 |
 | `--descriptor-layout-mismatch-test` | — | 开发用：在 `InitDeviceLayouts` 后对 Set 2 做一次故意的 `vkUpdateDescriptorSets` 类型不匹配，供 validation 报错（**必须**配合 `--validation`）。 |
 | `--renderdoc` | — | 启用 RenderDoc 运行时接入（启动门控）。仅在该参数存在时被动探测已注入进程的 `renderdoc.dll`（`GetModuleHandle`），并启用 draw/pass debug label 输出路径。推荐从 RenderDoc UI 启动程序。 |
 | `--gpu-cull` / `--no-gpu-cull` | — | 启用 compute frustum cull → per-entity-slot `VkDrawIndexedIndirectCommand`（`EntityCull.comp`）；默认 **off**。`Verify-Smoke.ps1` 第二遍自动加 `--gpu-cull`（M2 dogfood）；可用 `-SkipGpuCull` 跳过。 |
@@ -95,7 +95,7 @@ powershell -File Scripts/Generate-BistroScene.ps1
 | 字段 | 类型 | 默认 / 说明 |
 |------|------|-------------|
 | `assetRoot` | string | 空 = 自动探测仓库根；非空则作为资源根（可为绝对或相对 cwd 的路径）。 |
-| `scene` | string | 启动场景，默认 `Data/Scenes/bistro.json`。 |
+| `scene` | string | 启动场景，默认 `Data/Scenes/sponza.json`。 |
 | `window.width` / `window.height` | number | 窗口尺寸，默认 1600×1200。 |
 | `vsync` | bool | 默认 `false`（MAILBOX）；`true` = FIFO 垂直同步。 |
 | `logLevel` | string | `debug` \| `info` \| `warn` \| `error`。 |
@@ -112,7 +112,7 @@ powershell -File Scripts/Generate-BistroScene.ps1
 
 **基准捕获配置（Stage 1 golden / perf）：** [`Config/engine.benchmark.json`](../Config/engine.benchmark.json) — 见 [`forward-stage1.md`](forward-stage1.md) §1。
 
-**默认 dogfood（Bistro）：** [`Data/Scenes/bistro.json`](../Data/Scenes/bistro.json) — 本地 ORCA（`setup.ps1 -BistroSourceZip` / Fetch+Generate）；[`Config/engine.bistro.json`](../Config/engine.bistro.json)。缺资产时用 Sponza。
+**可选大型场景（Bistro）：** [`Data/Scenes/bistro.json`](../Data/Scenes/bistro.json) — 本地 ORCA（`setup.ps1 -BistroSourceZip` / Fetch+Generate）；[`Config/engine.bistro.json`](../Config/engine.bistro.json)。缺资产时用 Sponza。
 
 **Sponza（CI / 无 Bistro 时）：** [`Data/Scenes/sponza.json`](../Data/Scenes/sponza.json) — McGuire Crytek Sponza（~25 子网格）；`powershell -File Scripts/Fetch-SponzaMcGuire.ps1`。可选 [`Config/engine.sponza.json`](../Config/engine.sponza.json)。
 
@@ -179,3 +179,22 @@ powershell -File Scripts/Verify-Smoke.ps1
 | [`SceneJSON.md`](SceneJSON.md) | 场景 JSON |
 | [`validation-layers.md`](validation-layers.md) | Validation 安装与开关 |
 | [`Archived/plans/ci-verification_Plan.md`](Archived/plans/ci-verification_Plan.md) | CI 设计日志 |
+
+## 可重复截图与视觉回归（2026-09）
+
+- `--capture Logs/frame.png`：从 GPU 读取最终场景颜色、在 ImGui 绘制前保存 PNG；路径相对 asset root。
+- `--capture-frame 60`：选择从 1 开始计数的捕获帧，默认 60。配合 `--smoke-frames 62` 保证该帧被执行。
+- `--lock-camera`：自动截图/性能验收时忽略真实键鼠的飞行相机输入；仍执行 `--camera-pan-per-frame` 的确定性平移。
+- `--camera-pan-per-frame 0.003`：每帧沿世界 X 平移相机 0.003 米，用于可复现的 TAA/SSR 相机运动检查；默认 `0`，范围为 ±0.1 米。
+- `--tuning-file <json>`：隔离调参文件，默认为 `Config/user-tuning.json`；读取、保存、重置均使用所选文件。
+- 捕获仅支持 RGBA8/BGRA8 交换链，并要求 surface 支持 transfer-source；不支持时明确报错。捕获会等待 GPU，不适合性能测量。
+- Post-process 新增 `Bloom soft knee`（0–1），保存在 tuning 的 `post.bloomSoftKnee`；Bloom 从 TAA 输出提取，在曝光之前合成。
+- CSM 的 `cascadeCount`、`cascadeSplitLambda`、`cascadeDebugTint` 现在可保存到 tuning 的 `lighting`。
+
+```powershell
+powershell -File Scripts/Verify-CI.ps1 -ShaderDriftWorkingTree
+powershell -File Scripts/Verify-RendererQuality.ps1
+```
+
+工作区模式比较重编译前后产物哈希，适合修改尚未提交时的本地验证；默认 CI 仍对照 Git 版本。
+视觉回归默认启用 validation，结果与每个用例的日志保存在 `Logs/RendererQuality/`。

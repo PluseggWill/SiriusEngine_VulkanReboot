@@ -301,6 +301,15 @@ void RecordDispatches( Rhi_CommandList& aCmd, const GpuResources& aGpu, const Re
     }
 
     for ( uint32_t viewIndex = 0; viewIndex < aInput.myActiveViewCount; ++viewIndex ) {
+        if ( viewIndex > 0 ) {
+            Rhi::BufferBarrier beforeReset{};
+            beforeReset.myBuffer    = aGpu.myVisibleCountBuffer;
+            beforeReset.mySrcStage  = Rhi_PipelineStage::ComputeShader;
+            beforeReset.myDstStage  = Rhi_PipelineStage::Transfer;
+            beforeReset.mySrcAccess = Rhi_Access::ShaderRead | Rhi_Access::ShaderWrite;
+            beforeReset.myDstAccess = Rhi_Access::TransferWrite;
+            Rhi::CommandListPipelineBarrier( aCmd, &beforeReset, 1 );
+        }
         Rhi::CommandListFillBuffer( aCmd, aGpu.myVisibleCountBuffer, 0, sizeof( uint32_t ), 0 );
 
         Rhi::BufferBarrier counterBarrier{};
@@ -329,7 +338,7 @@ void RecordDispatches( Rhi_CommandList& aCmd, const GpuResources& aGpu, const Re
     indirectBarrier.mySrcStage  = Rhi_PipelineStage::ComputeShader;
     indirectBarrier.myDstStage  = Rhi_PipelineStage::DrawIndirect;
     indirectBarrier.mySrcAccess = Rhi_Access::ShaderWrite;
-    indirectBarrier.myDstAccess = Rhi_Access::ShaderRead | Rhi_Access::IndirectCommandRead;
+    indirectBarrier.myDstAccess = Rhi_Access::IndirectCommandRead;
     Rhi::CommandListPipelineBarrier( aCmd, &indirectBarrier, 1 );
 }
 

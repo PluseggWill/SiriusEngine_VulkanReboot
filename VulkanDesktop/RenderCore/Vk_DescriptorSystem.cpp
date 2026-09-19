@@ -70,9 +70,10 @@ DescriptorPoolPlan ComputeMaterialDescriptorPoolPlan( const Vk_Renderer& aCore )
     const bool     bindless      = aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless;
     const uint32_t materialSets  = bindless ? 1u : static_cast< uint32_t >( materialCount );
 
-    const uint32_t uniformStatic    = WithPoolHeadroom( bindless ? 1u : static_cast< uint32_t >( materialCount ) );
-    const uint32_t combinedSamplers = bindless ? WithPoolHeadroom( VkDescriptorPolicy::kMaxBindlessTextures ) : WithPoolHeadroom( static_cast< uint32_t >( materialCount ) );
-    const uint32_t storageBuffers   = WithPoolHeadroom( 1u );
+    const uint32_t uniformStatic = WithPoolHeadroom( bindless ? 1u : static_cast< uint32_t >( materialCount ) );
+    const uint32_t combinedSamplers =
+        bindless ? WithPoolHeadroom( VkDescriptorPolicy::kMaxBindlessTextures ) : WithPoolHeadroom( static_cast< uint32_t >( materialCount ) * 5u );
+    const uint32_t storageBuffers = WithPoolHeadroom( 1u );
 
     DescriptorPoolPlan plan{};
     plan.myPoolSizes[ 0 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -274,6 +275,7 @@ void Vk_DescriptorSystem::CreateBindlessDescriptorResources( Vk_Renderer& aCore 
         tableEntries[ materialId ].myAlpha           = material.myAlpha;
         tableEntries[ materialId ].myAlphaMode       = material.myAlphaMode;  // bindless frag mask discard
         tableEntries[ materialId ].myBaseColorFactor = material.myBaseColorFactor;
+        tableEntries[ materialId ].myChannels        = material.myChannels;
     }
 
     const VkDeviceSize tableSize = sizeof( Gpu_MaterialTableEntry ) * materialCount;
@@ -574,11 +576,21 @@ void Vk_DescriptorSystem::CreateMaterialDescriptorSets( Vk_Renderer& aCore ) {
         paramInfo.buffer = paramBuffer.myBuffer;
         paramInfo.offset = 0;
         paramInfo.range  = sizeof( Gpu_MaterialParams );
-        std::array< VkWriteDescriptorSet, 2 > writes{};
+        std::array< VkWriteDescriptorSet, 6 > writes{};
         writes[ 0 ] = VkInit::DescriptorSetWriteCreateInfo( aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ], VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &imageInfo,
                                                             eVk_MaterialTextureBinding, 1 );
         writes[ 1 ] = VkInit::DescriptorSetWriteCreateInfo( aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ], VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &paramInfo,
                                                             eVk_MaterialAlphaBinding, 1 );
+        std::array< VkDescriptorImageInfo, 4 > channelImages{};
+        for ( uint32_t channel = 0; channel < 4; ++channel ) {
+            uint32_t id = material.myChannels.myTextureIndices[ channel ];
+            if ( id == UINT32_MAX )
+                id = textureId;  // shader skips absent channels
+            channelImages[ channel ] = { aCore.mySceneGpuCtx.myTextureSampler, aCore.mySceneGpuCtx.myResourceTables.GetTexture( id ).ImageView(),
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+            writes[ channel + 2 ]    = VkInit::DescriptorSetWriteCreateInfo( aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ],
+                                                                             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &channelImages[ channel ], channel + 2, 1 );
+        }
         vkUpdateDescriptorSets( aCore.myRhi.myDeviceCtx.myDevice, static_cast< uint32_t >( writes.size() ), writes.data(), 0, nullptr );
     }
 

@@ -17,7 +17,7 @@ layout(set = 0, binding = 8) uniform sampler2D aoMap;  // reserved; forward path
 
 float Pbr_SceneSunShadow(vec3 worldPos, vec3 cameraEye, vec3 cameraForward)
 {
-    return Pbr_ShadowVisibilityArray(shadowMap, lightingGlobals.lightViewProj, worldPos, lightingGlobals.shadowParams, lightingGlobals.cascadeSplits, cameraEye,
+    return Pbr_ShadowVisibilityArray(shadowMap, lightingGlobals.lightViewProj, worldPos, cross(dFdx(worldPos), dFdy(worldPos)), lightingGlobals.shadowParams, lightingGlobals.cascadeSplits, cameraEye,
                                      cameraForward);
 }
 

@@ -1,0 +1,38 @@
+#version 450
+layout( local_size_x = 8, local_size_y = 8 ) in;
+layout( set = 0, binding = 0 ) uniform sampler2D baseColorMap;
+layout( set = 0, binding = 1 ) uniform sampler2D ormMap;
+layout( set = 0, binding = 2 ) uniform sampler2D emissionMap;
+layout( set = 0, binding = 3, rgba16f ) uniform writeonly image2D diffuseAtlas;
+layout( set = 0, binding = 4, rgba16f ) uniform writeonly image2D emissionAtlas;
+layout( push_constant ) uniform Push {
+    vec4  baseColor;
+    vec4  emissive;
+    vec4  surface;  // metallic, opacity, has ORM, has emission
+    uvec4 tile;     // material index, columns, tile stride, interior resolution
+}
+pc;
+float SourceMipLevel( sampler2D source, uint targetResolution ) {
+    const ivec2 sourceSize = textureSize( source, 0 );
+    const float scale      = float( max( sourceSize.x, sourceSize.y ) ) / float( targetResolution );
+    return max( 0.0, log2( scale ) );
+}
+
+void main() {
+    const uvec2 pixel = gl_GlobalInvocationID.xy;
+    if ( any( greaterThanEqual( pixel, uvec2( pc.tile.z ) ) ) ) {
+        return;
+    }
+
+    // Wrap the one-texel gutter as well as the interior, preserving repeat UVs.
+    const vec2  uv            = fract( ( vec2( pixel ) - 0.5 ) / float( pc.tile.w ) );
+    const vec4  baseColor     = textureLod( baseColorMap, uv, SourceMipLevel( baseColorMap, pc.tile.w ) ) * pc.baseColor;
+    const float ormMetallic   = pc.surface.z > 0.5 ? textureLod( ormMap, uv, SourceMipLevel( ormMap, pc.tile.w ) ).b : 1.0;
+    const float metallic      = clamp( pc.surface.x * ormMetallic, 0.0, 1.0 );
+    const vec3  emissionColor = pc.surface.w > 0.5 ? textureLod( emissionMap, uv, SourceMipLevel( emissionMap, pc.tile.w ) ).rgb : vec3( 1 );
+    const vec3  emission      = pc.emissive.rgb * emissionColor;
+
+    const ivec2 origin = ivec2( pc.tile.x % pc.tile.y, pc.tile.x / pc.tile.y ) * int( pc.tile.z );
+    imageStore( diffuseAtlas, origin + ivec2( pixel ), vec4( baseColor.rgb * ( 1.0 - metallic ), baseColor.a * pc.surface.y ) );
+    imageStore( emissionAtlas, origin + ivec2( pixel ), vec4( min( emission, vec3( 65504 ) ), 1 ) );
+}

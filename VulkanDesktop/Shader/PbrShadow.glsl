@@ -49,8 +49,52 @@ int Pbr_SelectCascadeIndex(float viewDepth, vec4 cascadeSplits)
     return min(count - 1, 3);
 }
 
-float Pbr_ShadowVisibilityArray(sampler2DArrayShadow shadowMap, mat4 lightViewProj[4], vec3 worldPos, vec4 shadowParams, vec4 cascadeSplits,
-                                vec3 cameraEye, vec3 cameraForward)
+// Receiver-plane correction keeps every PCF tap on the receiving surface.
+// A single center depth for all taps falsely shadows sloping walls/roofs.
+vec2 Pbr_ReceiverDepthGradient(mat4 lightViewProj, vec3 geometricNormal)
+{
+    const vec3 shadowNormal = transpose(inverse(mat3(lightViewProj))) * geometricNormal;
+    if (abs(shadowNormal.z) < 1e-6) {
+        return vec2(0.0);
+    }
+    // Shadow UV has half the scale of clip XY; Z is already Vulkan [0,1].
+    return clamp(-2.0 * shadowNormal.xy / shadowNormal.z, vec2(-1.0), vec2(1.0));
+}
+
+float Pbr_SampleShadowCascade(sampler2DArrayShadow shadowMap, mat4 lightViewProj,
+                              vec3 worldPos, vec3 geometricNormal, float texel, int cascade)
+{
+    vec2 shadowUv;
+    float compareDepth;
+    Pbr_ShadowProject(lightViewProj, worldPos, shadowUv, compareDepth);
+    if (compareDepth < 0.0 || compareDepth > 1.0 ||
+        any(lessThan(shadowUv, vec2(0.0))) || any(greaterThan(shadowUv, vec2(1.0)))) {
+        return 1.0;
+    }
+
+    const vec2 depthGradient = Pbr_ReceiverDepthGradient(lightViewProj, geometricNormal);
+    // Hardware bilinear comparison still compares four texels to one reference.
+    // Cover its sub-texel depth difference, plus a small numerical error margin.
+    // Reverse Z requires a POSITIVE receiver bias (towards the light).
+    const float receiverBias = 2e-6 + texel * dot(abs(depthGradient), vec2(0.75));
+    if (texel <= 0.0) {
+        return Pbr_ShadowCompareTapArray(shadowMap, shadowUv, compareDepth + receiverBias, cascade);
+    }
+
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const vec2 offset = vec2(x, y) * texel;
+            const float tapDepth = compareDepth + dot(depthGradient, offset) + receiverBias;
+            visibility += Pbr_ShadowCompareTapArray(shadowMap, shadowUv + offset, tapDepth, cascade);
+        }
+    }
+    return visibility / 9.0;
+}
+
+float Pbr_ShadowVisibilityArray(sampler2DArrayShadow shadowMap, mat4 lightViewProj[4],
+                                vec3 worldPos, vec3 geometricNormal, vec4 shadowParams,
+                                vec4 cascadeSplits, vec3 cameraEye, vec3 cameraForward)
 {
     if (shadowParams.z < 0.5) {
         return 1.0;
@@ -58,25 +102,26 @@ float Pbr_ShadowVisibilityArray(sampler2DArrayShadow shadowMap, mat4 lightViewPr
 
     const float viewDepth = Pbr_ComputeViewSpaceDepth(worldPos, cameraEye, cameraForward);
     const int cascade = Pbr_SelectCascadeIndex(viewDepth, cascadeSplits);
-    const mat4 lightVP = lightViewProj[cascade];
-
-    vec2 shadowUv;
-    float compareDepth;
-    Pbr_ShadowProject(lightVP, worldPos, shadowUv, compareDepth);
-
-    const float texel = shadowParams.w;
-    if (texel <= 0.0) {
-        return Pbr_ShadowCompareTapArray(shadowMap, shadowUv, compareDepth, cascade);
+    const float visibility = Pbr_SampleShadowCascade(shadowMap, lightViewProj[cascade],
+                                                    worldPos, geometricNormal, shadowParams.w, cascade);
+    const int count = int(cascadeSplits.w + 0.5);
+    if (cascade + 1 >= count) {
+        return visibility;
     }
 
-    float visibility = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            const vec2 offset = vec2(float(x), float(y)) * texel;
-            visibility += Pbr_ShadowCompareTapArray(shadowMap, shadowUv + offset, compareDepth, cascade);
-        }
+    // The CPU expands the next slice into this final 10% interval. Blend only
+    // near a split, so most pixels retain the original nine-comparison cost.
+    const float previousSplit = cascade == 0 ? 0.0 : cascadeSplits[cascade - 1];
+    const float split = cascadeSplits[cascade];
+    const float blendStart = split - (split - previousSplit) * 0.1;
+    const float blendWeight = smoothstep(blendStart, split, viewDepth);
+    if (blendWeight <= 0.0) {
+        return visibility;
     }
-    return visibility / 9.0;
+
+    const float nextVisibility = Pbr_SampleShadowCascade(shadowMap, lightViewProj[cascade + 1],
+                                                        worldPos, geometricNormal, shadowParams.w, cascade + 1);
+    return mix(visibility, nextVisibility, blendWeight);
 }
 
 // Legacy single-cascade entry (tests / fallback when cascadeSplits.w <= 1).

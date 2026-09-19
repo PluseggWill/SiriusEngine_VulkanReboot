@@ -72,7 +72,10 @@ inline bool Gfx_ShouldCompareDirectionalShadows( bool aShadowsEnabled, const glm
 
 // Clip-convention contract for the Vulkan viewport/depth model, not a backend API dependency.
 inline glm::mat4 Gfx_VulkanStyleProjection( glm::mat4 aProjection ) {
-    aProjection[ 1 ][ 1 ] *= -1.0f;
+    // Negate clip Y, including off-center orthographic translation (not only the scale).
+    for ( int column = 0; column < 4; ++column ) {
+        aProjection[ column ][ 1 ] *= -1.0f;
+    }
     return aProjection;
 }
 
@@ -286,15 +289,21 @@ inline void Gfx_ComputeCascadeSplitDistances( uint32_t aCascadeCount, float aNea
 inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowMatrix( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds,
                                                                   const std::array< glm::vec3, 8 >& aSliceCorners, const glm::vec3& aSnapFocusWorld,
                                                                   uint32_t aShadowMapSize ) {
-    const glm::vec3 focusCenter = aSnapFocusWorld;
+    // Keep the light basis anchored to the scene. A view centered on the moving
+    // slice makes focusLight.xy approximately zero, defeating texel snapping.
+    const glm::vec3 focusCenter = Gfx_BoundsCenter( aSceneBounds );
     const float     sceneReach  = Gfx_ComputeDirectionalLightReach( aSceneBounds );
     const glm::mat4 lightView   = Gfx_ComputeDirectionalLightView( aSunDirectionTowardLight, focusCenter, sceneReach );
     const float     padding     = Gfx_ComputeShadowOrthoPadding( aSceneBounds );
 
-    Gfx_LightSpaceBounds sliceLight{};
+    float sliceRadius = 0.0f;
     for ( const glm::vec3& corner : aSliceCorners ) {
-        Gfx_ExpandLightSpaceBounds( sliceLight, lightView, corner );
+        sliceRadius = std::max( sliceRadius, glm::length( corner - aSnapFocusWorld ) );
     }
+    // A sphere keeps the footprint constant during camera rotation. Quantize
+    // its radius to remove floating-point drift and reserve a PCF border.
+    sliceRadius = std::ceil( sliceRadius * 16.0f ) / 16.0f;
+    sliceRadius *= float( std::max( aShadowMapSize, 8u ) ) / float( std::max( aShadowMapSize, 8u ) - 4u );
 
     Gfx_LightSpaceBounds sceneLight{};
     for ( const glm::vec3& corner : Gfx_BoundsCorners( aSceneBounds ) ) {
@@ -302,12 +311,24 @@ inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowMatrix( const glm::vec
     }
 
     Gfx_KhronosShadowOrtho ortho{};
-    ortho.myLeft   = std::max( sliceLight.myMin.x - padding, sceneLight.myMin.x - padding );
-    ortho.myRight  = std::min( sliceLight.myMax.x + padding, sceneLight.myMax.x + padding );
-    ortho.myBottom = std::max( sliceLight.myMin.y - padding, sceneLight.myMin.y - padding );
-    ortho.myTop    = std::min( sliceLight.myMax.y + padding, sceneLight.myMax.y + padding );
-    ortho.myNear   = std::max( -sceneLight.myMax.z - padding, -sliceLight.myMax.z - padding );
-    ortho.myFar    = std::min( -sceneLight.myMin.z + padding, -sliceLight.myMin.z + padding );
+    const glm::vec2        sceneMinimum = glm::vec2( sceneLight.myMin ) - padding;
+    const glm::vec2        sceneMaximum = glm::vec2( sceneLight.myMax ) + padding;
+    const glm::vec2        halfSize     = glm::min( glm::vec2( sliceRadius ), ( sceneMaximum - sceneMinimum ) * 0.5f );
+    glm::vec2              center       = glm::vec2( lightView * glm::vec4( aSnapFocusWorld, 1.0f ) );
+    center                              = glm::clamp( center, sceneMinimum + halfSize, sceneMaximum - halfSize );
+
+    // Snap the final bounds' center in a fixed light coordinate system. Width
+    // never changes with the moving slice/scene intersection.
+    const glm::vec2 texelSize = halfSize * 2.0f / float( std::max( aShadowMapSize, 1u ) );
+    center                    = glm::floor( center / texelSize + 0.5f ) * texelSize;
+    ortho.myLeft              = center.x - halfSize.x;
+    ortho.myRight             = center.x + halfSize.x;
+    ortho.myBottom            = center.y - halfSize.y;
+    ortho.myTop               = center.y + halfSize.y;
+    // A caster outside the camera slice can still shadow its receivers. Restrict XY to the
+    // receiver footprint, but retain the scene's full light-space depth interval.
+    ortho.myNear = -sceneLight.myMax.z - padding;
+    ortho.myFar  = -sceneLight.myMin.z + padding;
 
     if ( ortho.myRight <= ortho.myLeft || ortho.myTop <= ortho.myBottom || ortho.myFar <= ortho.myNear ) {
         ortho.myLeft   = sceneLight.myMin.x - padding;
@@ -318,8 +339,6 @@ inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowMatrix( const glm::vec
         ortho.myFar    = -sceneLight.myMin.z + padding;
     }
 
-    Gfx_SnapKhronosShadowOrthoToTexels( ortho, lightView, aSnapFocusWorld, aShadowMapSize );
-
     Gfx_DirectionalShadowSetup setup{};
     setup.myLightViewProj        = Gfx_ComputeKhronosShadowMatrix( lightView, ortho );
     setup.myLightSpaceDepthRange = std::max( 0.001f, ortho.myFar - ortho.myNear );
@@ -328,9 +347,8 @@ inline Gfx_DirectionalShadowSetup Gfx_ComputeCascadeShadowMatrix( const glm::vec
     return setup;
 }
 
-// Camera-frustum CSM v0: practical λ splits + per-cascade ortho clamped to opaque scene AABB.
-// LASTING: split math + ZO reverse-Z matrices (keep).
-// PROVISIONAL: scene-wide clamp + CPU-side multi-pass record (see Gfx_ShadowMapPass cost model).
+// Stable CSM: practical splits, rotation-invariant footprints, scene-anchored
+// texel grids, and overlapping slices for a continuous cascade transition.
 inline Gfx_CsmSetup Gfx_ComputeCsmSetup( const glm::vec3& aSunDirectionTowardLight, const Gfx_Bounds& aSceneBounds, const glm::vec3& aCameraEye, const glm::mat4& aCameraView,
                                          const Gfx_CsmParams& aParams, uint32_t aShadowMapSize ) {
     const uint32_t cascadeCount = std::clamp( aParams.myCascadeCount, 1u, 4u );
@@ -348,7 +366,7 @@ inline Gfx_CsmSetup Gfx_ComputeCsmSetup( const glm::vec3& aSunDirectionTowardLig
         return setup;
     }
 
-    const glm::mat3 viewRot( aCameraView );
+    const glm::mat3 viewRot = glm::transpose( glm::mat3( aCameraView ) );  // view -> world rotation
     const glm::vec3 forward = glm::normalize( viewRot * glm::vec3( 0.0f, 0.0f, -1.0f ) );
     const glm::vec3 right   = glm::normalize( viewRot * glm::vec3( 1.0f, 0.0f, 0.0f ) );
     const glm::vec3 up      = glm::normalize( viewRot * glm::vec3( 0.0f, 1.0f, 0.0f ) );
@@ -357,6 +375,7 @@ inline Gfx_CsmSetup Gfx_ComputeCsmSetup( const glm::vec3& aSunDirectionTowardLig
     Gfx_ComputeCascadeSplitDistances( cascadeCount, aParams.myNearPlane, aParams.myFarPlane, aParams.mySplitLambda, setup.myCascadeSplits );
 
     float prevSplit = aParams.myNearPlane;
+    float sliceNear = prevSplit;
     for ( uint32_t cascade = 0; cascade < cascadeCount; ++cascade ) {
         // Last cascade always ends at far. Intermediate ends use split distances (xyz); unused
         // components of myCascadeSplits remain far from Gfx_ComputeCascadeSplitDistances init —
@@ -374,13 +393,15 @@ inline Gfx_CsmSetup Gfx_ComputeCsmSetup( const glm::vec3& aSunDirectionTowardLig
             }
         }
 
-        const auto      corners = Gfx_ComputeCameraFrustumSliceCorners( aCameraEye, forward, right, up, aParams.myAspect, tanHalf, prevSplit, splitFar );
+        const auto      corners = Gfx_ComputeCameraFrustumSliceCorners( aCameraEye, forward, right, up, aParams.myAspect, tanHalf, sliceNear, splitFar );
         const glm::vec3 sliceCenter =
             ( corners[ 0 ] + corners[ 1 ] + corners[ 2 ] + corners[ 3 ] + corners[ 4 ] + corners[ 5 ] + corners[ 6 ] + corners[ 7 ] ) * ( 1.0f / 8.0f );
 
         const Gfx_DirectionalShadowSetup cascadeSetup = Gfx_ComputeCascadeShadowMatrix( aSunDirectionTowardLight, aSceneBounds, corners, sliceCenter, setup.myMapSize );
         setup.myLightViewProj[ cascade ]              = cascadeSetup.myLightViewProj;
-        prevSplit                                     = splitFar;
+        // Match the shader's final 10% blend interval in the preceding slice.
+        sliceNear = splitFar - ( splitFar - prevSplit ) * 0.1f;
+        prevSplit = splitFar;
     }
 
     return setup;

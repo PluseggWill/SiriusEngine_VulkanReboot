@@ -56,69 +56,74 @@ float Ssr_HitNormalWeight(vec3 aHitNormalView, vec3 aReflectDirView, vec3 aViewD
     return 1.0;
 }
 
-// Hi-Z ray march in view space. Returns true when the ray passes behind the closest surface.
-// PROVISIONAL: fixed step size causes layered bands; 4-iter binary refine after first hit is a
-// mitigation (not adaptive step / jitter). Camera still uses OpenGL clip Z — compare carefully.
-bool Ssr_TraceHiZ(
-    vec3 aRayOriginView,
-    vec3 aRayDirView,
-    mat4 aProj,
-    vec2 aScreenSize,
-    sampler2D aHiZ,
-    int aMaxSteps,
-    float aMaxDistance,
-    float aThickness,
-    float aHiZMaxMip,
-    out vec2 aHitUV,
-    out float aHitDepthDelta)
+// Stored camera NDC depth -> positive view distance (camera currently uses RH_NO).
+// Thickness is measured in world units; no depth-range remap is applied.
+float Ssr_SurfaceDepth(sampler2D depthTexture, vec2 uv)
 {
-    const int maxSteps = max(aMaxSteps, 1);
-    const float stepLen = aMaxDistance / float(maxSteps);
-    vec3 pos = aRayOriginView;
-    vec3 prev = aRayOriginView;
-    aHitDepthDelta = 0.0;
+    ivec2 size = textureSize(depthTexture, 0);
+    return texelFetch(depthTexture, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).r;
+}
 
-    for (int i = 1; i <= maxSteps; ++i) {
-        prev = pos;
-        pos += aRayDirView * stepLen;
-        const vec2 uv = Ao_ProjectViewPosToUv(pos, aProj);
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-            return false;
-        }
+float Ssr_ViewDistance(float depth, mat4 proj)
+{
+    return proj[3][2] / (depth + proj[2][2]);
+}
 
-        const float mip = clamp(float(i) / float(maxSteps) * aHiZMaxMip, 0.0, aHiZMaxMip);
-        const float sceneDepth = Ssr_SampleHiZDepth(aHiZ, uv, mip);
-        const float rayDepth = Ssr_ViewPosToNdcDepth(pos, aProj);
-        const float depthDelta = rayDepth - sceneDepth;
-
-        if (rayDepth >= sceneDepth && depthDelta <= aThickness) {
-            // Binary refine between prev/pos to kill fixed-step "layering" bands.
-            vec3 lo = prev;
-            vec3 hi = pos;
-            vec2 refinedUv = uv;
-            float refinedDelta = depthDelta;
-            for (int r = 0; r < 4; ++r) {
-                const vec3 mid = mix(lo, hi, 0.5);
-                const vec2 midUv = Ao_ProjectViewPosToUv(mid, aProj);
-                if (midUv.x < 0.0 || midUv.x > 1.0 || midUv.y < 0.0 || midUv.y > 1.0) {
-                    hi = mid;
-                    continue;
-                }
-                const float midScene = Ssr_SampleHiZDepth(aHiZ, midUv, 0.0);
-                const float midRay = Ssr_ViewPosToNdcDepth(mid, aProj);
-                const float midDelta = midRay - midScene;
-                if (midRay >= midScene) {
-                    hi = mid;
-                    refinedUv = midUv;
-                    refinedDelta = midDelta;
-                } else {
-                    lo = mid;
-                }
+// Screen-space stepping with perspective-correct view positions. Coarse Hi-Z
+// minima are bounds, not surfaces; only mip zero can confirm an intersection.
+bool Ssr_TraceHiZ(
+    vec3 origin, vec3 direction, mat4 proj, vec2 screenSize, sampler2D hiZ,
+    int maxSteps, float maxDistance, float thickness, float hiZMaxMip,
+    out vec2 hitUV, out float hitDelta)
+{
+    hitUV = vec2(0.0);
+    hitDelta = 0.0;
+    float distanceLimit = maxDistance;
+    if (direction.z > 0.0) distanceLimit = min(distanceLimit, (-max(0.01, proj[3][2] / (proj[2][2] - 1.0)) - origin.z) / direction.z);
+    if (distanceLimit <= 0.0) return false;
+    vec3 end = origin + direction * distanceLimit;
+    vec4 clip0 = proj * vec4(origin, 1.0);
+    vec4 clip1 = proj * vec4(end, 1.0);
+    if (clip0.w <= 0.0 || clip1.w <= 0.0) return false;
+    vec2 uv0 = clip0.xy / clip0.w * 0.5 + 0.5;
+    vec2 uv1 = clip1.xy / clip1.w * 0.5 + 0.5;
+    float k0 = 1.0 / clip0.w;
+    float k1 = 1.0 / clip1.w;
+    vec3 q0 = origin * k0;
+    vec3 q1 = end * k1;
+    float pixels = length((uv1 - uv0) * screenSize);
+    int steps = min(max(maxSteps, 1), max(int(ceil(pixels)), 1));
+    float previousT = 0.0;
+    float previousDelta = -thickness;
+    for (int i = 1; i <= steps; ++i) {
+        float t = float(i) / float(steps);
+        vec2 uv = mix(uv0, uv1, t);
+        if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
+        vec3 pos = mix(q0, q1, t) / mix(k0, k1, t);
+        float depth = Ssr_SurfaceDepth(hiZ, uv);
+        float delta = -pos.z - Ssr_ViewDistance(depth, proj);
+        if (depth < 1.0 && delta >= 0.0 && previousDelta < 0.0) {
+            float lo = previousT;
+            float hi = t;
+            for (int r = 0; r < 8; ++r) {
+                float mid = (lo + hi) * 0.5;
+                vec2 midUV = mix(uv0, uv1, mid);
+                vec3 midPos = mix(q0, q1, mid) / mix(k0, k1, mid);
+                float midDelta = -midPos.z - Ssr_ViewDistance(Ssr_SurfaceDepth(hiZ, midUV), proj);
+                if (midDelta >= 0.0) hi = mid; else lo = mid;
             }
-            aHitUV = refinedUv;
-            aHitDepthDelta = refinedDelta;
-            return true;
+            vec2 refinedUV = mix(uv0, uv1, hi);
+            vec3 refinedPos = mix(q0, q1, hi) / mix(k0, k1, hi);
+            float refinedDelta = -refinedPos.z - Ssr_ViewDistance(Ssr_SurfaceDepth(hiZ, refinedUV), proj);
+            // Silhouettes can bracket a discontinuity without hitting a surface.
+            if (refinedDelta >= 0.0 && refinedDelta <= thickness && length((refinedUV - uv0) * screenSize) > 2.0) {
+                hitUV = refinedUV;
+                hitDelta = refinedDelta;
+                return true;
+            }
         }
+        previousT = t;
+        previousDelta = delta;
     }
     return false;
 }
@@ -141,7 +146,7 @@ bool Ssr_SampleLitHdrHistory(
     }
 
     const vec4 prevClip = aPrevViewProj * vec4(aHitWorld, 1.0);
-    if (abs(prevClip.w) < 1e-5) {
+    if (prevClip.w <= 1e-5) {
         return false;
     }
 
@@ -150,7 +155,10 @@ bool Ssr_SampleLitHdrHistory(
         return false;
     }
 
-    const vec3 histWorld = texture(aWorldPosTex, histUv).rgb;
+    const ivec2 size = textureSize(aWorldPosTex, 0);
+    const vec4 previousSurface = texelFetch(aWorldPosTex, clamp(ivec2(histUv * vec2(size)), ivec2(0), size - 1), 0);
+    if (previousSurface.a < 0.5) return false;
+    const vec3 histWorld = previousSurface.rgb;
     const float depthDiff = length(aHitWorld - histWorld);
     const float depthWeight = exp(-depthDiff / max(aDepthRejectSigma, 1e-4));
     if (depthWeight < 0.05) {

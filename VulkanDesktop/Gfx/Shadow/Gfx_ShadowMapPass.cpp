@@ -20,8 +20,8 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     if ( aState.myResourcesReady ) {
         return true;
     }
-    if ( !Rhi::DeviceHasLogicalDevice( aDevice ) || aDesc.myDepthFormat == Rhi_Format::Undefined || !aDesc.myObjectSetLayout || aDesc.myVertSpirv == nullptr
-         || aDesc.myVertSpirvBytes == 0 || aDesc.myFragSpirv == nullptr || aDesc.myFragSpirvBytes == 0 ) {
+    if ( !Rhi::DeviceHasLogicalDevice( aDevice ) || aDesc.myDepthFormat == Rhi_Format::Undefined || !aDesc.myObjectSetLayout || !aDesc.myMaterialSetLayout
+         || aDesc.myVertSpirv == nullptr || aDesc.myVertSpirvBytes == 0 || aDesc.myFragSpirv == nullptr || aDesc.myFragSpirvBytes == 0 ) {
         return false;
     }
 
@@ -95,12 +95,13 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     push.myOffsetBytes = 0;
     push.mySizeBytes   = static_cast< uint32_t >( sizeof( ShadowPushConstants ) );
 
-    Rhi::PipelineLayoutDesc layoutDesc{};
-    layoutDesc.mySetLayouts     = &aDesc.myObjectSetLayout;
-    layoutDesc.mySetLayoutCount = 1;
-    layoutDesc.myPushRanges     = &push;
-    layoutDesc.myPushRangeCount = 1;
-    aState.myLayout             = Rhi::DeviceCreatePipelineLayout( aDevice, layoutDesc );
+    Rhi::PipelineLayoutDesc       layoutDesc{};
+    const Rhi_DescriptorSetLayout setLayouts[] = { aDesc.myObjectSetLayout, aDesc.myMaterialSetLayout };
+    layoutDesc.mySetLayouts                    = setLayouts;
+    layoutDesc.mySetLayoutCount                = 2;
+    layoutDesc.myPushRanges                    = &push;
+    layoutDesc.myPushRangeCount                = 1;
+    aState.myLayout                            = Rhi::DeviceCreatePipelineLayout( aDevice, layoutDesc );
     if ( !aState.myLayout ) {
         DestroyResources( aDevice, aState );
         return false;
@@ -148,7 +149,7 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     pipeDesc.myRenderPass             = aState.myRenderPass;
     pipeDesc.myColorAttachmentCount   = 0;
     pipeDesc.mySampleCount            = 1;
-    pipeDesc.myCullMode               = Rhi_CullMode::Back;
+    pipeDesc.myCullMode               = Rhi_CullMode::None;
     pipeDesc.myDepthTestEnable        = true;
     pipeDesc.myDepthWriteEnable       = true;
     pipeDesc.myDepthCompareOp         = Rhi_CompareOp::Greater;
@@ -232,6 +233,7 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
     Rhi::CommandListSetDepthBias( aCmd, aInput.myDepthBiasConstant, 0.0f, aInput.myDepthBiasSlope );
     Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( aInput.myLightViewProj ), &aInput.myLightViewProj );
 
+    Rhi_DescriptorSet lastMaterial{};
     for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
         const DrawItem& draw = aInput.myDraws[ i ];
         // Per-draw light-clip cull: cheap reject only; far cascades still keep most outdoor casters.
@@ -241,6 +243,10 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
         Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
         Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
         Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
+        if ( lastMaterial.myId != draw.myMaterialSet.myId ) {
+            Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 1, draw.myMaterialSet );
+            lastMaterial = draw.myMaterialSet;
+        }
         if ( aInput.myDrawCallsOut != nullptr ) {
             ( *aInput.myDrawCallsOut )++;
         }

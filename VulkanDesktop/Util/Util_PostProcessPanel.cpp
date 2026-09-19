@@ -56,6 +56,10 @@ void BuildContents( bool aHybridDeferred, Gfx_PostSettings& aPostSettings, Actio
     ImGui::Text( "Bloom" );
     ImGui::Checkbox( "Bloom enabled", &aPostSettings.myBloomEnabled );
     ImGui::SliderFloat( "Bloom threshold", &aPostSettings.myBloomThreshold, 0.5f, 4.f );
+    ImGui::SliderFloat( "Bloom soft knee", &aPostSettings.myBloomSoftKnee, 0.f, 1.f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Smooth highlight extraction around the scene-linear threshold; zero uses a hard knee." );
+    }
     ImGui::SliderFloat( "Bloom intensity", &aPostSettings.myBloomIntensity, 0.f, 2.f );
     if ( ImGui::IsItemHovered() ) {
         ImGui::SetTooltip( "Adds blurred HDR highlights after threshold; modulated in tonemap pass." );

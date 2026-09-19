@@ -1,6 +1,6 @@
 # Plan: bistro-quality-dogfood
 
-**Status:** Open (code complete 2026-07-31 — awaiting manual Bistro dogfood + commit)  
+**Status:** Open (2026-09-19 — material/TAA/SSR/batching and world-space DDGI radiance/visibility verified; analytic lights and broader dynamic/hardware coverage remain)
 **Parent:** [`Active-Plan.md`](Active-Plan.md) · pulls **S13 CSM** early from [`Wishlist.md`](Wishlist.md)  
 **Progress:** [`bistro-quality-dogfood_Progress.md`](bistro-quality-dogfood_Progress.md)
 
@@ -122,3 +122,25 @@ Parent agent: W0 + Plan/Progress/docs sync + merge conflicts. Prefer **non-Claud
 | TAA vs ghosting tradeoff | Expose gamma/sharpen; bias stability on static camera |
 | Bistro missing on clean clone | Docs: `setup.ps1 -BistroSourceZip`; CI never depends on it |
 | Multi-agent file races | Disjoint table above; serialize shared DTO headers |
+
+
+## 2026-09-19 — DDGI world-space refactor (authorized)
+
+Replace the screen-space ambient-tint updater with a portable world-space triangle BVH,
+GPU-baked diffuse/emissive materials, directional octahedral irradiance and distance-moment
+atlases, immutable prior-frame feedback, and strict staggered ray budgets. Validate against
+emitter color changes and blockers, stationary/moving cameras, budgeted convergence,
+Vulkan synchronization validation, Release/Debug CI, and Bistro performance captures.
+DDGI refactor verified and complete; see [acceptance report](DdgiRefactor-2026-09-19.md). Parent epic remains open for analytic-light import and broader dynamic/hardware work.
+
+
+## 2026-09-19 — Shadow / DDGI usability follow-up
+
+The prior transport fixtures did not establish usable GI with the actual saved Bistro
+settings. Reproduce the user-visible failures, stabilize the CSM world texel grid and
+receiver comparisons, restore traced sky/sun-intensity transport with correct IBL
+composition, and fit a dense stationary local volume. Refactor DDGI production C++
+and GLSL into named responsibilities, with whitespace and algorithm/ownership comments.
+Validate actual saved settings, shadow-free sloping receivers, adjacent moving frames,
+existing physical DDGI and renderer gates, Release/Debug CI, synchronization validation,
+and updated frame-time samples. Preserve the user's tuning file.

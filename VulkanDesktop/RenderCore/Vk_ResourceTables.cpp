@@ -73,7 +73,7 @@ void Vk_ResourceTables::ReloadTexturesAndMaterials( const Util_EngineConfig& aCo
     try {
         for ( const Gfx_TextureManifestEntry& entry : aManifest.myTextures ) {
             uint32_t textureMipLevels = 1;
-            LoadTexture( aConfig, entry.myPath, entry.myId, aContext, unusedQueue, textureMipLevels );
+            LoadTexture( aConfig, entry.myPath, entry.myId, aContext, unusedQueue, textureMipLevels, entry.mySrgb );
             aTextureMipLevels = std::max( aTextureMipLevels, textureMipLevels );
         }
 
@@ -111,7 +111,7 @@ void Vk_ResourceTables::LoadFromManifest( const Util_EngineConfig& aConfig, cons
 
     for ( const Gfx_TextureManifestEntry& entry : aManifest.myTextures ) {
         uint32_t textureMipLevels = 1;
-        LoadTexture( aConfig, entry.myPath, entry.myId, aContext, aSceneDeletionQueue, textureMipLevels );
+        LoadTexture( aConfig, entry.myPath, entry.myId, aContext, aSceneDeletionQueue, textureMipLevels, entry.mySrgb );
         aTextureMipLevels = std::max( aTextureMipLevels, textureMipLevels );
     }
 
@@ -164,7 +164,7 @@ Vk_MeshResource* Vk_ResourceTables::LoadMesh( const Util_EngineConfig& aConfig, 
 }
 
 Vk_TextureResource* Vk_ResourceTables::LoadTexture( const Util_EngineConfig& aConfig, const std::string& aPath, uint32_t aTextureId, const Vk_ResourceContext& aContext,
-                                                    Vk_DeletionQueue& aSceneDeletionQueue, uint32_t& aMipLevels ) {
+                                                    Vk_DeletionQueue& aSceneDeletionQueue, uint32_t& aMipLevels, int aSrgb ) {
     ( void )aSceneDeletionQueue;  // Textures owned via DestroyTextureGpuResources (S10 hot reload).
     const std::string resolvedPath = UtilLoader::ResolvePath( aConfig, aPath );
     UtilLogger::Info( "RESOURCE", "Loading texture id=" + std::to_string( aTextureId ) + " path=" + resolvedPath );
@@ -174,7 +174,7 @@ Vk_TextureResource* Vk_ResourceTables::LoadTexture( const Util_EngineConfig& aCo
     }
 
     Vk_TextureResource& texture = myTextures[ aTextureId ];
-    if ( Vk_TextureLoader::LoadTexture( aConfig, aPath, aContext, texture, aMipLevels ) != true ) {
+    if ( Vk_TextureLoader::LoadTexture( aConfig, aPath, aContext, texture, aMipLevels, aSrgb ) != true ) {
         throw std::runtime_error( "failed to load texture!" );
     }
 
@@ -206,6 +206,7 @@ Vk_MaterialResource* Vk_ResourceTables::CreateMaterialEntry( uint32_t aMaterialI
     material.myAlpha              = aSurface.myAlpha;
     material.myAlphaMode          = aSurface.myAlphaMode;
     material.myIsTransparent      = aSurface.myIsTransparent;
+    material.myChannels           = aSurface.myChannels;
 
     if ( aMaterialId >= myMaterialTextureIds.size() ) {
         myMaterialTextureIds.resize( aMaterialId + 1, UINT32_MAX );

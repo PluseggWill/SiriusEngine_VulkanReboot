@@ -96,6 +96,95 @@ W0–W5 implementation landed. Epic stays **Open** until manual Bistro dogfood +
 
 ## Next
 
-1. **Manual Bistro dogfood** (user): foliage cutout, TAA rest, cascade tint, SSR matte vs metal, `--ddgi`
+1. **Bistro dogfood defects:** 2026-09-16 actual captures exposed TAA rest instability, gated/broken SSR and incomplete material/light import; see audit below.
 2. Commit when user asks (include all drifted `Shader_Generated/*.spv` + reflection JSON)
 3. On accept: close Plan → archive Progress; stub Wishlist S13 / Active-Plan as needed
+
+## 2026-09-16 — actual Bistro resource/visual/performance audit
+
+- Downloaded official ORCA archive; imported standard Interior (1,046,609 triangles) and Exterior
+  (2,832,120), generated combined scene, verified runtime strict asset loading. Fixed importer
+  PowerShell stdout contamination and corrected obstructed/outdoor spawn cameras.
+- Completed 46 scripted validation captures plus probe/default-spawn checks, with normal shutdown
+  and no ERROR. Batch/bindless and CPU/GPU outputs match exactly at the tested views.
+- **W2 remains open:** deterministic exterior TAA frames 120/121 differ by MAE 4.1455; 20.54% of
+  pixels change >6/255. Same-frame repeats and no-TAA consecutive frames match exactly.
+- **W4 remains open:** exterior materials all import with roughness 0.301511 / metallic 0.4;
+  default SSR cutoff 0.28 rejects every material. Diagnostic 0.8 cutoff reveals false reflections.
+- **W5 limited acceptance:** no washout, but DDGI adds only a small ambient contribution; full GI
+  quality is unproven. ORM/normal/emissive/lights/glass import are still content debt.
+- 40 Release performance runs, 34,760 measured samples after warmup; RTX 4090 / Ryzen 7800X3D,
+  1080p, validation off. Combined baseline P50 5.52–5.77 ms across three longer runs. Shadow
+  submission is the principal tested cost; GPU cull does not improve throughput here.
+- Fixed perf export before-counter-reset timing and added CPU work/present/fence fields (schema 2).
+  Release CI and tests passed; final Debug CI result is recorded in `Logs/bistro_final_ci.txt`.
+- Report, screenshots, commands and limitations: [BistroAudit-2026-09-16.md](BistroAudit-2026-09-16.md).
+  Epic stays open; completion of the audit is not visual acceptance of the renderer.
+
+## 2026-09-18 — six-item completion and independent DDGI acceptance
+
+- Standard Bistro material pipeline verified against all 202 source FBX materials and original
+  DDS companions; normal/ORM/emission/alpha/double-sided/color space now reach batch/bindless,
+  forward and deferred. Unused constant-zero ORCA AO is neutral, not interpreted as darkness.
+- W2 static exterior TAA MAE 4.1455→0.07590; deterministic camera pan captures inspected.
+- W4 SSR mirror/red-green radiance, matte rejection and moving-camera gates pass; geometry
+  history is paired with HDR, base-depth confirmation rejects coarse false hits.
+- Spatial batches retain transparent/transform/LOD compatibility. Combined entities 3653→1457,
+  counted draws about 9353→3196, CSM CPU record about 2.063→0.692 ms at two cascades.
+- W5 **not accepted as GI**: receiver radiance change for red/green emitter is exactly zero;
+  ray visibility/distance moments absent. Bootstrap/staggered stability passes. Fixed reset
+  ordering, re-enable reset and double intensity; true radiance/visibility remain algorithm work.
+- Debug/Release CI, Sponza CPU/GPU smoke and renderer image regression pass. Four Bistro and
+  21 fixture captures under synchronization validation have no ERROR after fixing shared-depth
+  reuse and UI LOAD dependencies. No commit made.
+- Report: [BistroCompletion-2026-09-18.md](BistroCompletion-2026-09-18.md).
+  Epic remains open for genuine GI/analytic-light import and expanded dynamic/hardware acceptance.
+
+## 2026-09-18 — Final portable resource and performance confirmation
+
+- Regenerated all three spatially batched parts from a caller directory outside the repository root.
+  Fixed preserved transparent paths and added path existence checks before scene publication.
+  Source/batched acceptance preserves 3,878,729 triangles per material and all 260 transparent units.
+- Nine additional synchronization-validation images pass; static batching MAE=0 in all parts.
+  Glass-only opaque control changes interior output; recommended config also launches and captures
+  from Logs with strict resources/four spawn cameras, no ERROR and normal shutdown.
+- Latest Release final confirmation has six successful runs / 8,994 samples, monitored external
+  3D maximum 8.26%. Combined P50 6.384–6.687→2.192–2.772 ms; draws 9353→3196,
+  shadow CPU mean 2.337→0.757 ms. Corrected counter monitoring exits 0.
+- Additional 27-run data retain all samples with an explicit partial-monitor flag; earlier game-
+  contended measurements remain excluded. Renderer CI/smoke/synchronization proofs are unchanged.
+- The bounded six-item implementation/acceptance task is archived; failed DDGI verdict remains
+  open algorithm work in this epic. No commit made. Full evidence is in the completion report.
+
+
+## 2026-09-19 — DDGI world-space refactor (authorized)
+
+Replace the screen-space ambient-tint updater with a portable world-space triangle BVH,
+GPU-baked diffuse/emissive materials, directional octahedral irradiance and distance-moment
+atlases, immutable prior-frame feedback, and strict staggered ray budgets. Validate against
+emitter color changes and blockers, stationary/moving cameras, budgeted convergence,
+Vulkan synchronization validation, Release/Debug CI, and Bistro performance captures.
+Completed: BVH/material bake, directional irradiance/distance moments, immutable feedback,
+strict first-frame budgets, manual-volume persistence, camera-independent history and resize
+cache retention. Physical suite: 26 cases / 16 gates passed; lifecycle resize/red-to-green
+reload passed (only two BVH builds), synchronization validation has no ERROR. Release/Debug
+CI and final Debug CPU/GPU smoke pass; SSR and renderer-quality image gates pass.
+Bistro six synchronization captures pass. Locked-camera nine-run 1080p performance has
+13,491 samples; default 64-probe DDGI adds about 1.1–1.4 ms to whole-frame P50. Prior drifting
+baseline runs were excluded. Source limits and full evidence: [report](DdgiRefactor-2026-09-19.md).
+DDGI refactor scope is complete; the parent epic remains open for analytic lights,
+fast dynamic BVH/material updates, relocation and wider hardware/content coverage.
+
+
+### Closeout — DDGI scope (2026-09-19)
+- Outcome: world-space radiance/visibility, strict budgets and stable resource/history lifecycle implemented.
+- Verification: final Release/Debug CI, Debug CPU/GPU smoke, physical/lifecycle/synchronization gates pass;
+  Bistro captures and locked-camera nine-run performance accepted. [Evidence](DdgiRefactor-2026-09-19.md).
+- Deviation: software BVH fallback; frequent geometry/material edits still rebuild and hardware RT is future work.
+- Parent quality epic remains open for the remaining lighting/content/platform work.
+
+
+## 2026-09-19 — User-visible shadow and DDGI failures reproduced
+- **Evidence:** `Logs/ShadowDdgiUsability/before/`: actual saved tuning, DDGI on/off and GI-only captures. GI-only is nearly black in the main Bistro interior view.
+- **Findings:** moving/clamped CSM footprints defeat world texel stability; PCF lacks receiver-plane correction; deferred comparisons consume RGBA16F positions; DDGI omits sun intensity and sky and uses a sparse scene-wide volume.
+- **Work:** stable CSM footprint/world grid + overlap; full-precision depth reconstruction; traced sky replaces diffuse IBL in initialized coverage; dense local auto-fit; readable DDGI function boundaries and comments. Verification in progress.

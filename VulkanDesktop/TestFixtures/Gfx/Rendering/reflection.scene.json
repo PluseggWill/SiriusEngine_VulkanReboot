@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "reflection-acceptance",
+  "shaders": {"lit": {"vert": "VulkanDesktop/Shader_Generated/TriangleVert.spv", "frag": "VulkanDesktop/Shader_Generated/TrianglePix.spv"}},
+  "meshes": [{"id": "plane", "path": "Data/Models/renderer_quality_plane.obj"}],
+  "logicalMeshes": [{"id": "plane", "lodMeshes": ["plane"]}],
+  "textures": [{"id": "white", "path": "VulkanDesktop/TestFixtures/Gfx/Rendering/white.tga", "srgb": true}],
+  "materials": [
+    {"id": "mirror", "shader": "lit", "texture": "white", "metallic": 1, "roughness": 0.04, "baseColor": [0.9, 0.9, 0.9, 1]},
+    {"id": "emitter", "shader": "lit", "texture": "white", "metallic": 0, "roughness": 1, "baseColor": [0.1, 0.1, 0.1, 1], "emissiveFactor": [4, 0.01, 0.01], "doubleSided": true}
+  ],
+  "cameras": [{"id": "spawn", "eye": [0, -6, 3], "center": [0, 1, 0.8], "up": [0, 0, 1], "fovDeg": 55, "viewport": [0, 0, 1, 1]}],
+  "entities": [
+    {"logicalMesh": "plane", "material": "mirror", "transform": [12,0,0,0, 0,12,0,0, 0,0,1,0, -6,-6,0,1]},
+    {"logicalMesh": "plane", "material": "emitter", "transform": [2,0,0,0, 0,0,2,0, 0,-1,0,0, -1,1,0.4,1]}
+  ]
+}

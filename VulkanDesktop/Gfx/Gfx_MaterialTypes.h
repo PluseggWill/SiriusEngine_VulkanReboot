@@ -15,12 +15,13 @@ enum Gfx_MaterialAlphaMode : uint32_t {
 
 // CPU-side material surface (no Vulkan handles — lives in Gfx/).
 struct Gfx_MaterialSurface {
-    glm::vec4 myBaseColorFactor{ 1.0f };
-    float     myRoughness     = 0.5f;
-    float     myMetallic      = 0.0f;
-    float     myAlpha         = 1.0f;
-    uint32_t  myAlphaMode     = Gfx_MaterialAlphaMode_Opaque;
-    bool      myIsTransparent = false;
+    glm::vec4            myBaseColorFactor{ 1.0f };
+    float                myRoughness     = 0.5f;
+    float                myMetallic      = 0.0f;
+    float                myAlpha         = 1.0f;
+    uint32_t             myAlphaMode     = Gfx_MaterialAlphaMode_Opaque;
+    bool                 myIsTransparent = false;
+    Gpu_MaterialChannels myChannels{};
 };
 
 inline Gpu_MaterialParams Gfx_MaterialSurfaceToGpuParams( const Gfx_MaterialSurface& aSurface ) {
@@ -30,5 +31,6 @@ inline Gpu_MaterialParams Gfx_MaterialSurfaceToGpuParams( const Gfx_MaterialSurf
     params.myMetallic        = aSurface.myMetallic;
     params.myAlpha           = aSurface.myAlpha;
     params.myAlphaMode       = aSurface.myAlphaMode;
+    params.myChannels        = aSurface.myChannels;
     return params;
 }

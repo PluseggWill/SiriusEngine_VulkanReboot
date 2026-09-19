@@ -156,7 +156,7 @@ void Vk_ResourceContext::TransitionCubemapLayout( VkImage aImage, VkFormat aForm
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         srcStage              = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     }
     else {
         throw std::invalid_argument( "Vk_ResourceContext: unsupported cubemap layout transition" );
@@ -204,7 +204,7 @@ void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         srcStage              = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     }
     else if ( anOldLayout == VK_IMAGE_LAYOUT_UNDEFINED && aNewLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ) {
         // Discard contents; used for feature atlases sampled when the producer pass is skipped.
@@ -357,7 +357,8 @@ void Vk_ResourceContext::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat,
         barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+        vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                              nullptr, 1, &barrier );
 
         if ( mipWidth > 1 ) {
             mipWidth /= 2;
@@ -372,7 +373,8 @@ void Vk_ResourceContext::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat,
     barrier.newLayout                     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask                 = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                          nullptr, 1, &barrier );
 
     EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
 }
@@ -427,7 +429,8 @@ void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImage
             barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+            vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
+                                  0, nullptr, 1, &barrier );
         }
 
         if ( mipWidth > 1 ) {
@@ -445,7 +448,8 @@ void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImage
     barrier.newLayout                       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     barrier.srcAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                          nullptr, 1, &barrier );
 
     EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
 }

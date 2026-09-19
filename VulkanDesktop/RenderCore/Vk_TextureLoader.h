@@ -9,7 +9,7 @@ struct Util_EngineConfig;
 namespace Vk_TextureLoader {
 
 bool LoadTexture( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, Vk_TextureResource& aTextureOut,
-                  uint32_t& aTextureMipLevel );
+                  uint32_t& aTextureMipLevel, int aSrgb = -1 );
 
 // Cubemap faces: posx, negx, posy, negy, posz, negz PNGs in aDirectory (logical path).
 bool LoadCubemapFromFaceDirectory( const Util_EngineConfig& aConfig, const std::string& aDirectory, const Vk_ResourceContext& aContext, VkFormat aFormat,

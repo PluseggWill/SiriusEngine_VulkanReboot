@@ -211,6 +211,9 @@
     <ClCompile Include="Gfx\Lighting\Gfx_DdgiPass.cpp">
       <Filter>Gfx\Lighting</Filter>
     </ClCompile>
+    <ClCompile Include="Gfx\Lighting\Gfx_DdgiScene.cpp">
+      <Filter>Gfx\Lighting</Filter>
+    </ClCompile>
     <ClCompile Include="Gfx\PostEffect\Gfx_ShadowAoSoftPass.cpp">
       <Filter>Gfx\PostEffect</Filter>
     </ClCompile>
@@ -368,6 +371,9 @@
       <Filter>RenderCore</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Vk_ShadowMapPass.cpp">
+      <Filter>RenderCore</Filter>
+    </ClCompile>
+    <ClCompile Include="RenderCore\Vk_FrameCapture.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Vk_IblResources.cpp">
@@ -732,6 +738,9 @@
     <ClInclude Include="Gfx\Lighting\Gfx_DdgiPass.h">
       <Filter>Gfx\Lighting</Filter>
     </ClInclude>
+    <ClInclude Include="Gfx\Lighting\Gfx_DdgiScene.h">
+      <Filter>Gfx\Lighting</Filter>
+    </ClInclude>
     <ClInclude Include="Gfx\PostEffect\Gfx_ShadowAoSoftPass.h">
       <Filter>Gfx\PostEffect</Filter>
     </ClInclude>
@@ -792,6 +801,9 @@
     <ClInclude Include="RenderCore\Vk_ShadowMapPass.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
+    <ClInclude Include="RenderCore\Vk_FrameCapture.h">
+      <Filter>RenderCore</Filter>
+    </ClInclude>
     <ClInclude Include="RenderCore\Vk_IblResources.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
@@ -849,6 +861,9 @@
     <ClInclude Include="RenderContract\Gpu_MaterialParams.h">
       <Filter>RenderContract</Filter>
     </ClInclude>
+    <ClInclude Include="RenderContract\Gpu_Ddgi.h">
+      <Filter>RenderContract</Filter>
+    </ClInclude>
     <ClInclude Include="RenderContract\Gpu_PostSettings.h">
       <Filter>RenderContract</Filter>
     </ClInclude>
@@ -885,6 +900,9 @@
       <Filter>Gfx\Shader</Filter>
     </None>
     <None Include="Shader\CompileShader_Glslc.bat">
+      <Filter>Gfx\Shader</Filter>
+    </None>
+    <None Include="Shader\CompileShader_Staged.ps1">
       <Filter>Gfx\Shader</Filter>
     </None>
     <None Include="Shader\ShaderBuild_Common.bat">

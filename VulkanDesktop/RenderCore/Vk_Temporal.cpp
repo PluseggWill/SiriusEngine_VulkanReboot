@@ -77,7 +77,11 @@ void PrepareViews( Vk_Renderer& aCore, std::array< Vk_ActiveRenderView, kGfxMaxR
     }
 
     if ( activeViewCount > 0 ) {
-        state.myCurrViewProj = aViews[ 0 ].myCameraProj * aViews[ 0 ].myCameraView;
+        // Screen-space passes must use the very same jittered camera as the G-buffer.
+        aCore.myPrimaryCamera.myProj = aViews[ 0 ].myCameraProj;
+        aCore.myPrimaryCamera.myView = aViews[ 0 ].myCameraView;
+        aCore.myPrimaryCamera.myEye  = aViews[ 0 ].myCameraEye;
+        state.myCurrViewProj         = aViews[ 0 ].myCameraProj * aViews[ 0 ].myCameraView;
         if ( !state.myPrevViewProjValid ) {
             state.myPrevViewProj      = state.myCurrViewProj;
             state.myPrevJitterPixel   = state.myJitterPixel;

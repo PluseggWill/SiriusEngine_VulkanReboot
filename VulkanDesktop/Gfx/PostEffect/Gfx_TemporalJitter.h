@@ -21,7 +21,7 @@ inline float Halton( uint32_t aIndex, uint32_t aBase ) {
     return result;
 }
 
-// Jitter offset in clip-space units (add to projection [2][0]/[2][1] after Vulkan Y flip).
+// Desired displacement in NDC, after the Vulkan Y flip.
 inline glm::vec2 SampleNdc( uint32_t aHaltonIndex, uint32_t aWidth, uint32_t aHeight ) {
     if ( aWidth == 0 || aHeight == 0 ) {
         return glm::vec2( 0.0f );
@@ -34,8 +34,12 @@ inline glm::vec2 SampleNdc( uint32_t aHaltonIndex, uint32_t aWidth, uint32_t aHe
 
 inline glm::mat4 ApplyToProjection( const glm::mat4& aProjection, const glm::vec2& aJitterNdc ) {
     glm::mat4 jittered = aProjection;
-    jittered[ 2 ][ 0 ] += aJitterNdc.x;
-    jittered[ 2 ][ 1 ] += aJitterNdc.y;
+    // Add jitter * clip.w, so the displacement has the same sign for perspective
+    // and orthographic projections and agrees with the pixel offsets sent to TAA.
+    for ( int column = 0; column < 4; ++column ) {
+        jittered[ column ][ 0 ] += aJitterNdc.x * aProjection[ column ][ 3 ];
+        jittered[ column ][ 1 ] += aJitterNdc.y * aProjection[ column ][ 3 ];
+    }
     return jittered;
 }
 

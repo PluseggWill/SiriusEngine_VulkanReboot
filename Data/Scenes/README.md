@@ -7,7 +7,8 @@ Scene files for VulkanDesktop (JSON v1).
 | [`demo.json`](demo.json) | Default Kenney camp + viking/monkey demo; **Stage 1 forward baseline** ([`forward-stage1.md`](../../Docs/forward-stage1.md) §1) |
 | [`stress.json`](stress.json) | **Valley settlement** (~108 entities): grass meadow, north cliff + waterfall, river, stone bridge, east-bank longhouse, west forest; [`Config/engine.stress.json`](../../Config/engine.stress.json) |
 | [`sponza.json`](sponza.json) | **McGuire Sponza** indoor benchmark (25 material splits); fetch [`Scripts/Fetch-SponzaMcGuire.ps1`](../../Scripts/Fetch-SponzaMcGuire.ps1) · [`Config/engine.sponza.json`](../../Config/engine.sponza.json) · **Verify-Smoke** |
-| `bistro.json` (local) | **Default dogfood** — ORCA Bistro via `setup.ps1 -BistroSourceZip` / Fetch+Generate · [`Config/engine.bistro.json`](../../Config/engine.bistro.json) |
+| `bistro.json` (local) | **Optional large-scene dogfood** — ORCA Bistro via `setup.ps1 -BistroSourceZip` / Fetch+Generate · [`Config/engine.bistro.json`](../../Config/engine.bistro.json) |
+| `bistro_batched.json` (local) | Static spatial batches; generate with `Scripts/Batch-BistroScene.ps1 -CellSize 8`, run `--config Config/engine.bistro.batched.json` |
 | [`smoke.json`](smoke.json) | Minimal load test (single viking entity) |
 
 **Authoring:** [`Docs/SceneJSON.md`](../../Docs/SceneJSON.md)
@@ -21,7 +22,7 @@ VulkanDesktop.exe --config Config/engine.sponza.json
 VulkanDesktop.exe --scene Data/Scenes/smoke.json
 ```
 
-Default scene path if `--scene` is omitted: `Data/Scenes/bistro.json` (`kGfxDefaultSceneLogicalPath`; local ORCA via [`setup.ps1`](../../setup.ps1) `-BistroSourceZip`). **Verify-Smoke / CI** still force [`sponza.json`](sponza.json). Stage 1 golden baseline still uses [`demo.json`](demo.json).
+Default scene path if `--scene` is omitted: `Data/Scenes/sponza.json` (`kGfxDefaultSceneLogicalPath`). Bistro is optional via `--config Config/engine.bistro.json` after importing local ORCA assets. **Verify-Smoke / CI** still force [`sponza.json`](sponza.json). Stage 1 golden baseline still uses [`demo.json`](demo.json).
 
 ### `stress.json` world layout (top-down, -Y = ahead of default fly camera)
 

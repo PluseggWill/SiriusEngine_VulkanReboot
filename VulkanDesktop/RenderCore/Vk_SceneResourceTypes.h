@@ -36,14 +36,15 @@ struct Vk_TextureResource {
 };
 
 struct Vk_MaterialResource {
-    VkPipeline       myPipeline       = VK_NULL_HANDLE;
-    VkPipelineLayout myPipelineLayout = VK_NULL_HANDLE;
-    glm::vec4        myBaseColorFactor{ 1.0f };
-    float            myRoughness     = 0.5f;
-    float            myMetallic      = 0.0f;
-    float            myAlpha         = 1.0f;
-    uint32_t         myAlphaMode     = Gfx_MaterialAlphaMode_Opaque;
-    bool             myIsTransparent = false;
+    VkPipeline           myPipeline       = VK_NULL_HANDLE;
+    VkPipelineLayout     myPipelineLayout = VK_NULL_HANDLE;
+    glm::vec4            myBaseColorFactor{ 1.0f };
+    float                myRoughness     = 0.5f;
+    float                myMetallic      = 0.0f;
+    float                myAlpha         = 1.0f;
+    uint32_t             myAlphaMode     = Gfx_MaterialAlphaMode_Opaque;
+    bool                 myIsTransparent = false;
+    Gpu_MaterialChannels myChannels{};
 };
 
 inline Gpu_MaterialParams Vk_MaterialResourceToGpuParams( const Vk_MaterialResource& aMaterial ) {
@@ -53,6 +54,7 @@ inline Gpu_MaterialParams Vk_MaterialResourceToGpuParams( const Vk_MaterialResou
     params.myMetallic        = aMaterial.myMetallic;
     params.myAlpha           = aMaterial.myAlpha;
     params.myAlphaMode       = aMaterial.myAlphaMode;
+    params.myChannels        = aMaterial.myChannels;
     return params;
 }
 

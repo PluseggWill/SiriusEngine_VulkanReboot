@@ -63,6 +63,7 @@ struct PassState {
     Rhi_Texture                                         mySsrOutput{};
     Rhi_Texture                                         myHistory0{};
     Rhi_Texture                                         myHistory1{};
+    Rhi_Texture                                         myHistoryWorld0{}, myHistoryWorld1{};
     Rhi_ImageLayout                                     mySsrLayout = Rhi_ImageLayout::Undefined;
     std::array< Rhi_ImageLayout, 2 >                    myHistoryLayouts{ Rhi_ImageLayout::Undefined, Rhi_ImageLayout::Undefined };
     uint32_t                                            myWidth         = 0;
@@ -91,6 +92,7 @@ struct DescriptorUpdateDesc {
     Rhi_Texture myGBufferWorldPos{};
     Rhi_Texture myGBufferAlbedo{};
     Rhi_Texture myHistoryRead{};
+    Rhi_Texture myHistoryWorldRead{};
     Rhi_Texture myHiZ{};
     Rhi_Sampler myHiZSampler{};
 };

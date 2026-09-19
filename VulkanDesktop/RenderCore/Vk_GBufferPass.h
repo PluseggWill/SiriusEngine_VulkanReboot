@@ -22,6 +22,7 @@ struct Vk_GBufferState {
     Vk_TextureResource         myNormalRoughness;
     Vk_TextureResource         myWorldPosition;
     Vk_TextureResource         myMotionVector;
+    Vk_TextureResource         myEmissionOcclusion;
     Vk_TextureResource         myDepth;
     VkRenderPass               myRenderPass              = VK_NULL_HANDLE;
     VkFramebuffer              myFramebuffer             = VK_NULL_HANDLE;

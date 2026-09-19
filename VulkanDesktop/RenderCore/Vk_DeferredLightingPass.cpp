@@ -5,6 +5,7 @@
 #include "Vk_DeferredLightingPass.h"
 
 #include "../Gfx/Culling/Gfx_Bounds.h"
+#include "../Gfx/Culling/Gfx_Lod.h"
 #include "../Gfx/Lighting/Gfx_ClusterLighting.h"
 #include "../Gfx/Lighting/Gfx_DdgiPass.h"
 #include "../Gfx/Lighting/Gfx_DeferredLightingPass.h"
@@ -59,6 +60,8 @@ void ClearDdgiCpu( Vk_DeferredLightingState& aState ) {
     aState.myDdgiAtlasReadable = false;
     aState.myDdgiPrevEnabled   = false;
     aState.myDdgiFittedScenePath.clear();
+    aState.myDdgiSceneSignature = 0;
+    aState.myDdgiRecordedFrame  = UINT64_MAX;
 }
 
 bool SceneBoundsValid( const Gfx_Bounds& aBounds ) {
@@ -71,34 +74,53 @@ void FitDdgiVolumeToSceneBounds( Vk_Renderer& aCore ) {
         return;
     }
 
-    const glm::vec3 center  = Gfx_BoundsCenter( bounds );
-    const glm::vec3 halfExt = ( bounds.myMax - bounds.myMin ) * 0.5f;
-    const glm::vec3 pad     = glm::max( halfExt * 0.1f, glm::vec3( 2.0f ) );
+    const auto&     state = aCore.myPasses.myDeferredLightingState;
+    const glm::vec3 intervals =
+        glm::vec3( glm::max( glm::uvec3( state.myDdgiProbeCountX, state.myDdgiProbeCountY, state.myDdgiProbeCountZ ), glm::uvec3( 2 ) ) - glm::uvec3( 1 ) );
+    constexpr float kMaximumProbeSpacing = 1.5f;
+    const glm::vec3 padding( 0.25f );
+    const glm::vec3 minimum     = bounds.myMin - padding;
+    const glm::vec3 maximum     = bounds.myMax + padding;
+    const glm::vec3 halfExtents = glm::min( ( maximum - minimum ) * 0.5f, intervals * ( kMaximumProbeSpacing * 0.5f ) );
 
+    // A single coarse volume across an outdoor map misses indoor rooms. Fit a
+    // dense, stationary region around the camera instead. Clamp to scene bounds
+    // so most vertical probes are above the floor, rather than underground.
+    const glm::vec3 center                       = glm::clamp( aCore.myPrimaryCamera.myEye, minimum + halfExtents, maximum - halfExtents );
     aCore.myLightingSettings.myDdgiVolumeCenter  = center;
-    aCore.myLightingSettings.myDdgiVolumeExtents = halfExt + pad;
+    aCore.myLightingSettings.myDdgiVolumeExtents = halfExtents;
+
+    const glm::vec3 spacing = halfExtents * 2.0f / intervals;
+    UtilLogger::Info( "DDGI", "Auto-fit dense volume near camera: center=" + std::to_string( center.x ) + "," + std::to_string( center.y ) + "," + std::to_string( center.z )
+                                  + " spacing=" + std::to_string( spacing.x ) + "," + std::to_string( spacing.y ) + "," + std::to_string( spacing.z ) );
 }
 
 void MaybeAutoFitDdgiVolume( Vk_Renderer& aCore, Vk_DeferredLightingState& aState ) {
-    // LASTING policy: one volume per loaded scene, fit to opaque AABB on load / DDGI enable.
-    // Saved user-tuning.json volume overrides apply until the next scene change or DDGI re-toggle.
+    // One stationary dense volume, fitted on scene load / enable / explicit refit.
+    // With auto-fit disabled, saved/manual volume settings survive scene changes and re-toggles.
     if ( !aCore.myLightingSettings.myDdgiEnabled || !aCore.HasLoadedScene() ) {
         return;
     }
 
+    const bool requested = aCore.myLightingSettings.myDdgiRefitRequested;
+    if ( !aCore.myLightingSettings.myDdgiAutoFitVolume && !requested ) {
+        aState.myDdgiFittedScenePath.clear();
+        return;
+    }
     const std::string& scenePath    = aCore.GetLoadedSceneLogicalPath();
     const bool         ddgiOn       = aCore.myLightingSettings.myDdgiEnabled;
     const bool         sceneChanged = scenePath != aState.myDdgiFittedScenePath;
     const bool         toggledOn    = ddgiOn && !aState.myDdgiPrevEnabled;
-    if ( !sceneChanged && !toggledOn ) {
+    if ( !sceneChanged && !toggledOn && !requested ) {
         return;
     }
 
     FitDdgiVolumeToSceneBounds( aCore );
-    aState.myDdgiFittedScenePath   = scenePath;
-    aState.myDdgiHistoryForceReset = true;
-    aState.myDdgiUpdateCursor      = 0u;
-    UtilLogger::Info( "DDGI", "Auto-fit probe volume to scene opaque AABB (center/extents updated)." );
+    aCore.myLightingSettings.myDdgiRefitRequested = false;
+    aState.myDdgiFittedScenePath                  = scenePath;
+    aState.myDdgiHistoryForceReset                = true;
+    aState.myDdgiUpdateCursor                     = 0u;
+    UtilLogger::Info( "DDGI", "Probe volume fitted; toggle auto-fit off to preserve manual bounds." );
 }
 
 bool CreateGfxPipelines( Vk_Renderer& aCore ) {
@@ -126,6 +148,10 @@ bool CreateGfxPipelines( Vk_Renderer& aCore ) {
         return false;
     }
 
+    // Compute pipelines, geometry and probe atlases do not depend on framebuffer extent.
+    // Preserve them across WSI recreation; only the deferred graphics pipeline changes.
+    if ( state.myDdgiGfx.myPipelineReady )
+        return true;
     const std::string         ddgiPath = UtilLoader::ResolvePath( aCore.EngineConfig(), kDdgiProbeUpdateSpv );
     const std::vector< char > ddgiSpv  = LoadSpirvBytes( ddgiPath );
 
@@ -133,6 +159,9 @@ bool CreateGfxPipelines( Vk_Renderer& aCore ) {
     Gfx_DdgiPass::PipelineInitDesc ddgiDesc{};
     ddgiDesc.mySpirvCode      = ddgiSpv.data();
     ddgiDesc.mySpirvBytes     = ddgiSpv.size();
+    const auto bakeSpv        = LoadSpirvBytes( UtilLoader::ResolvePath( aCore.EngineConfig(), "VulkanDesktop/Shader_Generated/DdgiMaterialBake.spv" ) );
+    ddgiDesc.myBakeSpirvCode  = bakeSpv.data();
+    ddgiDesc.myBakeSpirvBytes = bakeSpv.size();
     ddgiDesc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
     if ( !Gfx_DdgiPass::CreatePipeline( rhi, ddgiDesc, state.myDdgiGfx ) ) {
         Gfx_DeferredLightingPass::DestroyPipeline( rhi, state.myDeferredGfx );
@@ -151,10 +180,13 @@ bool CreateOrRefreshDdgiImages( Vk_Renderer& aCore ) {
     // Always rebuild: probe counts may have changed and the CPU-side history must reset with the atlas.
     Gfx_DdgiPass::DestroyImages( rhi, state.myDdgiGfx );
 
-    state.myDdgiProbeCountX     = std::max( 1u, aCore.myLightingSettings.myDdgiProbeCountX );
-    state.myDdgiProbeCountY     = std::max( 1u, aCore.myLightingSettings.myDdgiProbeCountY );
-    state.myDdgiProbeCountZ     = std::max( 1u, aCore.myLightingSettings.myDdgiProbeCountZ );
-    state.myDdgiTotalProbeCount = state.myDdgiProbeCountX * state.myDdgiProbeCountY * state.myDdgiProbeCountZ;
+    aCore.myLightingSettings.myDdgiProbeCountX = std::clamp( aCore.myLightingSettings.myDdgiProbeCountX, 1u, 16u );
+    aCore.myLightingSettings.myDdgiProbeCountY = std::clamp( aCore.myLightingSettings.myDdgiProbeCountY, 1u, 16u );
+    aCore.myLightingSettings.myDdgiProbeCountZ = std::clamp( aCore.myLightingSettings.myDdgiProbeCountZ, 1u, 32u );
+    state.myDdgiProbeCountX                    = aCore.myLightingSettings.myDdgiProbeCountX;
+    state.myDdgiProbeCountY                    = aCore.myLightingSettings.myDdgiProbeCountY;
+    state.myDdgiProbeCountZ                    = aCore.myLightingSettings.myDdgiProbeCountZ;
+    state.myDdgiTotalProbeCount                = state.myDdgiProbeCountX * state.myDdgiProbeCountY * state.myDdgiProbeCountZ;
 
     Gfx_DdgiPass::ImageInitDesc imageDesc{};
     imageDesc.myProbeCountX = state.myDdgiProbeCountX;
@@ -168,7 +200,6 @@ bool CreateOrRefreshDdgiImages( Vk_Renderer& aCore ) {
     state.myDdgiHistoryForceReset = true;
     state.myDdgiPrevVolumeCenter  = aCore.myLightingSettings.myDdgiVolumeCenter;
     state.myDdgiPrevVolumeExtents = aCore.myLightingSettings.myDdgiVolumeExtents;
-    state.myDdgiPrevCameraEye     = aCore.myPrimaryCamera.myEye;
     return true;
 }
 
@@ -254,6 +285,7 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     desc.mySsr                        = aCore.myPasses.mySsrState.myGfx.mySsrOutput;
     desc.myBentNormal                 = aCore.myPasses.myAoState.myGfx.myBentNormalHalf;
     desc.myMotionVector               = motionVectorTex;
+    desc.myEmissionOcclusion          = aCore.myPasses.myGBufferState.myGfx.myEmissionOcclusion;
     desc.myFallback                   = albedoTex;
     Gfx_DeferredLightingPass::UpdateDescriptors( rhi, desc, state.myDeferredGfx );
 
@@ -273,25 +305,16 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
 }
 
 void UpdateDdgiDescriptors( Vk_Renderer& aCore ) {
-    Vk_DeferredLightingState& state = aCore.myPasses.myDeferredLightingState;
-    Rhi_Device&               rhi   = aCore.myGfxRhiDevice;
-    if ( !rhi || !state.myDdgiGfx.mySetsAllocated ) {
-        return;
-    }
-
-    Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
-                                                       VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
-    Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
-                                                     VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
+    auto&       state   = aCore.myPasses.myDeferredLightingState;
+    auto&       device  = aCore.myGfxRhiDevice;
+    auto&       sky     = aCore.myPasses.myIblResourcesState.mySky;
+    Rhi_Texture skyView = RhiVulkan::TextureAdopt( device, sky.Image(), sky.ImageView(), VK_FORMAT_R8G8B8A8_SRGB, 1 );
 
     Gfx_DdgiPass::DescriptorUpdateDesc desc{};
-    desc.myFramesInFlight  = MAX_FRAMES_IN_FLIGHT;
-    desc.myWorldPos        = worldPosTex;
-    desc.myNormalRoughness = normalTex;
-    Gfx_DdgiPass::UpdateDescriptors( rhi, desc, state.myDdgiGfx );
-
-    Rhi::DeviceDestroyTexture( rhi, worldPosTex );
-    Rhi::DeviceDestroyTexture( rhi, normalTex );
+    desc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
+    desc.mySky            = skyView;
+    Gfx_DdgiPass::UpdateDescriptors( device, desc, state.myDdgiGfx );
+    Rhi::DeviceDestroyTexture( device, skyView );
 }
 
 void CreatePipelineResources( Vk_Renderer& aCore ) {
@@ -362,7 +385,7 @@ Gpu_DeferredLightingPushConstants BuildPushConstants( const Vk_Renderer& aCore )
     push.ddgiVolumeMax[ 0 ] = volumeMax.x;
     push.ddgiVolumeMax[ 1 ] = volumeMax.y;
     push.ddgiVolumeMax[ 2 ] = volumeMax.z;
-    push.ddgiVolumeMax[ 3 ] = 0.0f;
+    push.ddgiVolumeMax[ 3 ] = std::max( 1.0f, glm::length( volumeMax - volumeMin ) );
     push.depthSlice =
         std::min( aCore.myAoSettings.myHiZDebugMip, Vk_DepthPyramidPass::GetMipLevelCount( aCore ) > 0 ? Vk_DepthPyramidPass::GetMipLevelCount( aCore ) - 1 : 0u );
 
@@ -390,9 +413,143 @@ void UpdateAoDescriptorBinding( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     Rhi::DeviceDestroyTexture( rhi, albedoTex );
 }
 
+void HashDdgiBytes( uint64_t& aSignature, const void* aData, size_t aBytes ) {
+    const auto* bytes = static_cast< const uint8_t* >( aData );
+    for ( size_t index = 0; index < aBytes; ++index ) {
+        aSignature ^= bytes[ index ];
+        aSignature *= 1099511628211ull;
+    }
+}
+
+uint64_t DdgiSceneSignature( const Vk_ResourceTables& aTables, const Gfx_SceneSoA& aScene, const Gfx_LodTable& aLods ) {
+    uint64_t   signature          = 14695981039346656037ull;
+    const auto materialGeneration = aTables.GetMaterialTableGeneration();
+    HashDdgiBytes( signature, &materialGeneration, sizeof( materialGeneration ) );
+
+    for ( uint32_t slot : aScene.GetActiveSlots() ) {
+        const uint32_t material = aScene.GetMaterialId( slot );
+        const uint32_t mesh     = aLods.GetResolvedMeshId( aScene.GetLogicalMeshId( slot ), 0 );
+        const auto     flags    = aScene.GetRenderFlags( slot );
+        HashDdgiBytes( signature, &slot, sizeof( slot ) );
+        HashDdgiBytes( signature, &material, sizeof( material ) );
+        HashDdgiBytes( signature, &mesh, sizeof( mesh ) );
+        HashDdgiBytes( signature, &flags, sizeof( flags ) );
+        HashDdgiBytes( signature, glm::value_ptr( aScene.GetWorldTransform( slot ) ), sizeof( glm::mat4 ) );
+    }
+    return signature;
+}
+
+Gfx_DdgiScene BuildDdgiWorldGeometry( const Vk_ResourceTables& aTables, const Gfx_SceneSoA& aScene, const Gfx_LodTable& aLods ) {
+    Gfx_DdgiScene geometry;
+    for ( uint32_t slot : aScene.GetActiveSlots() ) {
+        const uint32_t materialId = aScene.GetMaterialId( slot );
+        const auto&    material   = aTables.GetMaterial( materialId );
+        if ( material.myIsTransparent || material.myAlphaMode == Gpu_MaterialAlphaMode_Blend || aScene.GetRenderFlags( slot ) == Gfx_RenderTransparent ) {
+            continue;
+        }
+
+        // Trace the entire scene at its highest geometry LOD, including casters
+        // and emitters outside the camera's raster visibility list.
+        const uint32_t meshId = aLods.GetResolvedMeshId( aScene.GetLogicalMeshId( slot ), 0 );
+        geometry.AddMesh( aTables.GetMesh( meshId ).myCpu, aScene.GetWorldTransform( slot ), materialId );
+    }
+    geometry.Build();
+    return geometry;
+}
+
+class BorrowedDdgiMaterials {
+public:
+    explicit BorrowedDdgiMaterials( Vk_Renderer& aCore ) : myDevice( aCore.myGfxRhiDevice ) {
+        const auto& tables = aCore.mySceneGpuCtx.myResourceTables;
+        myMaterials.reserve( tables.GetMaterialCount() );
+        for ( uint32_t materialId = 0; materialId < tables.GetMaterialCount(); ++materialId ) {
+            const auto&                 material = tables.GetMaterial( materialId );
+            Gfx_DdgiPass::MaterialInput input{};
+            input.myParams    = Vk_MaterialResourceToGpuParams( material );
+            input.myBaseColor = BorrowTexture( tables, tables.GetTextureIdForMaterial( materialId ) );
+            input.myOrm       = BorrowTexture( tables, material.myChannels.myTextureIndices.y );
+            input.myEmission  = BorrowTexture( tables, material.myChannels.myTextureIndices.z );
+            myMaterials.push_back( input );
+        }
+    }
+
+    ~BorrowedDdgiMaterials() {
+        // Only release RHI wrappers. Scene texture images/views stay owned by
+        // the material tables and remain valid for the bake descriptors.
+        for ( Rhi_Texture view : myViews ) {
+            Rhi::DeviceDestroyTexture( myDevice, view );
+        }
+    }
+
+    const std::vector< Gfx_DdgiPass::MaterialInput >& GetMaterials() const {
+        return myMaterials;
+    }
+
+private:
+    Rhi_Texture BorrowTexture( const Vk_ResourceTables& aTables, uint32_t aTextureId ) {
+        if ( aTextureId == UINT32_MAX ) {
+            return {};
+        }
+        const auto& texture = aTables.GetTexture( aTextureId );
+        const auto  view    = RhiVulkan::TextureAdopt( myDevice, texture.myAllocImage.myImage, texture.myImageView, VK_FORMAT_R8G8B8A8_UNORM, 1 );
+        myViews.push_back( view );
+        return view;
+    }
+
+    Rhi_Device&                                myDevice;
+    std::vector< Gfx_DdgiPass::MaterialInput > myMaterials;
+    std::vector< Rhi_Texture >                 myViews;
+};
+
 }  // namespace
 
 namespace Vk_DeferredLightingPass {
+
+void PrepareDdgiScene( Vk_Renderer& aCore, const Gfx_SceneSoA& aScene, const Gfx_LodTable& aLods ) {
+    auto& state = aCore.myPasses.myDeferredLightingState;
+    if ( !state.myInitialized ) {
+        return;
+    }
+    if ( !aCore.myLightingSettings.myDdgiEnabled ) {
+        state.myDdgiPrevEnabled = false;
+        return;
+    }
+
+    const auto&    tables          = aCore.mySceneGpuCtx.myResourceTables;
+    const uint64_t signature       = DdgiSceneSignature( tables, aScene, aLods );
+    const bool     geometryChanged = signature != state.myDdgiSceneSignature || !state.myDdgiGfx.mySceneReady;
+    const bool countsChanged = state.myDdgiProbeCountX != aCore.myLightingSettings.myDdgiProbeCountX || state.myDdgiProbeCountY != aCore.myLightingSettings.myDdgiProbeCountY
+                               || state.myDdgiProbeCountZ != aCore.myLightingSettings.myDdgiProbeCountZ;
+    if ( !countsChanged && !geometryChanged ) {
+        return;
+    }
+
+    // This preparation runs before command recording. Wait for ALL readers of
+    // shared buffers/atlases before replacing resources or updating descriptors.
+    vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
+    if ( countsChanged ) {
+        if ( !CreateOrRefreshDdgiImages( aCore ) ) {
+            throw std::runtime_error( "DDGI invalid probe grid / atlas allocation" );
+        }
+        RefreshDescriptors( aCore );
+        state.myDdgiFittedScenePath.clear();
+    }
+
+    if ( geometryChanged ) {
+        const Gfx_DdgiScene         geometry = BuildDdgiWorldGeometry( tables, aScene, aLods );
+        const BorrowedDdgiMaterials materials( aCore );
+        if ( !Gfx_DdgiPass::UpdateScene( aCore.myGfxRhiDevice, geometry, materials.GetMaterials(), state.myDdgiGfx ) ) {
+            throw std::runtime_error( "DDGI world geometry/material allocation failed" );
+        }
+        state.myDdgiSceneSignature = signature;
+        UtilLogger::Info( "DDGI", "World BVH ready: triangles=" + std::to_string( geometry.myTriangles.size() ) + " nodes=" + std::to_string( geometry.myNodes.size() )
+                                      + " materials=" + std::to_string( materials.GetMaterials().size() ) );
+    }
+
+    UpdateDdgiDescriptors( aCore );
+    state.myDdgiHistoryForceReset = true;
+    state.myDdgiUpdateCursor      = 0;
+}
 
 void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myDeferredLightingState.myInitialized ) {
@@ -430,11 +587,6 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_DeferredLightingPass: Gfx pipeline recreate failed" );
     }
 
-    aCore.myPasses.myDeferredLightingState.myDdgiUpdateCursor = 0u;
-    if ( !CreateOrRefreshDdgiImages( aCore ) ) {
-        throw std::runtime_error( "Vk_DeferredLightingPass: Gfx DDGI CreateOrRecreateImages failed" );
-    }
-
     RefreshDescriptors( aCore );
     UpdateDdgiDescriptors( aCore );
 }
@@ -467,35 +619,52 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
         }
         return;
     }
-    if ( state.myDdgiTotalProbeCount == 0u ) {
+    if ( state.myDdgiTotalProbeCount == 0u || !state.myDdgiGfx.mySceneReady || state.myDdgiRecordedFrame == aCore.myFrameCtx.myFrameNumber ) {
         return;
     }
 
     MaybeAutoFitDdgiVolume( aCore, state );
 
+    uint64_t lightSignature = 14695981039346656037ull;
+    HashDdgiBytes( lightSignature, &aCore.myEnvironmentData.mySunlightDirection, sizeof( glm::vec4 ) );
+    HashDdgiBytes( lightSignature, &aCore.myEnvironmentData.mySunlightColor, sizeof( glm::vec4 ) );
+    HashDdgiBytes( lightSignature, &aCore.myLightingSettings.myIblEnabled, sizeof( bool ) );
+    HashDdgiBytes( lightSignature, &aCore.myLightingSettings.myIblIntensity, sizeof( float ) );
+    if ( lightSignature != state.myDdgiLightSignature ) {
+        // Lighting changes invalidate irradiance, not the world BVH/materials.
+        state.myDdgiHistoryForceReset = true;
+        state.myDdgiLightSignature    = lightSignature;
+    }
+
     Gfx_DdgiPass::ProbePush push{};
     push.probeGrid = glm::uvec4( state.myDdgiProbeCountX, state.myDdgiProbeCountY, state.myDdgiProbeCountZ, state.myDdgiTotalProbeCount );
 
-    const bool     forceFullUpdate = state.myDdgiHistoryForceReset || !state.myDdgiAtlasReadable;
-    const bool     useStagger      = aCore.myLightingSettings.myDdgiStaggeredUpdate && !forceFullUpdate;
-    const uint32_t budget =
-        forceFullUpdate ? state.myDdgiTotalProbeCount : std::max( 1u, std::min( aCore.myLightingSettings.myDdgiUpdateBudget, state.myDdgiTotalProbeCount ) );
-    push.updateInfo          = glm::uvec4( aCore.myFrameCtx.myFrameNumber, budget, forceFullUpdate ? 0u : state.myDdgiUpdateCursor, useStagger ? 1u : 0u );
-    push.ambient             = glm::vec4( glm::vec3( aCore.myEnvironmentData.myAmbientColor ), aCore.myLightingSettings.myDdgiIntensity );
     const bool volumeChanged = glm::length( aCore.myLightingSettings.myDdgiVolumeCenter - state.myDdgiPrevVolumeCenter ) > 0.01f
                                || glm::length( aCore.myLightingSettings.myDdgiVolumeExtents - state.myDdgiPrevVolumeExtents ) > 0.01f;
-    const bool cameraJumped = glm::length( aCore.myPrimaryCamera.myEye - state.myDdgiPrevCameraEye ) > 2.5f;
-    if ( volumeChanged || cameraJumped ) {
+    if ( volumeChanged || !state.myDdgiPrevEnabled ) {
         state.myDdgiHistoryForceReset = true;
     }
+    const bool     resetHistory = state.myDdgiHistoryForceReset || !state.myDdgiAtlasReadable;
+    const bool     useStagger   = aCore.myLightingSettings.myDdgiStaggeredUpdate;
+    const uint32_t budget       = useStagger ? std::clamp( aCore.myLightingSettings.myDdgiUpdateBudget, 1u, state.myDdgiTotalProbeCount ) : state.myDdgiTotalProbeCount;
+    if ( resetHistory )
+        state.myDdgiUpdateCursor = 0;
+    push.updateInfo = glm::uvec4( aCore.myFrameCtx.myFrameNumber, budget, useStagger ? state.myDdgiUpdateCursor : 0u, ( useStagger ? 1u : 0u ) | ( resetHistory ? 2u : 0u ) );
+    if ( resetHistory ) {
+        UtilLogger::Info( "DDGI", "Reset: updated probes=" + std::to_string( budget ) + " total=" + std::to_string( state.myDdgiTotalProbeCount )
+                                      + " rays=" + std::to_string( budget * 64u ) );
+    }
+    // Intensity is applied once when gathering probes in deferred lighting.
     const float historyValid  = ( state.myDdgiAtlasReadable && !state.myDdgiHistoryForceReset ) ? 1.0f : 0.0f;
-    push.blend                = glm::vec4( std::clamp( aCore.myLightingSettings.myDdgiHistoryBlend, 0.0f, 0.99f ), historyValid, 0.0f, 0.0f );
+    push.blend                = glm::vec4( std::clamp( aCore.myLightingSettings.myDdgiHistoryBlend, 0.0f, 0.99f ), historyValid, 0.85f, 0.0f );
     const glm::vec3 volumeMin = aCore.myLightingSettings.myDdgiVolumeCenter - aCore.myLightingSettings.myDdgiVolumeExtents;
     const glm::vec3 volumeMax = aCore.myLightingSettings.myDdgiVolumeCenter + aCore.myLightingSettings.myDdgiVolumeExtents;
     push.volumeMin            = glm::vec4( volumeMin, 0.0f );
     push.volumeMax            = glm::vec4( volumeMax, 0.0f );
     const float volumeDiag    = glm::length( volumeMax - volumeMin );
-    push.integrateParams      = glm::vec4( 16.0f, std::max( 25.0f, volumeDiag * 0.12f ), 3.0f, 0.12f );  // samples, maxDistance, falloff, minVisibility
+    push.integrateParams = glm::vec4( 64.0f, std::max( 1.0f, volumeDiag ), .002f, aCore.myLightingSettings.myIblEnabled ? aCore.myLightingSettings.myIblIntensity : 0.0f );
+    push.sunDirection    = aCore.myEnvironmentData.mySunlightDirection;
+    push.sunColor        = glm::vec4( glm::vec3( aCore.myEnvironmentData.mySunlightColor ) * aCore.myEnvironmentData.mySunlightColor.w, 0.0f );
 
     Vk_FrameCmd::Scope frameCmd = Vk_FrameCmd::Bind( aCore, aCommandBuffer );
     if ( !frameCmd ) {
@@ -503,11 +672,13 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
     }
 
     Gfx_DdgiPass::GpuResources gpu{};
-    gpu.myPipeline        = state.myDdgiGfx.myPipeline;
-    gpu.myLayout          = state.myDdgiGfx.myLayout;
-    gpu.mySet             = state.myDdgiGfx.mySets[ aFrameIndex ];
-    gpu.myIrradianceAtlas = state.myDdgiGfx.myIrradianceAtlas;
-    gpu.myVisibilityAtlas = state.myDdgiGfx.myVisibilityAtlas;
+    gpu.myPipeline          = state.myDdgiGfx.myPipeline;
+    gpu.myLayout            = state.myDdgiGfx.myLayout;
+    gpu.mySet               = state.myDdgiGfx.mySets[ aFrameIndex ];
+    gpu.myIrradianceAtlas   = state.myDdgiGfx.myIrradianceAtlas;
+    gpu.myVisibilityAtlas   = state.myDdgiGfx.myVisibilityAtlas;
+    gpu.myIrradianceHistory = state.myDdgiGfx.myIrradianceHistory;
+    gpu.myVisibilityHistory = state.myDdgiGfx.myVisibilityHistory;
 
     Gfx_DdgiPass::RecordInput input{};
     input.myPush        = push;
@@ -515,16 +686,17 @@ void RecordDdgiProbeUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, 
     input.myAtlasHeight = state.myDdgiProbeCountZ;
     input.myDebugLabels = aCore.AreCommandDebugLabelsEnabled();
 
+    Gfx_DdgiPass::RecordMaterialBake( frameCmd.Get(), state.myDdgiGfx );
     Gfx_DdgiPass::RecordProbeUpdate( frameCmd.Get(), gpu, input );
+    state.myDdgiRecordedFrame = aCore.myFrameCtx.myFrameNumber;
 
     state.myDdgiAtlasReadable     = true;
     state.myDdgiHistoryForceReset = false;
     state.myDdgiPrevVolumeCenter  = aCore.myLightingSettings.myDdgiVolumeCenter;
     state.myDdgiPrevVolumeExtents = aCore.myLightingSettings.myDdgiVolumeExtents;
-    state.myDdgiPrevCameraEye     = aCore.myPrimaryCamera.myEye;
     state.myDdgiPrevEnabled       = true;
 
-    if ( aCore.myLightingSettings.myDdgiStaggeredUpdate && !forceFullUpdate ) {
+    if ( aCore.myLightingSettings.myDdgiStaggeredUpdate ) {
         state.myDdgiUpdateCursor = ( state.myDdgiUpdateCursor + budget ) % state.myDdgiTotalProbeCount;
     }
 }

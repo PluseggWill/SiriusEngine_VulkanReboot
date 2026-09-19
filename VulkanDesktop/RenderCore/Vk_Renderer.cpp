@@ -19,8 +19,10 @@
 #include "../Util/Util_ValidationLayers.h"
 #include "../Util/Util_VulkanResult.h"
 #include "Vk_Bindless.h"
+#include "Vk_DeferredLightingPass.h"
 #include "Vk_DescriptorSystem.h"
 #include "Vk_DevicePipelineCache.h"
+#include "Vk_FrameCapture.h"
 #include "Vk_FrameUniformUploader.h"
 #include "Vk_GBufferPass.h"
 #include "Vk_GfxPipelineCache.h"
@@ -720,6 +722,7 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
 
     myFrameStats.ResetPerFrameCounters();
+    Vk_DeferredLightingPass::PrepareDdgiScene( *this, *aInput.myScene, *aInput.myLodTable );
 
     const uint32_t activeViewCount = std::min( aViewCount, kGfxMaxRenderViews );
     aOut.myActiveViewCount         = activeViewCount;
@@ -806,10 +809,6 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     aOut.myTotalTransparentDraws = totalTransDraws;
     myFrameStats.SetDrawStreamMetrics( static_cast< uint32_t >( aInput.myScene->GetActiveCount() ), totalOpaqueDraws, totalTransDraws, totalOpaqueRuns, totalTransRuns );
 
-    const uint32_t visibleDrawsForPerf = totalOpaqueDraws + totalTransDraws;
-    UtilPerfLog::AppendFrame( EngineConfig(), static_cast< uint64_t >( myFrameCtx.myFrameNumber ), myFrameStats.myFrameMs, myFrameStats.myDrawCalls, visibleDrawsForPerf,
-                              aOut.myActiveViewCount, Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath ) );
-
     if ( !myMaterialBindLoggedOnce ) {
         if ( myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ) {
             UtilLogger::Info( "DESCRIPTOR", "Set 1 bindless material set (once per pass); per-draw materialIndex in Set 2 slab." );
@@ -860,6 +859,12 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     Vk_ScenePasses::RecordScene( contexts, aToggles, frameData.myCommandBuffer, aPrep.myImageIndex, aPrep.myViewports, aPrep.myScissors, aPrep.myFrameDescriptors,
                                  aPrep.myActiveViewCount, aPrep.myViewPackets );
 
+    Vk_FrameCapture capture( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+    const bool      captureFrame = !EngineConfig().GetCapturePath().empty() && myFrameCtx.myFrameNumber + 1 == EngineConfig().GetCaptureFrame();
+    if ( captureFrame ) {
+        capture.Record( frameData.myCommandBuffer, mySwapchainCtx.mySwapChainImages[ aPrep.myImageIndex ], mySwapchainCtx.mySwapChainImageFormat,
+                        mySwapchainCtx.mySwapChainExtent );
+    }
     ImGui::Render();
     Vk_ScenePasses::RecordImGui( contexts, frameData.myCommandBuffer, aPrep.myImageIndex );
 
@@ -872,7 +877,11 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     const auto           workEnd       = std::chrono::high_resolution_clock::now();
     float                presentWaitMs = 0.f;
     const Vk_FrameResult frameResult   = Vk_SwapchainHost::SubmitAndPresent( *this, frameData, aPrep.myImageIndex, &presentWaitMs );
-    const float          workMs        = ElapsedMs( myPlatformCtx.myLastFrameTime, workEnd );
+    if ( captureFrame && frameResult == Vk_FrameResult::Ok ) {
+        const auto path = EngineConfig().GetAssetRoot() / std::filesystem::path( EngineConfig().GetCapturePath() );
+        capture.Save( path );
+    }
+    const float workMs = ElapsedMs( myPlatformCtx.myLastFrameTime, workEnd );
     myFrameStats.SetPendingFrameBreakdown( workMs, presentWaitMs, aPrep.myGpuFenceWaitMs, myVsync );
 
     if ( myPlatformCtx.myHasFrameInputSampleTime ) {
@@ -892,6 +901,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
         myTemporalState.myHistoryValid    = true;
     }
 
+    myPerfActiveViewCount = aPrep.myActiveViewCount;
     myFrameCtx.myFrameNumber++;
     myFrameCtx.myCurrentFrame = myFrameCtx.myFrameNumber % MAX_FRAMES_IN_FLIGHT;
     return frameResult;
@@ -1271,6 +1281,14 @@ void Vk_Renderer::BeginImGuiFrame() {
 void Vk_Renderer::OnPlatformFrameStart( std::chrono::high_resolution_clock::time_point aFrameStart, float aDeltaSeconds ) {
     if ( myPlatformCtx.myHasLastFrameTime ) {
         myFrameStats.PushFrameTime( aDeltaSeconds * 1000.f );
+        // Export the completed frame before PrepareFrameCpu resets its draw counters.
+        if ( myFrameCtx.myFrameNumber > myPerfLastLoggedFrameNumber ) {
+            UtilPerfLog::AppendFrame( EngineConfig(), static_cast< uint64_t >( myFrameCtx.myFrameNumber - 1 ), myFrameStats.myFrameMs, myFrameStats.myDrawCalls,
+                                      myFrameStats.myVisibleOpaqueDraws + myFrameStats.myVisibleTransparentDraws, myPerfActiveViewCount,
+                                      Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath ), myFrameStats.myFrameWorkMs, myFrameStats.myPresentWaitMs,
+                                      myFrameStats.myGpuFenceWaitMs, myFrameStats.myShadowDrawCalls, myFrameStats.myShadowRecordMs );
+            myPerfLastLoggedFrameNumber = myFrameCtx.myFrameNumber;
+        }
     }
     myPlatformCtx.myLastFrameTime    = aFrameStart;
     myPlatformCtx.myHasLastFrameTime = true;

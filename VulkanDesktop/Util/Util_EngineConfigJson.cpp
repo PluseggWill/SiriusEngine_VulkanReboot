@@ -118,6 +118,9 @@ void Util_EngineConfig::ApplyJsonFile( const std::filesystem::path& aConfigPath 
         if ( lighting.contains( "ddgiEnabled" ) && lighting[ "ddgiEnabled" ].is_boolean() ) {
             myLightingSettings.myDdgiEnabled = lighting[ "ddgiEnabled" ].get< bool >();
         }
+        if ( lighting.contains( "ddgiAutoFitVolume" ) && lighting[ "ddgiAutoFitVolume" ].is_boolean() ) {
+            myLightingSettings.myDdgiAutoFitVolume = lighting[ "ddgiAutoFitVolume" ].get< bool >();
+        }
         if ( lighting.contains( "ddgiIntensity" ) && lighting[ "ddgiIntensity" ].is_number() ) {
             myLightingSettings.myDdgiIntensity = lighting[ "ddgiIntensity" ].get< float >();
         }

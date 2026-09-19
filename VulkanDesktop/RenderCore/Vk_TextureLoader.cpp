@@ -41,9 +41,9 @@ bool EndsWithIgnoreCase( const std::string& aValue, const char* aSuffix ) {
 VkFormat ToVkFormat( Util_BcFormat aFormat ) {
     switch ( aFormat ) {
     case Util_BcFormat::Bc1Unorm:
-        return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+        return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
     case Util_BcFormat::Bc1Srgb:
-        return VK_FORMAT_BC1_RGB_SRGB_BLOCK;
+        return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
     case Util_BcFormat::Bc2Unorm:
         return VK_FORMAT_BC2_UNORM_BLOCK;
     case Util_BcFormat::Bc2Srgb:
@@ -150,15 +150,37 @@ bool UploadBcImage( const Vk_ResourceContext& aContext, const Util_DecodedBcImag
 }  // namespace
 
 bool Vk_TextureLoader::LoadTexture( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, Vk_TextureResource& aTextureOut,
-                                    uint32_t& aTextureMipLevel ) {
+                                    uint32_t& aTextureMipLevel, int aSrgb ) {
     const std::string resolvedPath = UtilLoader::ResolvePath( aConfig, aFilename );
     UtilLogger::Info( "RESOURCE", "Loading texture from disk: " + resolvedPath );
 
     if ( EndsWithIgnoreCase( resolvedPath, ".dds" ) ) {
-        const bool          preferSrgb = !UtilDdsDecode::PathSuggestsLinear( resolvedPath );
+        const bool          preferSrgb = aSrgb < 0 ? !UtilDdsDecode::PathSuggestsLinear( resolvedPath ) : aSrgb != 0;
         Util_DecodedBcImage decoded{};
         if ( !UtilDdsDecode::LoadBcFromFile( resolvedPath, decoded, preferSrgb ) ) {
             throw std::runtime_error( "failed to load DDS texture image!" );
+        }
+        if ( aSrgb >= 0 ) {
+            switch ( decoded.myFormat ) {
+            case Util_BcFormat::Bc1Unorm:
+            case Util_BcFormat::Bc1Srgb:
+                decoded.myFormat = aSrgb ? Util_BcFormat::Bc1Srgb : Util_BcFormat::Bc1Unorm;
+                break;
+            case Util_BcFormat::Bc2Unorm:
+            case Util_BcFormat::Bc2Srgb:
+                decoded.myFormat = aSrgb ? Util_BcFormat::Bc2Srgb : Util_BcFormat::Bc2Unorm;
+                break;
+            case Util_BcFormat::Bc3Unorm:
+            case Util_BcFormat::Bc3Srgb:
+                decoded.myFormat = aSrgb ? Util_BcFormat::Bc3Srgb : Util_BcFormat::Bc3Unorm;
+                break;
+            case Util_BcFormat::Bc7Unorm:
+            case Util_BcFormat::Bc7Srgb:
+                decoded.myFormat = aSrgb ? Util_BcFormat::Bc7Srgb : Util_BcFormat::Bc7Unorm;
+                break;
+            default:
+                break;
+            }
         }
         aTextureMipLevel = decoded.myMipCount;
         UtilLogger::Info( "RESOURCE", std::string( "DDS BC upload format=" ) + UtilDdsDecode::FormatName( decoded.myFormat ) + " size=" + std::to_string( decoded.myWidth )
@@ -174,7 +196,8 @@ bool Vk_TextureLoader::LoadTexture( const Util_EngineConfig& aConfig, const std:
     const bool useRuntimeMipmap = aConfig.GetFeatures().myRuntimeMipmap;
     aTextureMipLevel            = useRuntimeMipmap ? static_cast< uint32_t >( std::floor( std::log2( std::max( decoded.myWidth, decoded.myHeight ) ) ) ) + 1 : 1;
 
-    return Upload2DImage( aContext, VK_FORMAT_R8G8B8A8_SRGB, decoded.myWidth, decoded.myHeight, decoded.myPixels.data(), aTextureMipLevel, aTextureOut );
+    return Upload2DImage( aContext, aSrgb == 0 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, decoded.myWidth, decoded.myHeight, decoded.myPixels.data(),
+                          aTextureMipLevel, aTextureOut );
 }
 
 bool Vk_TextureLoader::LoadImage2D( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, VkFormat aFormat,

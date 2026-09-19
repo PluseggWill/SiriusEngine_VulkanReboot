@@ -6,9 +6,9 @@
 
 namespace UtilPerfLog {
 
-// Append one JSONL row per completed DrawFrame when config perf log path is set.
-// schemaVersion 1: frameIndex, frameMs, drawCalls, visibleDraws (summed across active views), activeViews, materialPath.
+// Append a completed frame at the next platform frame start (last shutdown frame has no sample).
+// schemaVersion 2 adds CPU wall-clock breakdown; these values are not GPU timestamp durations.
 void AppendFrame( const Util_EngineConfig& aConfig, uint64_t aFrameIndex, float aFrameMs, uint32_t aDrawCalls, uint32_t aVisibleDraws, uint32_t aActiveViews,
-                  const char* aMaterialPath );
+                  const char* aMaterialPath, float aWorkMs, float aPresentWaitMs, float aFenceWaitMs, uint32_t aShadowDrawCalls, float aShadowRecordMs );
 
 }  // namespace UtilPerfLog

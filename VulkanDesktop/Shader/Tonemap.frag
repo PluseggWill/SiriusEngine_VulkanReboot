@@ -31,10 +31,11 @@ vec3 TonemapAces(vec3 hdr)
 
 void main()
 {
-    vec3 color = texture(sceneHdr, vUV).rgb * pc.exposure;
+    vec3 color = texture(sceneHdr, vUV).rgb;
     if (pc.bloomEnabled != 0u) {
         color += texture(bloomTex, vUV).rgb * pc.bloomIntensity;
     }
+    color = max(color, vec3(0.0)) * max(pc.exposure, 0.0);
 
     if (pc.tonemapEnabled != 0u) {
         color = (pc.tonemapMode != 0u) ? TonemapAces(color) : TonemapReinhard(color);

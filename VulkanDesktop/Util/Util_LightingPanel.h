@@ -10,7 +10,7 @@ namespace UtilLightingPanel {
 // Parent window/tab must already be open (no Begin/End here).
 void BuildSunContents( Gpu_EnvironmentData& anEnvironment, bool& aShowSunGizmo );
 void BuildShadowIblContents( Gfx_LightingSettings& aLightingSettings );
-void BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds );
+void BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, const Gfx_RenderCamera& aCamera, bool& aShowVolumeBounds );
 void BuildAoContents( Gfx_AoSettings& aAoSettings );
 void BuildContactSoftContents( Gfx_AoSettings& aAoSettings );
 

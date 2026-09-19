@@ -30,8 +30,8 @@ struct TaaPush {
     // currJitterPx - prevJitterPx. GBuffer MV includes Halton frame delta; subtract for static classify.
     float jitterDeltaPxX = 0.0f;
     float jitterDeltaPxY = 0.0f;
-    float _pad0         = 0.0f;
-    float _pad1         = 0.0f;
+    float jitterPxX      = 0.0f;
+    float jitterPxY      = 0.0f;
 };
 static_assert( sizeof( TaaPush ) == 32, "TaaPush must match TaaResolve.comp" );
 
@@ -52,6 +52,7 @@ struct BloomInput {
     uint32_t         myWidth       = 0;
     uint32_t         myHeight      = 0;
     float            myThreshold   = 0.0f;
+    float            mySoftKnee    = 0.5f;
     Rhi_ImageLayout* mySceneLayout = nullptr;
     Rhi_ImageLayout* myPingLayout  = nullptr;
     Rhi_ImageLayout* myPongLayout  = nullptr;
@@ -162,6 +163,7 @@ struct ComputeInitDesc {
 };
 
 struct DescriptorUpdateDesc {
+    bool        myUseTaaResolved      = false;
     uint32_t    myFramesInFlight      = kMaxFramesInFlight;
     uint32_t    myTaaHistoryReadIndex = 0;            // history buffer to sample
     uint32_t    myFrameIndex          = 0xffffffffu;  // 0xffffffff = all frames; else only that slot

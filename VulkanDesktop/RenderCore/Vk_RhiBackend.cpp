@@ -26,13 +26,13 @@ struct BufferRecord {
 
 struct TextureRecord {
     Vk_AllocatedImage myAlloc{};
-    VkImageView       myView        = VK_NULL_HANDLE;
-    VkFormat          myFormat      = VK_FORMAT_UNDEFINED;
-    uint32_t          myMipLevels   = 1;
-    uint32_t          myArrayLayers = 1;
+    VkImageView       myView          = VK_NULL_HANDLE;
+    VkFormat          myFormat        = VK_FORMAT_UNDEFINED;
+    uint32_t          myMipLevels     = 1;
+    uint32_t          myArrayLayers   = 1;
     Rhi_ImageLayout   myCurrentLayout = Rhi_ImageLayout::Undefined;
-    bool              myOwned       = true;  // owns image (+ view when owned create)
-    bool              myOwnsView    = true;  // destroy view on DeviceDestroyTexture
+    bool              myOwned         = true;  // owns image (+ view when owned create)
+    bool              myOwnsView      = true;  // destroy view on DeviceDestroyTexture
 };
 
 struct RenderPassRecord {
@@ -65,8 +65,8 @@ struct DeviceImpl {
     uint64_t                                                               myNextResourceId = 1;
     std::unordered_map< uint64_t, BufferRecord >                           myBuffers;
     std::unordered_map< uint64_t, TextureRecord >                          myTextures;
-    std::unordered_map< VkImage, Rhi_ImageLayout >                          myImageLayouts;
-    std::unordered_map< VkImage, uint32_t >                                 myImageLayoutRefs;
+    std::unordered_map< VkImage, Rhi_ImageLayout >                         myImageLayouts;
+    std::unordered_map< VkImage, uint32_t >                                myImageLayoutRefs;
     std::unordered_map< uint64_t, VkShaderModule >                         myShaders;
     std::unordered_map< uint64_t, VkSampler >                              mySamplers;
     std::unordered_map< uint64_t, VkDescriptorSetLayout >                  mySetLayouts;
@@ -165,8 +165,8 @@ bool IsSampledDescriptor( Rhi_DescriptorType aType ) {
 
 void WarnDescriptorImageLayoutOnce( uint64_t aTextureId, uint32_t aBinding, Rhi_ImageLayout aDescriptorLayout, Rhi_ImageLayout aCurrentLayout, const char* aReason ) {
     static std::unordered_set< std::string > sLoggedKeys;
-    const std::string key = std::to_string( aTextureId ) + ":" + std::to_string( aBinding ) + ":" + aReason + ":" + ImageLayoutName( aDescriptorLayout ) + ":"
-                          + ImageLayoutName( aCurrentLayout );
+    const std::string                        key =
+        std::to_string( aTextureId ) + ":" + std::to_string( aBinding ) + ":" + aReason + ":" + ImageLayoutName( aDescriptorLayout ) + ":" + ImageLayoutName( aCurrentLayout );
     if ( sLoggedKeys.insert( key ).second ) {
         UtilLogger::Warn( "RHI", "Descriptor image layout warning texture=" + std::to_string( aTextureId ) + " binding=" + std::to_string( aBinding )
                                      + " descriptor=" + ImageLayoutName( aDescriptorLayout ) + " tracked=" + ImageLayoutName( aCurrentLayout ) + " reason=" + aReason );
@@ -819,7 +819,7 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
             continue;
         }
         const Rhi_ImageLayout oldLayout = ResolveOldLayout( impl->myDevice, it->second, b.myOldLayout );
-        VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        VkImageMemoryBarrier  barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         barrier.oldLayout                       = ToVkLayout( oldLayout );
         barrier.newLayout                       = ToVkLayout( b.myNewLayout );
         barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
@@ -2153,21 +2153,51 @@ Rhi_Texture DeviceCreateTextureMipView( Rhi_Device& aDevice, Rhi_Texture aParent
     record.myView               = view;
     record.myFormat             = parentIt->second.myFormat;
     record.myMipLevels          = 1;
+    record.myArrayLayers        = parentIt->second.myArrayLayers;
+    record.myCurrentLayout      = GetTrackedImageLayout( impl, parentIt->second );
+    record.myOwned              = false;
+    record.myOwnsView           = true;
+    TrackImageLayout( impl, record.myAlloc.myImage, record.myCurrentLayout );
+    const uint64_t id      = impl->myNextResourceId++;
+    impl->myTextures[ id ] = record;
+    Rhi_Texture out;
+    out.myId = id;
+    return out;
+}
+
+Rhi_Texture DeviceCreateTextureArrayLayerView( Rhi_Device& aDevice, Rhi_Texture aParent, uint32_t aArrayLayer ) {
+    DeviceImpl* impl = AsDevice( aDevice );
+    if ( !HasLogicalDevice( impl ) || !aParent ) {
+        return {};
+    }
+    const auto parentIt = impl->myTextures.find( aParent.myId );
+    if ( parentIt == impl->myTextures.end() || parentIt->second.myAlloc.myImage == VK_NULL_HANDLE || aArrayLayer >= parentIt->second.myArrayLayers ) {
+        return {};
+    }
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image            = parentIt->second.myAlloc.myImage;
+    viewInfo.viewType         = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format           = parentIt->second.myFormat;
+    viewInfo.subresourceRange = { static_cast< VkImageAspectFlags >( IsDepthVkFormat( viewInfo.format ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT ), 0, 1,
+                                  aArrayLayer, 1 };
+    VkImageView view          = VK_NULL_HANDLE;
+    if ( vkCreateImageView( impl->myVk->myDeviceCtx.myDevice, &viewInfo, nullptr, &view ) != VK_SUCCESS ) {
+        return {};
+    }
+    TextureRecord record{};
+    record.myAlloc              = parentIt->second.myAlloc;
+    record.myAlloc.myAllocation = VK_NULL_HANDLE;
+    record.myView               = view;
+    record.myFormat             = parentIt->second.myFormat;
+    record.myMipLevels          = 1;
     record.myArrayLayers        = 1;
     record.myCurrentLayout      = GetTrackedImageLayout( impl, parentIt->second );
     record.myOwned              = false;
     record.myOwnsView           = true;
     TrackImageLayout( impl, record.myAlloc.myImage, record.myCurrentLayout );
-    const uint64_t id           = impl->myNextResourceId++;
-    impl->myTextures[ id ]      = record;
-    Rhi_Texture out;
-    out.myId = id;
-    return out;
-    record.myOwned              = false;
-    record.myOwnsView           = true;
-    TrackImageLayout( impl, record.myAlloc.myImage, record.myCurrentLayout );
-    const uint64_t id           = impl->myNextResourceId++;
-    impl->myTextures[ id ]      = record;
+    const uint64_t id      = impl->myNextResourceId++;
+    impl->myTextures[ id ] = record;
     Rhi_Texture out;
     out.myId = id;
     return out;
@@ -2321,6 +2351,7 @@ void DeviceUnmapBuffer( Rhi_Device& aDevice, Rhi_Buffer aBuffer ) {
     if ( it == impl->myBuffers.end() || it->second.myMapped == nullptr || it->second.myAlloc.myAllocation == VK_NULL_HANDLE ) {
         return;
     }
+    vmaFlushAllocation( impl->myVk->myDeviceCtx.myAllocator, it->second.myAlloc.myAllocation, 0, VK_WHOLE_SIZE );
     vmaUnmapMemory( impl->myVk->myDeviceCtx.myAllocator, it->second.myAlloc.myAllocation );
     it->second.myMapped = nullptr;
 }
@@ -2476,8 +2507,8 @@ Rhi_Texture TextureAdopt( const Rhi_Device& aDevice, VkImage aImage, VkImageView
     record.myOwned              = false;
     record.myOwnsView           = false;
     TrackImageLayout( impl, aImage, record.myCurrentLayout );
-    const uint64_t id           = impl->myNextResourceId++;
-    impl->myTextures[ id ]      = record;
+    const uint64_t id      = impl->myNextResourceId++;
+    impl->myTextures[ id ] = record;
     MarkNonOwned( impl, id );
     Rhi_Texture texture;
     texture.myId = id;

@@ -121,7 +121,7 @@
       "bindings": [
         {
           "binding": 0,
-          "count": 256,
+          "count": 1024,
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
           "name": "u_Textures",
           "seenIn": [

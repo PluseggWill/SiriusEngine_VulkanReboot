@@ -5,6 +5,7 @@
 #include "../../Rhi/Rhi_Enums.h"
 #include "../../Rhi/Rhi_Handles.h"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
 #include <array>
@@ -37,6 +38,7 @@ struct RecordInput {
     float            myDepthSigma  = 0.04f;
     glm::vec3        myCameraEye{ 0.0f };
     glm::vec3        myCameraForward{ 0.0f, 0.0f, -1.0f };
+    glm::mat4        myInvViewProj{ 1.0f };
     Rhi_ImageLayout* myPingLayout  = nullptr;
     Rhi_ImageLayout* myPongLayout  = nullptr;
     Rhi_ImageLayout* myAoRawLayout = nullptr;  // optional inout when myUseAoRaw

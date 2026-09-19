@@ -94,6 +94,9 @@ function Prefix-Ids {
     foreach ( $mat in $Frag.materials ) {
         $mat.id = "$Prefix$($mat.id)"
         if ( $mat.texture ) { $mat.texture = "$Prefix$($mat.texture)" }
+        foreach ($channel in @('normalTexture','ormTexture','emissiveTexture','occlusionTexture')) {
+            if ($mat.PSObject.Properties[$channel] -and $mat.$channel) { $mat.$channel = "$Prefix$($mat.$channel)" }
+        }
     }
     foreach ( $lm in $Frag.logicalMeshes ) {
         $lm.id = "$Prefix$($lm.id)"
@@ -113,8 +116,30 @@ function Import-Part {
         [string]$IdPrefix
     )
     Ensure-GltfUsesDds -GltfPath $GltfPath
+    & python (Join-Path $PSScriptRoot 'Restore-BistroMaterials.py') --fbx (Join-Path $RepoRoot "Data/Models/bistro/source/Bistro_v5_2/Bistro$PartName.fbx") --target $GltfPath | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw 'FBX material metadata restoration failed' }
+    # FBX2glTF drops the ORCA packed specular maps; restore the referenced companions
+    # from the original archive before MeshImport applies the documented ORM contract.
+    $sourceTextures = Join-Path $RepoRoot 'Data/Models/bistro/source/Bistro_v5_2/Textures'
+    $gltf = Get-Content -Raw -LiteralPath $GltfPath | ConvertFrom-Json
+    foreach ($image in $gltf.images) {
+        if ($image.uri -match '^(.*)_BaseColor\.dds$') {
+            $stem = $Matches[1]
+            foreach ($suffix in @('_Specular.dds','_Emissive.dds')) {
+                $source = Join-Path $sourceTextures ($stem + $suffix)
+                if (Test-Path -LiteralPath $source) {
+                    Copy-Item -LiteralPath $source -Destination (Join-Path (Split-Path $GltfPath) ($stem + $suffix)) -Force
+                }
+            }
+        }
+    }
     $outDir = Join-Path $RepoRoot "Data\Models\bistro\imported\$ImportedSubdir"
-    if ( Test-Path $outDir ) { Remove-Item -Recurse -Force $outDir }
+    $importRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'Data/Models/bistro/imported')) + [IO.Path]::DirectorySeparatorChar
+    $resolvedOutDir = [IO.Path]::GetFullPath($outDir)
+    if (-not $resolvedOutDir.StartsWith($importRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Import output escaped Bistro imported directory: $resolvedOutDir"
+    }
+    if ( Test-Path -LiteralPath $resolvedOutDir ) { Remove-Item -LiteralPath $resolvedOutDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $fragment = Join-Path $env:TEMP "bistro_${ImportedSubdir}_fragment.json"
 
@@ -123,13 +148,15 @@ function Import-Part {
         "--out-dir", $outDir,
         "--tex-max", "$TexMax",
         "--axis-y-up-to-z-up",
+        "--orca-bistro",
         "--scene-out", $fragment
     )
     if ( Test-Path $texconv ) {
         $args += @( "--texconv", $texconv )
     }
     Write-Host "[BISTRO] MeshImport $PartName (DDS) tex-max=$TexMax"
-    & $exe @args
+    # Keep native progress output out of the function's scene-fragment return value.
+    & $exe @args | ForEach-Object { Write-Host $_ }
     if ( $LASTEXITCODE -ne 0 ) { throw "MeshImport failed for $PartName ($LASTEXITCODE)" }
 
     $frag = Get-Content -Raw -Path $fragment | ConvertFrom-Json
@@ -173,11 +200,11 @@ function Write-Scene {
 }
 
 $camerasInterior = @(
-    [ordered]@{ id = "spawn_main"; eye = @(0.0,-8.0,1.7); center = @(0.0,0.0,1.5); up = @(0.0,0.0,1.0); fovDeg = 55.0; viewport = @(0.0,0.0,1.0,1.0) }
+    [ordered]@{ id = "spawn_main"; eye = @(3.0,0.0,1.7); center = @(6.0,5.0,1.5); up = @(0.0,0.0,1.0); fovDeg = 55.0; viewport = @(0.0,0.0,1.0,1.0) }
     [ordered]@{ id = "spawn_bar";  eye = @(3.0,-2.0,1.5); center = @(0.0,2.0,1.2); up = @(0.0,0.0,1.0); fovDeg = 50.0; viewport = @(0.0,0.0,1.0,1.0) }
 )
 $camerasExterior = @(
-    [ordered]@{ id = "spawn_street"; eye = @(0.0,-25.0,3.0); center = @(0.0,0.0,2.0); up = @(0.0,0.0,1.0); fovDeg = 55.0; viewport = @(0.0,0.0,1.0,1.0) }
+    [ordered]@{ id = "spawn_street"; eye = @(-5.0,-12.0,2.0); center = @(8.0,-5.0,2.2); up = @(0.0,0.0,1.0); fovDeg = 55.0; viewport = @(0.0,0.0,1.0,1.0) }
     [ordered]@{ id = "spawn_courtyard"; eye = @(8.0,-12.0,2.5); center = @(0.0,0.0,1.5); up = @(0.0,0.0,1.0); fovDeg = 50.0; viewport = @(0.0,0.0,1.0,1.0) }
 )
 $camerasCombined = $camerasInterior + $camerasExterior

@@ -70,6 +70,7 @@ void UpdateComputeDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffff
     desc.myTaaHistoryReadIndex = 1u - state.myGfx.myTaaHistoryWriteIndex;
     desc.myFrameIndex          = aFrameIndex;
     desc.myMotionVector        = motion;
+    desc.myUseTaaResolved      = aCore.myPostSettings.myTaaEnabled;
     Gfx_PostProcessPass::UpdateComputeDescriptors( rhi, desc, state.myGfx );
     Rhi::DeviceDestroyTexture( rhi, motion );
 }
@@ -331,6 +332,7 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     if ( !post.myBloomEnabled ) {
         return;
     }
+    const Rhi_Texture bloomSource = post.myTaaEnabled ? gfx.myTaaResolved : gfx.mySceneColor;
 
     const VkExtent2D bloomExtent = BloomExtent( aCore.mySwapchainCtx.mySwapChainExtent );
 
@@ -342,11 +344,11 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     gpu.myBlurLayout        = gfx.myBlurLayout;
     gpu.myBlurHorizSet      = gfx.myBlurHorizSets[ aFrameIndex ];
     gpu.myBlurVertSet       = gfx.myBlurVertSets[ aFrameIndex ];
-    gpu.mySceneColor        = gfx.mySceneColor;
+    gpu.mySceneColor        = bloomSource;
     gpu.myBloomPing         = gfx.myBloomPing;
     gpu.myBloomPong         = gfx.myBloomPong;
 
-    Rhi_ImageLayout sceneLayout = TextureLayout( aCore, gfx.mySceneColor );
+    Rhi_ImageLayout sceneLayout = TextureLayout( aCore, bloomSource );
     Rhi_ImageLayout pingLayout  = TextureLayout( aCore, gfx.myBloomPing );
     Rhi_ImageLayout pongLayout  = TextureLayout( aCore, gfx.myBloomPong );
 
@@ -354,13 +356,14 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     input.myWidth       = bloomExtent.width;
     input.myHeight      = bloomExtent.height;
     input.myThreshold   = post.myBloomThreshold;
+    input.mySoftKnee    = post.myBloomSoftKnee;
     input.mySceneLayout = &sceneLayout;
     input.myPingLayout  = &pingLayout;
     input.myPongLayout  = &pongLayout;
 
     Gfx_PostProcessPass::RecordBloom( aCmd, gpu, input );
 
-    NoteTextureLayout( aCore, gfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, bloomSource, sceneLayout );
     NoteTextureLayout( aCore, gfx.myBloomPing, pingLayout );
     NoteTextureLayout( aCore, gfx.myBloomPong, pongLayout );
 }
@@ -378,11 +381,9 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
         gfx.myTaaHistoryReady = false;
     }
 
-    const uint32_t writeIndex = gfx.myTaaHistoryWriteIndex;
-    const uint32_t readIndex  = 1u - writeIndex;
-    UpdateComputeDescriptors( aCore, aFrameIndex );
-
-    const VkExtent2D extent = aCore.mySwapchainCtx.mySwapChainExtent;
+    const uint32_t   writeIndex = gfx.myTaaHistoryWriteIndex;
+    const uint32_t   readIndex  = 1u - writeIndex;
+    const VkExtent2D extent     = aCore.mySwapchainCtx.mySwapChainExtent;
 
     Gfx_PostProcessPass::TaaGpu gpu{};
     gpu.myPipeline     = gfx.myTaaPipeline;
@@ -408,10 +409,12 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
     // Unjittered motion for TAA static path: GBuffer MV = camera/object motion + (J_curr - J_prev).
     input.myPush.jitterDeltaPxX = aCore.myTemporalState.myJitterPixel.x - aCore.myTemporalState.myPrevJitterPixel.x;
     input.myPush.jitterDeltaPxY = aCore.myTemporalState.myJitterPixel.y - aCore.myTemporalState.myPrevJitterPixel.y;
-    input.mySceneLayout        = &sceneLayout;
-    input.myResolvedLayout     = &resolvedLayout;
-    input.myHistoryReadLayout  = &histReadLayout;
-    input.myHistoryWriteLayout = &histWriteLayout;
+    input.myPush.jitterPxX      = aCore.myTemporalState.myJitterPixel.x;
+    input.myPush.jitterPxY      = aCore.myTemporalState.myJitterPixel.y;
+    input.mySceneLayout         = &sceneLayout;
+    input.myResolvedLayout      = &resolvedLayout;
+    input.myHistoryReadLayout   = &histReadLayout;
+    input.myHistoryWriteLayout  = &histWriteLayout;
 
     Gfx_PostProcessPass::RecordTaa( aCmd, gpu, input );
 
@@ -484,6 +487,8 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
         return;
     }
 
+    // Update once before recording; TAA advances its history index during RecordTaaResolve.
+    UpdateComputeDescriptors( aCore, aFrameIndex );
     RecordTaaResolve( aCore, frameCmd.Get(), aFrameIndex );
     RecordBloom( aCore, frameCmd.Get(), aFrameIndex );
 

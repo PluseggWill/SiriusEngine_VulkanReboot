@@ -10,8 +10,9 @@ struct ShadowAoPackPushConstants {
     alignas( 16 ) glm::vec4 params;
     alignas( 16 ) glm::vec4 cameraEye;
     alignas( 16 ) glm::vec4 cameraForward;
+    alignas( 16 ) glm::mat4 invViewProj;
 };
-static_assert( sizeof( ShadowAoPackPushConstants ) == 48, "ShadowAoPackPushConstants must match ShadowAoPack.comp" );
+static_assert( sizeof( ShadowAoPackPushConstants ) == 112, "ShadowAoPackPushConstants must match ShadowAoPack.comp" );
 
 struct ShadowAoBlurPushConstants {
     uint32_t axisX;
@@ -427,6 +428,7 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, RecordInput& aInpu
     packPush.params.x      = aInput.myUseAoRaw ? 1.0f : 0.0f;
     packPush.cameraEye     = glm::vec4( aInput.myCameraEye, 0.0f );
     packPush.cameraForward = glm::vec4( aInput.myCameraForward, 0.0f );
+    packPush.invViewProj   = aInput.myInvViewProj;
     Rhi::CommandListPushConstants( aCmd, aGpu.myPackLayout, Rhi_ShaderStage::Compute, 0, sizeof( packPush ), &packPush );
     if ( aInput.myDebugLabels ) {
         Rhi::CommandListBeginDebugLabel( aCmd, "Pass=ShadowAoPack" );

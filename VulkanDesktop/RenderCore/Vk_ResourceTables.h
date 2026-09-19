@@ -56,7 +56,7 @@ private:
     Vk_MeshResource*     LoadMesh( const Util_EngineConfig& aConfig, const std::string& aPath, uint32_t aMeshId, const Vk_ResourceContext& aContext,
                                    Vk_DeletionQueue& aSceneDeletionQueue );
     Vk_TextureResource*  LoadTexture( const Util_EngineConfig& aConfig, const std::string& aPath, uint32_t aTextureId, const Vk_ResourceContext& aContext,
-                                      Vk_DeletionQueue& aSceneDeletionQueue, uint32_t& aMipLevels );
+                                      Vk_DeletionQueue& aSceneDeletionQueue, uint32_t& aMipLevels, int aSrgb );
     Vk_MaterialResource* CreateMaterialEntry( uint32_t aMaterialId, uint32_t aTextureId, VkPipeline aPipeline, VkPipelineLayout aLayout,
                                               const Gfx_MaterialManifestEntry& aSurface );
 

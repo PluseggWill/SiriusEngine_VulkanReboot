@@ -30,9 +30,12 @@ Done → Archived-Plan stub; no `[x]` here.
 | — | **S21** | Render lab + RHI WSI *(parallel)* | — | Measurement / WSI |
 | — | **P-Sim** | Physics / anim / AI *(parallel)* | **G2** ✓ | Slice interactivity |
 
-**Default dogfood (local):** `Data/Scenes/bistro.json` (`Config/engine.json`; requires local ORCA via `setup.ps1 -BistroSourceZip …` or Fetch+Generate). Optional: `Config/engine.bistro.json`, `sponza_imported.json`. **CI / Verify-Smoke:** `sponza.json` + `stress.json` (**unchanged** — Bistro not vendored).
+**Portable default:** `Data/Scenes/sponza.json` (`Config/engine.json`). **Optional Bistro:** `Config/engine.bistro.json` requires local ORCA via `setup.ps1 -BistroSourceZip …` or Fetch+Generate; `sponza_imported.json` remains available. **CI / Verify-Smoke:** `sponza.json` + `stress.json` (**unchanged** — Bistro not vendored).
 
-**WIP quality epic:** [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) — MASK foliage, TAA harden, **S13 CSM early**, SSR gates, DDGI Bistro fit.
+**WIP quality epic:** [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) — world-space DDGI
+radiance/visibility verified ([report](DdgiRefactor-2026-09-19.md)); original analytic-light import,
+faster dynamic GI updates, relocation and wider hardware coverage remain.
+Material/temporal/submission acceptance history is indexed in [`Archived-Plan.md`](Archived-Plan.md).
 
 ---
 

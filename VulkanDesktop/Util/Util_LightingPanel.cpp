@@ -260,11 +260,21 @@ void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingS
     LogLightingSettingsIfChanged( aLightingSettings );
 }
 
-void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds ) {
+void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, const Gfx_RenderCamera& aCamera, bool& aShowVolumeBounds ) {
     ImGui::Checkbox( "DDGI enabled", &aLightingSettings.myDdgiEnabled );
+    ImGui::Checkbox( "Auto-fit DDGI near camera", &aLightingSettings.myDdgiAutoFitVolume );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Fit a stationary region on enable / scene load, with probe spacing <= 1.5 m.\nUse Refit after moving to another part of a large scene; disable "
+                           "auto-fit for manual bounds." );
+    }
+    if ( ImGui::Button( "Refit DDGI near camera" ) ) {
+        aLightingSettings.myDdgiRefitRequested = true;
+    }
+
+    ImGui::TextWrapped( "Traces sun, emissive surfaces and sky. Inside the volume, traced diffuse GI replaces diffuse IBL." );
     ImGui::SliderFloat( "DDGI intensity", &aLightingSettings.myDdgiIntensity, 0.0f, 2.0f );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Indirect scale (default 0.35). Volume auto-fits opaque scene AABB on scene load / --ddgi toggle." );
+        ImGui::SetTooltip( "Physical GI scale: default 1.0. Zero restores diffuse IBL for comparison.\nDDGI does not create lights for non-emissive lamp meshes." );
     }
     ImGui::SliderFloat( "DDGI history blend", &aLightingSettings.myDdgiHistoryBlend, 0.0f, 0.99f );
     ImGui::Checkbox( "DDGI staggered update", &aLightingSettings.myDdgiStaggeredUpdate );
@@ -275,17 +285,36 @@ void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettin
     int probeX = static_cast< int >( aLightingSettings.myDdgiProbeCountX );
     int probeY = static_cast< int >( aLightingSettings.myDdgiProbeCountY );
     int probeZ = static_cast< int >( aLightingSettings.myDdgiProbeCountZ );
-    if ( ImGui::SliderInt( "DDGI probes X", &probeX, 2, 24 ) ) {
+    if ( ImGui::SliderInt( "DDGI probes X", &probeX, 2, 16 ) ) {
         aLightingSettings.myDdgiProbeCountX = static_cast< uint32_t >( probeX );
     }
     if ( ImGui::SliderInt( "DDGI probes Y", &probeY, 2, 16 ) ) {
         aLightingSettings.myDdgiProbeCountY = static_cast< uint32_t >( probeY );
     }
-    if ( ImGui::SliderInt( "DDGI probes Z", &probeZ, 2, 24 ) ) {
+    if ( ImGui::SliderInt( "DDGI probes Z", &probeZ, 2, 32 ) ) {
         aLightingSettings.myDdgiProbeCountZ = static_cast< uint32_t >( probeZ );
     }
     ImGui::DragFloat3( "DDGI volume center", &aLightingSettings.myDdgiVolumeCenter.x, 0.1f );
     ImGui::DragFloat3( "DDGI volume extents", &aLightingSettings.myDdgiVolumeExtents.x, 0.1f, 0.5f, 200.0f );
+
+    const glm::vec3 intervals = glm::max( glm::vec3( probeX, probeY, probeZ ) - 1.0f, glm::vec3( 1 ) );
+    const glm::vec3 spacing   = aLightingSettings.myDdgiVolumeExtents * 2.0f / intervals;
+    ImGui::Text( "Probe spacing: %.2f / %.2f / %.2f m", spacing.x, spacing.y, spacing.z );
+    if ( std::max( spacing.x, std::max( spacing.y, spacing.z ) ) > 2.0f ) {
+        ImGui::TextWrapped( "Sparse volume: reduce extents or add probes to resolve indoor walls and small emitters." );
+    }
+    const glm::vec3 cameraOffset = glm::abs( aCamera.myEye - aLightingSettings.myDdgiVolumeCenter );
+    if ( glm::any( glm::greaterThan( cameraOffset, aLightingSettings.myDdgiVolumeExtents ) ) ) {
+        ImGui::TextWrapped( "Camera is outside the GI volume. Refit here to inspect local GI." );
+    }
+    const uint32_t totalProbes = aLightingSettings.myDdgiProbeCountX * aLightingSettings.myDdgiProbeCountY * aLightingSettings.myDdgiProbeCountZ;
+    const uint32_t budget      = aLightingSettings.myDdgiStaggeredUpdate ? std::max( 1u, aLightingSettings.myDdgiUpdateBudget ) : std::max( 1u, totalProbes );
+    ImGui::Text( "One probe sweep: %u frames (history needs further sweeps)", ( totalProbes + budget - 1u ) / budget );
+
+    bool giOnly = aLightingSettings.myDdgiDebugOverlay > 0.999f;
+    if ( ImGui::Checkbox( "Show GI only", &giOnly ) ) {
+        aLightingSettings.myDdgiDebugOverlay = giOnly ? 1.0f : 0.0f;
+    }
     ImGui::SliderFloat( "DDGI debug overlay", &aLightingSettings.myDdgiDebugOverlay, 0.0f, 1.0f );
 
     ImGui::Separator();
@@ -351,7 +380,7 @@ void UtilLightingPanel::BuildContactSoftContents( Gfx_AoSettings& aAoSettings ) 
 
 void UtilLightingPanel::DrawViewportSunGizmo( const Gpu_EnvironmentData& anEnvironment, const Gfx_LightingSettings& aLightingSettings, const Gfx_RenderCamera& aCamera,
                                               bool aShowSunGizmo, bool aShowDdgiVolumeBounds ) {
-    if ( !aShowSunGizmo ) {
+    if ( !aShowSunGizmo && !aShowDdgiVolumeBounds ) {
         return;
     }
 
@@ -365,6 +394,10 @@ void UtilLightingPanel::DrawViewportSunGizmo( const Gpu_EnvironmentData& anEnvir
 
     if ( aShowDdgiVolumeBounds && aLightingSettings.myDdgiEnabled ) {
         DrawDdgiVolumeBounds( draw, vpPos, vpSize, aCamera, aLightingSettings );
+    }
+
+    if ( !aShowSunGizmo ) {
+        return;
     }
 
     // World-space ray from fly look target along sun direction (visible in scene).

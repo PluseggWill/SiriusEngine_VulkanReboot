@@ -62,6 +62,7 @@ void ClearNativeMirrors( Vk_GBufferState& aState ) {
     aState.myNormalRoughness         = {};
     aState.myWorldPosition           = {};
     aState.myMotionVector            = {};
+    aState.myEmissionOcclusion       = {};
     aState.myDepth                   = {};
     aState.myRenderPass              = VK_NULL_HANDLE;
     aState.myFramebuffer             = VK_NULL_HANDLE;
@@ -81,6 +82,7 @@ void SyncNativeMirrors( Vk_Renderer& aCore ) {
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myNormalRoughness, state.myNormalRoughness );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myWorldPosition, state.myWorldPosition );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myMotionVector, state.myMotionVector );
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myEmissionOcclusion, state.myEmissionOcclusion );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myDepth, state.myDepth );
     state.myRenderPass              = RhiVulkan::RenderPassGetVk( aCore.myGfxRhiDevice, state.myGfx.myRenderPass );
     state.myFramebuffer             = RhiVulkan::FramebufferGetVk( aCore.myGfxRhiDevice, state.myGfx.myFramebuffer );

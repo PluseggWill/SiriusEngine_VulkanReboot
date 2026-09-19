@@ -69,7 +69,8 @@ void Vk_GpuCull::CreateFrameBuffers( Vk_Renderer& aCore ) {
 
         aCore.CreateBuffer( indirectBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU,
                             frame.myGpuCullIndirectBuffer, true );
-        aCore.CreateBuffer( sizeof( uint32_t ), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, frame.myGpuCullVisibleCountBuffer, true );
+        aCore.CreateBuffer( sizeof( uint32_t ), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU,
+                            frame.myGpuCullVisibleCountBuffer, true );
 
         void* indirectMapped = nullptr;
         vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, frame.myGpuCullIndirectBuffer.myAllocation, &indirectMapped );

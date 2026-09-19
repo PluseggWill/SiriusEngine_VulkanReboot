@@ -17,12 +17,6 @@ struct Vk_ShadowMapState {
 
     Gfx_LightingMath::Gfx_CsmSetup myCsmSetup{};
     uint32_t                       myMapSizeActual = Gfx_ShadowMapPass::kMapSizePreferred;
-
-    // Tracked for explicit barriers (render pass initialLayout is ATTACHMENT_OPTIMAL).
-    VkImageLayout myDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    glm::mat4 myLightViewProj{ 1.0f };
-    float     myDepthBiasConstant = 0.0f;
-    float     myDepthBiasSlope    = 0.0f;
 };
 
 namespace Vk_ShadowMapPass {

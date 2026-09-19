@@ -24,10 +24,10 @@ struct Gpu_LightingSettings {
     float     myIblIntensity                = 1.35f;
     bool      mySpecularOcclusionEnabled    = true;
     bool      mySsrEnabled                  = false;
-    float     mySsrMaxRoughness             = 0.28f;  // Bistro: tighter cutoff for matte walls/ground
+    float     mySsrMaxRoughness             = 0.6f;  // ORM texture determines reflective surfaces
     float     mySsrMaxDistance              = 40.0f;
     float     mySsrThickness                = 0.04f;  // tighter Hi-Z hit slab
-    uint32_t  mySsrMaxSteps                 = 32u;
+    uint32_t  mySsrMaxSteps                 = 96u;
     float     mySsrHistoryDepthReject       = 0.12f;   // stricter temporal reprojection
     float     mySsrEdgeFadeMargin           = 0.045f;  // UV margin — fade near screen borders
     float     mySsrRoughnessFadeStart       = 0.5f;    // smoothstep begins at maxRoughness * this
@@ -41,8 +41,10 @@ struct Gpu_LightingSettings {
     glm::vec3 myLocalProbeExtents{ 12.0f, 6.0f, 12.0f };
     float     myLocalProbePad1      = 0.0f;
     bool      myDdgiEnabled         = false;
+    bool      myDdgiAutoFitVolume   = true;
+    bool      myDdgiRefitRequested  = false;  // session-only UI action; consumed by DDGI orchestration
     bool      myDdgiStaggeredUpdate = true;
-    float     myDdgiIntensity       = 0.35f;  // indirect scale; probes bake ambient-tinted irradiance (additive to IBL)
+    float     myDdgiIntensity       = 1.0f;  // physical diffuse GI scale; traced sky replaces diffuse IBL
     float     myDdgiDebugOverlay    = 0.0f;
     float     myDdgiHistoryBlend    = 0.9f;
     uint32_t  myDdgiProbeCountX     = 12u;
@@ -54,8 +56,7 @@ struct Gpu_LightingSettings {
     glm::vec3 myDdgiVolumeExtents{ 20.0f, 20.0f, 8.0f };
     float     myDdgiVolumePad1 = 0.0f;
     // Dogfood default: 2 cascades (map size = Gfx_ShadowMapPass::kMapSizePreferred, 1024²).
-    // 4×2048 remains available via ImGui but is not viable on Bistro with the CPU per-draw path.
-    // CONTRACT: changing count after Init requires shadow resource recreate (not wired yet).
+    // The array allocates four layers so 1–4 cascades can be selected live.
     uint32_t myCascadeCount       = 2u;
     float    myCascadeSplitLambda = 0.65f;
     float    myCascadeDebugTint   = 0.0f;  // 0=off; >0 tints by cascade index in deferred debug

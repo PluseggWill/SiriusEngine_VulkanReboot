@@ -17,6 +17,8 @@ struct Util_FrameStats {
     float    myPresentWaitMs    = 0.f;  // vkQueuePresentKHR wall time (last committed frame).
     bool     myVsyncFifo        = false;
     uint32_t myDrawCalls        = 0;
+    uint32_t myShadowDrawCalls  = 0;
+    float    myShadowRecordMs   = 0.f;  // CPU command recording, not GPU execution.
     uint32_t myPipelineBinds    = 0;
     uint32_t myMaterialSetBinds = 0;
 

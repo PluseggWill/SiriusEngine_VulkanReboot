@@ -18,7 +18,7 @@ layout(push_constant) uniform Push {
     float varianceGamma;   // AABB = mu +/- gamma * sigma
     float sharpen;         // unsharp amount on resolve
     vec2  jitterDeltaPx;   // curr - prev Halton jitter (pixels)
-    vec2  _pad;
+    vec2  jitterPx;        // actual current raster displacement; history is unjittered
 } pc;
 
 const float kJitterDeadzonePx = 2.0;
@@ -122,7 +122,9 @@ void NeighborhoodCurrentAndClip(ivec2 pix, ivec2 size, float motionPx, out vec3 
         for (int dx = -1; dx <= 1; ++dx) {
             ivec2 p = clamp(pix + ivec2(dx, dy), ivec2(0), size - ivec2(1));
             vec3 hdr = texelFetch(sceneHdr, p, 0).rgb;
-            float karisW = 1.0 / (1.0 + max(max(hdr.r, hdr.g), hdr.b));
+            vec2 sampleOffset = vec2(dx, dy) - pc.jitterPx;
+            float karisW = exp(-2.0 * dot(sampleOffset, sampleOffset)) /
+                (1.0 + max(max(hdr.r, hdr.g), hdr.b));
             currSum += hdr * karisW;
             currWSum += karisW;
 
@@ -156,18 +158,19 @@ void main() {
 
     const vec2 texSize = vec2(size);
     const vec2 uv = (vec2(pix) + 0.5) / texSize;
-    const vec3 currHdr = texelFetch(sceneHdr, pix, 0).rgb;
+    const vec3 currHdr = textureLod(sceneHdr, uv + pc.jitterPx / texSize, 0.0).rgb;
 
     vec3 outHdr = currHdr;
     float motionPx = 0.0;
     if (pc.historyValid > 0.5) {
         const vec2 mv = SampleMotionDilated(pix, size);
-        // Reprojection keeps jittered MV (matches GBuffer prev/curr clip). Classify with unjittered.
+        // History is resolved onto a fixed pixel grid. Remove raster jitter from
+        // motion for both reprojection and motion classification.
         const vec2 mvPx = mv * texSize;
         motionPx = length(mvPx - pc.jitterDeltaPx);
         // Catmull-Rom needs ±2 texels; reject near-border reprojections instead of sampling off-edge.
         const vec2 histMargin = 2.0 / texSize;
-        const vec2 prevUv = uv - mv;
+        const vec2 prevUv = uv - mv + pc.jitterDeltaPx / texSize;
 
         if (prevUv.x >= histMargin.x && prevUv.x <= 1.0 - histMargin.x &&
             prevUv.y >= histMargin.y && prevUv.y <= 1.0 - histMargin.y) {

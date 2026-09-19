@@ -1,4 +1,5 @@
 #include "Util_EngineConfig.h"
+#include <cmath>
 
 #include "../Gfx/Gfx_RenderPreset.h"
 #include "Util_EngineConfigInternal.h"
@@ -36,6 +37,46 @@ Util_EngineConfig::CliOverrides Util_EngineConfig::ParseCliOverrides( int aArgc,
     CliOverrides overrides;
     for ( int i = 1; i < aArgc; ++i ) {
         const std::string arg = aArgv[ i ];
+        if ( arg == "--tuning-file" ) {
+            if ( i + 1 >= aArgc )
+                throw std::runtime_error( "Missing path for --tuning-file" );
+            myTuningPath = aArgv[ ++i ];
+            continue;
+        }
+        if ( arg == "--lock-camera" ) {
+            myLockCamera = true;
+            continue;
+        }
+        if ( arg == "--camera-pan-per-frame" ) {
+            if ( i + 1 >= aArgc )
+                throw std::runtime_error( "Missing value for --camera-pan-per-frame" );
+            const std::string value    = aArgv[ ++i ];
+            size_t            consumed = 0;
+            myCameraPanPerFrame        = std::stof( value, &consumed );
+            if ( consumed != value.size() || !std::isfinite( myCameraPanPerFrame ) || std::abs( myCameraPanPerFrame ) > 0.1f )
+                throw std::runtime_error( "--camera-pan-per-frame must be finite and within [-0.1,0.1] meters" );
+            continue;
+        }
+        if ( arg == "--capture" ) {
+            if ( i + 1 >= aArgc || std::string( aArgv[ i + 1 ] ).empty() ) {
+                throw std::runtime_error( "Missing PNG path for --capture" );
+            }
+            myCapturePath = aArgv[ ++i ];
+            continue;
+        }
+        if ( arg == "--capture-frame" ) {
+            if ( i + 1 >= aArgc ) {
+                throw std::runtime_error( "Missing value for --capture-frame" );
+            }
+            const std::string value    = aArgv[ ++i ];
+            size_t            consumed = 0;
+            const int         frame    = std::stoi( value, &consumed );
+            if ( frame <= 0 || consumed != value.size() ) {
+                throw std::runtime_error( "--capture-frame must be a positive integer" );
+            }
+            myCaptureFrame = static_cast< uint32_t >( frame );
+            continue;
+        }
         if ( arg == "--asset-root" || arg == "--assetroot" ) {
             if ( i + 1 >= aArgc ) {
                 throw std::runtime_error( "Missing value for --asset-root" );
@@ -295,7 +336,7 @@ void PrintUsage( const char* aProgramName ) {
     std::cerr << "Usage: " << name << " [options]\n"
               << "  --config <file>        JSON config (default Config/engine.json under repo root)\n"
               << "  --asset-root <dir>     Repository / content root (contains Data/, VulkanDesktop/)\n"
-              << "  --scene <path>         Scene JSON (repo-relative; default Data/Scenes/bistro.json)\n"
+              << "  --scene <path>         Scene JSON (repo-relative; default Data/Scenes/sponza.json)\n"
               << "  --width <n>            Window width (overrides config)\n"
               << "  --height <n>           Window height (overrides config)\n"
               << "  --vsync / --no-vsync   Swapchain present mode preference\n"
@@ -309,11 +350,16 @@ void PrintUsage( const char* aProgramName ) {
               << "  --smoke-frames <n>     Exit after n rendered frames (dev smoke / CI)\n"
               << "  --smoke-seconds <s>    Exit after s seconds in main loop (post scene load; task smoke)\n"
               << "  --perf-log <path>      Append per-frame JSONL metrics (schemaVersion 1)\n"
+              << "  --capture <path.png>   Save a GPU readback PNG without UI (relative to asset root)\n"
+              << "  --camera-pan-per-frame <m> Deterministic X translation for temporal verification\n"
+              << "  --capture-frame <n>    One-based frame to capture (default 60); capture stalls GPU\n"
+              << "  --tuning-file <json>   Isolated tuning profile (default Config/user-tuning.json)\n"
               << "  --shader-permutation <name>   Active entry in PermutationRegistry.json (e.g. lit, lit_alpha_clip)\n"
               << "  --render-preset <name>        Render preset (HybridDeferred, ForwardLit, ForwardLitAlphaClip); overridden by --shader-permutation\n"
               << "  --shadows / --no-shadows      Enable or disable directional shadow map (overrides config)\n"
               << "  --ibl / --no-ibl              Enable or disable split-sum IBL (overrides config)\n"
               << "  --ibl-intensity <f>           IBL intensity multiplier (overrides config)\n"
+              << "  --lock-camera                Ignore live fly-camera input during automated rendering\n"
               << "  --ddgi / --no-ddgi            Enable or disable DDGI probe contribution\n"
               << "  --environment <path>          IBL cubemap manifest directory (repo-relative)\n"
               << "  --descriptor-layout-mismatch-test   Dev: vkUpdateDescriptorSets type mismatch probe (needs --validation)\n"

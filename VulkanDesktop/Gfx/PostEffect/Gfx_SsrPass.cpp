@@ -29,7 +29,7 @@ bool CreatePipeline( Rhi_Device& aDevice, const PipelineInitDesc& aDesc, PassSta
         return false;
     }
 
-    const std::array< Rhi::DescriptorSetLayoutBinding, 7 > bindings = { {
+    const std::array< Rhi::DescriptorSetLayoutBinding, 8 > bindings = { {
         { 0, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
         { 1, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
         { 2, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
@@ -37,6 +37,7 @@ bool CreatePipeline( Rhi_Device& aDevice, const PipelineInitDesc& aDesc, PassSta
         { 4, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
         { 5, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
         { 6, Rhi_DescriptorType::StorageImage, 1, Rhi_ShaderStage::Compute },
+        { 7, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
     } };
     Rhi::DescriptorSetLayoutDesc                           setLayoutDesc{};
     setLayoutDesc.myBindings     = bindings.data();
@@ -150,6 +151,8 @@ namespace {
         Rhi::DeviceDestroyTexture( aDevice, aState.mySsrOutput );
         Rhi::DeviceDestroyTexture( aDevice, aState.myHistory0 );
         Rhi::DeviceDestroyTexture( aDevice, aState.myHistory1 );
+        Rhi::DeviceDestroyTexture( aDevice, aState.myHistoryWorld0 );
+        Rhi::DeviceDestroyTexture( aDevice, aState.myHistoryWorld1 );
         aState.myWidth          = 0;
         aState.myHeight         = 0;
         aState.myImagesReady    = false;
@@ -186,13 +189,17 @@ bool CreateOrRecreateImages( Rhi_Device& aDevice, const ImageInitDesc& aDesc, Pa
     aState.myHistory0 = Rhi::DeviceCreateTexture( aDevice, histDesc );
     aState.myHistory1 = Rhi::DeviceCreateTexture( aDevice, histDesc );
 
-    if ( !aState.mySsrOutput || !aState.myHistory0 || !aState.myHistory1 ) {
+    aState.myHistoryWorld0 = Rhi::DeviceCreateTexture( aDevice, histDesc );
+    aState.myHistoryWorld1 = Rhi::DeviceCreateTexture( aDevice, histDesc );
+    if ( !aState.mySsrOutput || !aState.myHistory0 || !aState.myHistory1 || !aState.myHistoryWorld0 || !aState.myHistoryWorld1 ) {
         DestroySsrImagesOnly( aDevice, aState );
         return false;
     }
 
     Rhi::DeviceTransitionTextureLayout( aDevice, aState.myHistory0, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly );
     Rhi::DeviceTransitionTextureLayout( aDevice, aState.myHistory1, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly );
+    Rhi::DeviceTransitionTextureLayout( aDevice, aState.myHistoryWorld0, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly );
+    Rhi::DeviceTransitionTextureLayout( aDevice, aState.myHistoryWorld1, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly );
     aState.myHistoryLayouts[ 0 ] = Rhi_ImageLayout::ShaderReadOnly;
     aState.myHistoryLayouts[ 1 ] = Rhi_ImageLayout::ShaderReadOnly;
     aState.myWidth               = aDesc.myWidth;
@@ -221,7 +228,7 @@ void UpdateDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& aDesc, 
         return;
     }
     for ( uint32_t i = begin; i < end && i < frames; ++i ) {
-        const std::array< Rhi::DescriptorImageWrite, 7 > writes = { {
+        const std::array< Rhi::DescriptorImageWrite, 8 > writes = { {
             { aState.mySets[ i ], 0, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myGBufferDepth, Rhi_ImageLayout::DepthStencilReadOnly },
             { aState.mySets[ i ], 1, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myGBufferNormal, Rhi_ImageLayout::ShaderReadOnly },
             { aState.mySets[ i ], 2, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myGBufferWorldPos, Rhi_ImageLayout::ShaderReadOnly },
@@ -229,6 +236,7 @@ void UpdateDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& aDesc, 
             { aState.mySets[ i ], 4, Rhi_DescriptorType::CombinedImageSampler, aDesc.myHiZSampler, aDesc.myHiZ, Rhi_ImageLayout::ShaderReadOnly },
             { aState.mySets[ i ], 5, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myGBufferAlbedo, Rhi_ImageLayout::ShaderReadOnly },
             { aState.mySets[ i ], 6, Rhi_DescriptorType::StorageImage, {}, aState.mySsrOutput, Rhi_ImageLayout::General },
+            { aState.mySets[ i ], 7, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myHistoryWorldRead, Rhi_ImageLayout::ShaderReadOnly },
         } };
         Rhi::DeviceUpdateDescriptorImages( aDevice, writes.data(), static_cast< uint32_t >( writes.size() ) );
     }
@@ -273,13 +281,14 @@ void RecordHistoryUpdate( Rhi_CommandList& aCmd, const GpuResources& aGpu, Histo
         return;
     }
 
-    BarrierColor( aCmd, aGpu.mySceneColor, Rhi_ImageLayout::ShaderReadOnly, Rhi_ImageLayout::TransferSrc, Rhi_Access::ShaderRead, Rhi_Access::TransferRead,
-                  Rhi_PipelineStage::FragmentShader, Rhi_PipelineStage::Transfer );
+    const Rhi_PipelineStage shaderStages = Rhi_PipelineStage::FragmentShader | Rhi_PipelineStage::ComputeShader;
+    BarrierColor( aCmd, aGpu.mySceneColor, Rhi_ImageLayout::ShaderReadOnly, Rhi_ImageLayout::TransferSrc, Rhi_Access::ShaderRead | Rhi_Access::ColorAttachmentRW,
+                  Rhi_Access::TransferRead, shaderStages | Rhi_PipelineStage::ColorAttachment, Rhi_PipelineStage::Transfer );
     *aInput.mySceneLayout = Rhi_ImageLayout::TransferSrc;
 
     const Rhi_ImageLayout   histOld   = *aInput.myHistoryLayout;
     const Rhi_Access        histSrc   = histOld == Rhi_ImageLayout::Undefined ? Rhi_Access::None : Rhi_Access::ShaderRead;
-    const Rhi_PipelineStage histStage = histOld == Rhi_ImageLayout::Undefined ? Rhi_PipelineStage::TopOfPipe : Rhi_PipelineStage::FragmentShader;
+    const Rhi_PipelineStage histStage = histOld == Rhi_ImageLayout::Undefined ? Rhi_PipelineStage::TopOfPipe : shaderStages;
     BarrierColor( aCmd, aGpu.myHistoryWrite, histOld, Rhi_ImageLayout::TransferDst, histSrc, Rhi_Access::TransferWrite, histStage, Rhi_PipelineStage::Transfer );
     *aInput.myHistoryLayout = Rhi_ImageLayout::TransferDst;
 
@@ -293,9 +302,9 @@ void RecordHistoryUpdate( Rhi_CommandList& aCmd, const GpuResources& aGpu, Histo
     Rhi::CommandListCopyImage( aCmd, copy );
 
     BarrierColor( aCmd, aGpu.mySceneColor, Rhi_ImageLayout::TransferSrc, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::TransferRead, Rhi_Access::ShaderRead,
-                  Rhi_PipelineStage::Transfer, Rhi_PipelineStage::FragmentShader );
+                  Rhi_PipelineStage::Transfer, shaderStages );
     BarrierColor( aCmd, aGpu.myHistoryWrite, Rhi_ImageLayout::TransferDst, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::TransferWrite, Rhi_Access::ShaderRead,
-                  Rhi_PipelineStage::Transfer, Rhi_PipelineStage::FragmentShader );
+                  Rhi_PipelineStage::Transfer, shaderStages );
     *aInput.mySceneLayout   = Rhi_ImageLayout::ShaderReadOnly;
     *aInput.myHistoryLayout = Rhi_ImageLayout::ShaderReadOnly;
 }

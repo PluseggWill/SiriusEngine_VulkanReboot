@@ -85,10 +85,11 @@ void Vk_GfxPipelineCache::CreateGfxPipeline( Vk_Renderer& aCore ) {
     scissor.offset = { 0, 0 };
     scissor.extent = aCore.mySwapchainCtx.mySwapChainExtent;
 
-    VkPipelineRasterizationStateCreateInfo rasterizer           = VkInit::Pipeline_RasterizationCreateInfo( FILL_MODE_LINE ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL );
-    VkPipelineMultisampleStateCreateInfo   multisampling        = VkInit::Pipeline_MultisampleCreateInfo( aCore.mySwapchainCtx.myMSAASamples );
-    VkPipelineDepthStencilStateCreateInfo  depthStencilInfo     = VkInit::Pipeline_DepthStencilCreateInfo();
-    VkPipelineColorBlendAttachmentState    colorBlendAttachment = VkInit::Pipeline_ColorBlendAttachment( VK_FALSE );
+    VkPipelineRasterizationStateCreateInfo rasterizer =
+        VkInit::Pipeline_RasterizationCreateInfo( FILL_MODE_LINE ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE );
+    VkPipelineMultisampleStateCreateInfo  multisampling        = VkInit::Pipeline_MultisampleCreateInfo( aCore.mySwapchainCtx.myMSAASamples );
+    VkPipelineDepthStencilStateCreateInfo depthStencilInfo     = VkInit::Pipeline_DepthStencilCreateInfo();
+    VkPipelineColorBlendAttachmentState   colorBlendAttachment = VkInit::Pipeline_ColorBlendAttachment( VK_FALSE );
 
     const std::array< VkDescriptorSetLayout, 3 > setLayouts               = { aCore.mySceneGpuCtx.myGlobalSetLayout, aCore.mySceneGpuCtx.myMaterialSetLayout,
                                                                               aCore.mySceneGpuCtx.myObjectSetLayout };
@@ -162,9 +163,10 @@ void Vk_GfxPipelineCache::CreateBindlessGfxPipelines( Vk_Renderer& aCore ) {
     scissor.offset = { 0, 0 };
     scissor.extent = aCore.mySwapchainCtx.mySwapChainExtent;
 
-    VkPipelineRasterizationStateCreateInfo rasterizer       = VkInit::Pipeline_RasterizationCreateInfo( FILL_MODE_LINE ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL );
-    VkPipelineMultisampleStateCreateInfo   multisampling    = VkInit::Pipeline_MultisampleCreateInfo( aCore.mySwapchainCtx.myMSAASamples );
-    VkPipelineDepthStencilStateCreateInfo  depthStencilInfo = VkInit::Pipeline_DepthStencilCreateInfo();
+    VkPipelineRasterizationStateCreateInfo rasterizer =
+        VkInit::Pipeline_RasterizationCreateInfo( FILL_MODE_LINE ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE );
+    VkPipelineMultisampleStateCreateInfo  multisampling    = VkInit::Pipeline_MultisampleCreateInfo( aCore.mySwapchainCtx.myMSAASamples );
+    VkPipelineDepthStencilStateCreateInfo depthStencilInfo = VkInit::Pipeline_DepthStencilCreateInfo();
 
     VkPipelineShaderStageCreateInfo vertStage = VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule, "main" );
     VkPipelineShaderStageCreateInfo fragStage = VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule, "main" );
@@ -248,9 +250,10 @@ void Vk_GfxPipelineCache::CreateHybridResolveGfxPipelines( Vk_Renderer& aCore ) 
     scissor.offset = { 0, 0 };
     scissor.extent = aCore.mySwapchainCtx.mySwapChainExtent;
 
-    VkPipelineRasterizationStateCreateInfo rasterizer       = VkInit::Pipeline_RasterizationCreateInfo( FILL_MODE_LINE ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL );
-    VkPipelineMultisampleStateCreateInfo   multisampling    = VkInit::Pipeline_MultisampleCreateInfo( VK_SAMPLE_COUNT_1_BIT );
-    VkPipelineDepthStencilStateCreateInfo  depthStencilInfo = VkInit::Pipeline_DepthStencilCreateInfo();
+    VkPipelineRasterizationStateCreateInfo rasterizer =
+        VkInit::Pipeline_RasterizationCreateInfo( FILL_MODE_LINE ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE );
+    VkPipelineMultisampleStateCreateInfo  multisampling    = VkInit::Pipeline_MultisampleCreateInfo( VK_SAMPLE_COUNT_1_BIT );
+    VkPipelineDepthStencilStateCreateInfo depthStencilInfo = VkInit::Pipeline_DepthStencilCreateInfo();
 
     VkPipelineShaderStageCreateInfo vertShaderStageInfo = VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule, "main" );
     VkPipelineShaderStageCreateInfo fragShaderStageInfo = VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule, "main" );

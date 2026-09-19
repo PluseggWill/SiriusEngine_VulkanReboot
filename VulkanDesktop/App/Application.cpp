@@ -85,8 +85,8 @@ void ActivateSceneGpu( Vk_Renderer& aRenderer, Gfx_RenderCamera& aFlyCamera, Wor
     aRenderer.LoadSceneGpuResources( loadParams );
     App_InitScenePresentation( aRenderer, aFlyCamera, aWorld );
     // user-tuning.json overrides scene env + renderer session knobs (lighting/AO/post/camera).
-    UtilTuningPanel::LoadAndApplyIfPresent( aConfig.GetAssetRoot(), aRenderer.GetEnvironmentData(), aRenderer.GetLightingSettings(), aRenderer.GetAoSettings(),
-                                            aRenderer.GetPostSettings(), aDebugUI );
+    UtilTuningPanel::LoadAndApplyIfPresent( aConfig, aRenderer.GetEnvironmentData(), aRenderer.GetLightingSettings(), aRenderer.GetAoSettings(), aRenderer.GetPostSettings(),
+                                            aDebugUI );
 }
 
 }  // namespace
@@ -202,7 +202,13 @@ void Application::RunMainLoop() {
         if ( extent.width > 0 && extent.height > 0 ) {
             myFlyCamera.SetAspect( static_cast< float >( extent.width ) / static_cast< float >( extent.height ) );
         }
-        myFlyCamera.ApplyInput( frameSeconds, myInput.GetSnapshot(), myDebugUI.myCameraSettings );
+        if ( !myConfig.GetLockCamera() ) {
+            myFlyCamera.ApplyInput( frameSeconds, myInput.GetSnapshot(), myDebugUI.myCameraSettings );
+        }
+        if ( myConfig.GetCameraPanPerFrame() != 0.0f ) {
+            const glm::vec3 translation( myConfig.GetCameraPanPerFrame(), 0.0f, 0.0f );
+            myFlyCamera.LookAt( myFlyCamera.GetEye() + translation, myFlyCamera.myCenter + translation, myFlyCamera.myLookUp );
+        }
         {
             Vk_PrimaryCameraState primary{};
             primary.myView   = myFlyCamera.myView;
