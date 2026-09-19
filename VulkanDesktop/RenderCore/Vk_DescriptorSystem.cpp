@@ -184,7 +184,7 @@ void Vk_DescriptorSystem::CreateDescriptorSetLayout( Vk_Renderer& aCore ) {
     aCore.mySceneGpuCtx.myObjectSetLayout      = layouts.myObjectSetLayout;
 
     if ( aCore.RenderFeatures().myDescriptorLayoutMismatchTest ) {
-        VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( aCore.myRhi.myDeviceCtx, aCore.mySceneGpuCtx, aCore );
+        VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( aCore.myRhi.myDeviceCtx, aCore.Resources(), aCore.RenderFeatures().myValidationEnabled );
     }
 }
 
@@ -279,7 +279,7 @@ void Vk_DescriptorSystem::CreateBindlessDescriptorResources( Vk_Renderer& aCore 
     }
 
     const VkDeviceSize tableSize = sizeof( Gpu_MaterialTableEntry ) * materialCount;
-    aCore.CreateBuffer( tableSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, aCore.mySceneGpuCtx.myMaterialTableBuffer, true );
+    aCore.Resources().CreateBuffer( tableSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, aCore.mySceneGpuCtx.myMaterialTableBuffer, true );
     void* mapped = nullptr;
     vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.mySceneGpuCtx.myMaterialTableBuffer.myAllocation, &mapped );
     memcpy( mapped, tableEntries.data(), static_cast< size_t >( tableSize ) );
@@ -442,20 +442,20 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
     VkDescriptorImageInfo aoInfo{};
     {
         Vk_TextureResource& tex = aCore.mySceneGpuCtx.myAoFallbackWhite;
-        aCore.CreateImage( VkExtent2D{ 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                           VMA_MEMORY_USAGE_GPU_ONLY, 1, VK_SAMPLE_COUNT_1_BIT, tex.AllocImage() );
-        tex.ImageView() = aCore.CreateImageView( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT );
+        aCore.Resources().CreateImage( VkExtent2D{ 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                       VMA_MEMORY_USAGE_GPU_ONLY, 1, VK_SAMPLE_COUNT_1_BIT, tex.AllocImage() );
+        tex.ImageView() = aCore.Resources().CreateImageView( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT );
 
         // Upload a single white pixel.
         const uint8_t      white[ 4 ] = { 255, 255, 255, 255 };
         Vk_AllocatedBuffer staging{};
-        aCore.GetResourceContext().CreateBuffer( 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, staging, true );
+        aCore.Resources().CreateBuffer( 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, staging, true );
         void* mapped = nullptr;
         vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, staging.myAllocation, &mapped );
         memcpy( mapped, white, 4 );
         vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, staging.myAllocation );
 
-        const Vk_ResourceContext& rc = aCore.GetResourceContext();
+        const Vk_ResourceContext& rc = aCore.Resources();
         rc.TransitionImageLayout( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1 );
         rc.CopyBufferToImage( staging.myBuffer, tex.Image(), 1, 1 );
         rc.TransitionImageLayout( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1 );
@@ -482,12 +482,12 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
     for ( size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
         VkDescriptorBufferInfo envBufferInfo{};
         envBufferInfo.buffer = aCore.myEnvDataBuffer.myBuffer;
-        envBufferInfo.offset = aCore.PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) ) * i;
+        envBufferInfo.offset = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) ) * i;
         envBufferInfo.range  = sizeof( Gpu_EnvironmentData );
 
         VkDescriptorBufferInfo lightingBufferInfo{};
         lightingBufferInfo.buffer = aCore.myLightingGlobalsBuffer.myBuffer;
-        lightingBufferInfo.offset = aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * i;
+        lightingBufferInfo.offset = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * i;
         lightingBufferInfo.range  = sizeof( Gpu_LightingGlobals );
 
         for ( uint32_t viewIndex = 0; viewIndex < kGfxMaxRenderViews; ++viewIndex ) {
@@ -503,7 +503,7 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
 
             VkDescriptorBufferInfo camBufferInfo{};
             camBufferInfo.buffer = aCore.myFrameCtx.myFrameDatas[ i ].myCameraBuffer.myBuffer;
-            camBufferInfo.offset = aCore.PadUniformBufferSize( sizeof( Gpu_CameraData ) ) * viewIndex;
+            camBufferInfo.offset = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_CameraData ) ) * viewIndex;
             camBufferInfo.range  = sizeof( Gpu_CameraData );
 
             const VkDescriptorSet                                     globalSet        = aCore.myFrameCtx.myFrameDatas[ i ].myGlobalDescriptors[ viewIndex ];
@@ -560,7 +560,7 @@ void Vk_DescriptorSystem::CreateMaterialDescriptorSets( Vk_Renderer& aCore ) {
         const Vk_TextureResource&  texture     = aCore.mySceneGpuCtx.myResourceTables.GetTexture( textureId );
         const Vk_MaterialResource& material    = aCore.mySceneGpuCtx.myResourceTables.GetMaterial( static_cast< uint32_t >( materialId ) );
         Vk_AllocatedBuffer&        paramBuffer = aCore.mySceneGpuCtx.myMaterialParamBuffers[ materialId ];
-        aCore.CreateBuffer( sizeof( Gpu_MaterialParams ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, paramBuffer, true );
+        aCore.Resources().CreateBuffer( sizeof( Gpu_MaterialParams ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, paramBuffer, true );
 
         const Gpu_MaterialParams params = Vk_MaterialResourceToGpuParams( material );
         void*                    mapped = nullptr;

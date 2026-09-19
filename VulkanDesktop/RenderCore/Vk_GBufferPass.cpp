@@ -146,7 +146,7 @@ void RebuildResources( Vk_Renderer& aCore ) {
         return;
     }
 
-    const Rhi_Format depthFormat = ToRhiDepthFormat( aCore.FindDepthFormat() );
+    const Rhi_Format depthFormat = ToRhiDepthFormat( aCore.Rhi().FindDepthFormat() );
     if ( depthFormat == Rhi_Format::Undefined ) {
         throw std::runtime_error( "Vk_GBufferPass: unsupported depth format" );
     }

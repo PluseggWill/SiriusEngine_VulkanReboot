@@ -36,7 +36,9 @@ struct Vk_ResourceContext {
                       VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, uint32_t aArrayLayers = 1 ) const;
     void CreateCubemapImage( VkExtent2D anExtent, VkFormat aFormat, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
                              Vk_AllocatedImage& anImage ) const;
-    void TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const;
+    // Transitions the complete image range used by the caller. Plain 2D images
+    // keep the default layer count; array textures must pass their full count.
+    void TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel, uint32_t aArrayLayers = 1 ) const;
     void TransitionCubemapLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const;
     void CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const;
     // Contiguous mip payload in aBuffer (mip0..); extents are texel sizes. Works for BC and uncompressed.

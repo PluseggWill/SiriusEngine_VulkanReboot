@@ -2,6 +2,8 @@
 
 Vulkan learning / engine reboot sandbox (SiriusEngine).
 
+第一次阅读渲染底层：先看 [Vulkan / RHI 新手导读](Docs/VulkanRhiGuide.md)，再看完整的 [Engine Architecture](Docs/EngineArchitecture.md)。
+
 ## New machine (Windows)
 
 First-time setup: install **Visual Studio 2022** (Desktop C++ / v143), clone the repo, run **`setup.ps1`** (or `setup.cmd`) to fetch tools + Sponza blobs, build **Debug|x64**, then verify.

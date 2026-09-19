@@ -56,7 +56,7 @@ void Vk_FrameUniformUploader::UpdateForView( const Vk_Renderer& aCore, uint32_t 
 
     vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myFrameCtx.myFrameDatas[ aCurrentFrame ].myCameraBuffer.myAllocation, &data );
 
-    const size_t cameraStride = aCore.PadUniformBufferSize( sizeof( Gpu_CameraData ) );
+    const size_t cameraStride = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_CameraData ) );
 
     memcpy( static_cast< char* >( data ) + cameraStride * aViewIndex, &cam, sizeof( cam ) );
 
@@ -80,7 +80,7 @@ void Vk_FrameUniformUploader::UpdateEnvironment( const Vk_Renderer& aCore, uint3
 
     vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myEnvDataBuffer.myAllocation, ( void** )&mapGpuEnvData );
 
-    mapGpuEnvData += aCore.PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) ) * aCurrentFrame;
+    mapGpuEnvData += aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) ) * aCurrentFrame;
 
     memcpy( mapGpuEnvData, &env, sizeof( Gpu_EnvironmentData ) );
 
@@ -100,7 +100,7 @@ void Vk_FrameUniformUploader::UpdateLightingGlobals( const Vk_Renderer& aCore, u
 
     vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.myLightingGlobalsBuffer.myAllocation, ( void** )&mapData );
 
-    mapData += aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * aCurrentFrame;
+    mapData += aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * aCurrentFrame;
 
     memcpy( mapData, &globals, sizeof( Gpu_LightingGlobals ) );
 

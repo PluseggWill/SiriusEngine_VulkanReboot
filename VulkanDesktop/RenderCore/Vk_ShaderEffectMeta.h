@@ -62,7 +62,7 @@ void VerifyLitBindlessReflectionContract( const Util_EngineConfig& aConfig );
 }  // namespace VkShaderEffectMeta
 
 struct Vk_DeviceContext;
-struct Vk_SceneGpuContext;
+struct Vk_ResourceContext;
 class Vk_Renderer;
 
-void VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( Vk_DeviceContext& aDevice, Vk_SceneGpuContext& aScene, Vk_Renderer& aCoreOps );
+void VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( Vk_DeviceContext& aDevice, const Vk_ResourceContext& aResources, bool aValidationEnabled );

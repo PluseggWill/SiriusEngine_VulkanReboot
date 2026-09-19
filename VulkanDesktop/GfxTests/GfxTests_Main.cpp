@@ -1,4 +1,4 @@
-// GfxTests: CPU-only regression tests for Gfx draw-stream (no Vulkan / GLFW).
+// GfxTests: CPU-first regression tests for Gfx plus headless RHI contracts.
 
 #include "../Gfx/Culling/Gfx_DrawCullSort.h"
 #include "../Gfx/Culling/Gfx_GpuCull.h"
@@ -19,6 +19,7 @@
 #include "../Gfx/Scene/Gfx_SceneSoA.h"
 #include "../RenderCore/Vk_DescriptorPolicy.h"
 #include "../RenderCore/Vk_RhiBackend.h"
+#include "../RenderCore/Vk_RhiConversions.h"
 #include "../RenderCore/Vk_RhiDevice.h"
 #include "../Rhi/Rhi_CommandList.h"
 #include "../Rhi/Rhi_Device.h"
@@ -813,6 +814,23 @@ void TestRhiDeviceHeadlessConstruct() {
     }
 }
 
+void TestRhiVulkanConversions() {
+    const VkBufferUsageFlags bufferUsage = VkRhiConvert::ToVkBufferUsage( Rhi_BufferUsage::Storage | Rhi_BufferUsage::Indirect | Rhi_BufferUsage::TransferDst );
+    Expect( ( bufferUsage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT ) != 0, "RHI storage usage maps to Vulkan" );
+    Expect( ( bufferUsage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT ) != 0, "RHI indirect usage maps to Vulkan" );
+    Expect( ( bufferUsage & VK_BUFFER_USAGE_TRANSFER_DST_BIT ) != 0, "RHI transfer-dst usage maps to Vulkan" );
+
+    Expect( VkRhiConvert::ToVkFormat( Rhi_Format::RGBA16_Sfloat ) == VK_FORMAT_R16G16B16A16_SFLOAT, "RHI RGBA16 format maps to Vulkan" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::R8_Unorm ) == 1, "RHI R8 upload size" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::RG16_Sfloat ) == 4, "RHI RG16 upload size" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::RGBA16_Sfloat ) == 8, "RHI RGBA16 upload size" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::D32_Sfloat ) == 0, "generic texture upload rejects depth formats" );
+
+    const VkPipelineStageFlags stages = VkRhiConvert::ToVkStage( Rhi_PipelineStage::ComputeShader | Rhi_PipelineStage::Transfer );
+    Expect( ( stages & VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT ) != 0, "RHI compute stage maps to Vulkan" );
+    Expect( ( stages & VK_PIPELINE_STAGE_TRANSFER_BIT ) != 0, "RHI transfer stage maps to Vulkan" );
+}
+
 void TestRhiOpaqueDeviceAndCommandList() {
     // Gfx-facing path: only Rhi/ headers (vulkan included elsewhere in this TU for legacy Vk_RhiDevice test).
     Rhi_Device device = Rhi::DeviceCreateHeadless( false );
@@ -1119,6 +1137,7 @@ int main() {
     TestHybridDeferredFramePlan();
     TestResolveEnableFlagsFromBuildInput();
     TestTemporalHaltonJitter();
+    TestRhiVulkanConversions();
     TestRhiDeviceHeadlessConstruct();
     TestRhiOpaqueDeviceAndCommandList();
     TestRhiComputeCreateSurface();

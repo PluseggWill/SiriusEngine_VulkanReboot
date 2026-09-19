@@ -58,7 +58,7 @@ void CreateShadowResources( Vk_Renderer& aCore ) {
         throw std::runtime_error( "Vk_ShadowMapPass: myGfxRhiDevice required for Gfx Init" );
     }
 
-    const Rhi_Format depthFormat = MapDepthFormat( aCore.FindDepthFormat() );
+    const Rhi_Format depthFormat = MapDepthFormat( aCore.Rhi().FindDepthFormat() );
     if ( depthFormat == Rhi_Format::Undefined ) {
         throw std::runtime_error( "Vk_ShadowMapPass: unsupported depth format" );
     }

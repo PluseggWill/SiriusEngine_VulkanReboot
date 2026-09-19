@@ -292,6 +292,9 @@
     <ClCompile Include="RenderCore\Vk_RhiBackend.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
+    <ClCompile Include="RenderCore\Vk_RhiConversions.cpp">
+      <Filter>RenderCore</Filter>
+    </ClCompile>
     <ClCompile Include="RenderCore\Vk_DescriptorSystem.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
@@ -642,7 +645,13 @@
     <ClInclude Include="RenderCore\Vk_RhiBackend.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
+    <ClInclude Include="RenderCore\Vk_RhiConversions.h">
+      <Filter>RenderCore</Filter>
+    </ClInclude>
     <ClInclude Include="Rhi\Rhi_Handles.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Rhi.h">
       <Filter>Rhi</Filter>
     </ClInclude>
     <ClInclude Include="Rhi\Rhi_Enums.h">

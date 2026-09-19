@@ -23,6 +23,8 @@
 | [`Active-Plan.md`](Active-Plan.md) | Open queue / gates |
 | [`Wishlist.md`](Wishlist.md) | Staged S9–S21 / Backlog |
 | [`EngineArchitecture.md`](EngineArchitecture.md) | Locked policies + diagrams |
+| [`VulkanRhiGuide.md`](VulkanRhiGuide.md) | 面向 rendering 新手的 Vulkan/RHI 分层、帧流程、所有权和扩展指南 |
+| [`VulkanRhiAudit-2026-09-19.md`](VulkanRhiAudit-2026-09-19.md) | Vulkan/RHI 代码审核、已处理问题和保留设计债 |
 | [`Archived-Plan.md`](Archived-Plan.md) | Closed stubs |
 | [`Archived/plans/`](Archived/plans/) | Closed Plan + Progress |
 | [`CLI.md`](CLI.md) | Engine CLI reference |

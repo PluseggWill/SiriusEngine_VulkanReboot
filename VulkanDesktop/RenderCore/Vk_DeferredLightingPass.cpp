@@ -237,7 +237,7 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
                                                        VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     Rhi_Texture motionVectorTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myMotionVector.Image(), aCore.myPasses.myGBufferState.myMotionVector.ImageView(),
                                                            VK_FORMAT_R16G16_SFLOAT, 1 );
 
@@ -265,7 +265,7 @@ void UpdateDescriptorSet( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     desc.myLightsRangeBytes           = sizeof( Gpu_ClusterLight ) * Gfx_ClusterLighting::kMaxLights;
     desc.myClusterListBuffer          = aCore.myPasses.myClusterBuildState.myGfx.myClusterListBuffers[ aFrameIndex ];
     desc.myLightingGlobals            = lightingGlobalsBuf;
-    desc.myLightingGlobalsOffsetBytes = aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * aFrameIndex;
+    desc.myLightingGlobalsOffsetBytes = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * aFrameIndex;
     desc.myLightingGlobalsRangeBytes  = sizeof( Gpu_LightingGlobals );
     desc.myShadowDepth                = aCore.myPasses.myShadowMapState.myGfx.myDepth;
     desc.myShadowCompareSampler       = aCore.myPasses.myShadowMapState.myGfx.myCompareSampler;

@@ -48,11 +48,15 @@ struct TextureDesc {
 [[nodiscard]] Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc );
 void                      DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture );
 
-// One-shot layout transition. Pass Rhi_ImageLayout::Auto for oldLayout to use backend-tracked state;
-// pass Undefined only when intentionally discarding prior contents.
+// Immediate whole-texture transition for initialization/setup paths (all mips/layers).
+// Pass Auto for oldLayout to use backend-tracked state; pass Undefined only when
+// intentionally discarding prior contents.
 void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, Rhi_ImageLayout aOldLayout, Rhi_ImageLayout aNewLayout );
 
-// Staging upload for small 2D textures; leaves image in ShaderReadOnly.
+// Initial staging upload for a tightly packed 2D texture; leaves it in ShaderReadOnly.
+// The dimensions and byte count must exactly match a single-mip, single-layer
+// texture created with TransferDst usage. This is intentionally not a general
+// texture streaming/update API.
 [[nodiscard]] bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const void* aPixels, size_t aByteCount, uint32_t aWidth, uint32_t aHeight );
 
 [[nodiscard]] Rhi_ShaderModule DeviceCreateShaderModule( Rhi_Device& aDevice, const void* aSpirvCode, size_t aSpirvBytes );

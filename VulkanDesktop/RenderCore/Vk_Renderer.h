@@ -199,35 +199,9 @@ public:
 
     void SetRequiredExtension( std::vector< const char* > someDeviceExtensions );
 
-    void CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool isExclusive ) const;
-
-    void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-
-                      Vk_AllocatedImage& anImage ) const;
-
-    void CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
-
-    void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
-
-    VkShaderModule CreateShaderModule( const std::vector< char >& someShaderCode ) const;
-
-    VkShaderModule CreateShaderModule( const std::string aShaderPath ) const;
-
-    VkImageView CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel = 1 ) const;
-
-    void TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const;
-
-    void CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const;
-
-    void GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const;
-
-    void CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const;
-
-    bool HasStencilComponent( VkFormat aFormat ) const;
+    // Loads SPIR-V from the engine asset path and creates its native module.
+    // Passes that already own SPIR-V bytes should use Rhi::DeviceCreateShaderModule.
+    VkShaderModule LoadShaderModule( const std::string& aShaderPath ) const;
 
     // Exposed for Vk_RenderDevice / Vk_SwapchainHost (replaces former friend access).
 
@@ -236,7 +210,9 @@ public:
     void CreateSurface();
     void RecreateSurface();
 
-    const Vk_ResourceContext& GetResourceContext() const {
+    // The single native owner for Vulkan allocation, upload, copies, and image views.
+    // Rendering orchestration stays on Vk_Renderer; resource mechanics do not.
+    const Vk_ResourceContext& Resources() const {
         return myRhi.myResourceContext;
     }
 
@@ -265,10 +241,6 @@ public:
     VkPresentModeKHR ChooseSwapPresentMode( const std::vector< VkPresentModeKHR >& someAvailablePresentModes ) const;
 
     VkExtent2D ChooseSwapExtent( const VkSurfaceCapabilitiesKHR& aCapabilities ) const;
-
-    VkFormat FindDepthFormat() const;
-
-    size_t PadUniformBufferSize( size_t anOriginalSize ) const;
 
     void RefreshMaterialPipelinesAfterSwapchainRecreate();
 
@@ -337,8 +309,6 @@ private:
 
     void Clear();
 
-    void SyncResourceContext();
-
     void CreateFrameData();
 
     void CreateInstanceSlabs();
@@ -357,8 +327,6 @@ private:
 
     size_t InstanceSlabStride() const;
 
-    void CopyBufferGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const;
-
     void CheckExtensionSupport() const;
 
     bool CheckValidationLayerSupport() const;
@@ -368,10 +336,4 @@ private:
     bool CheckExtensionSupport( VkPhysicalDevice aPhysicalDevice ) const;
 
     Vk_QueueFamilyIndices FindQueueFamilies( VkPhysicalDevice aPhysicalDevice ) const;
-
-    uint32_t FindMemoryType( uint32_t aTypeFiler, VkMemoryPropertyFlags someProperties ) const;
-
-    VkFormat FindSupportedFormat( const std::vector< VkFormat >& someCandidates, VkImageTiling aTiling, VkFormatFeatureFlagBits someFeatures ) const;
-
-    VkSampleCountFlagBits GetMaxUsableSampleCount() const;
 };

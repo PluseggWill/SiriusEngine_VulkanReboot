@@ -10,6 +10,7 @@
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 
 #include "../Rhi/Rhi_Device.h"
 
@@ -23,11 +24,11 @@
 namespace {
 
 Rhi_ImageLayout TextureLayout( Vk_Renderer& aCore, Rhi_Texture aTexture ) {
-    return Vk_FrameCmd::ImageLayoutFromVk( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aTexture ) );
+    return VkRhiConvert::FromVkLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aTexture ) );
 }
 
 void NoteTextureLayout( Vk_Renderer& aCore, Rhi_Texture aTexture, Rhi_ImageLayout aLayout ) {
-    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aTexture, Vk_FrameCmd::ImageLayoutToVk( aLayout ) );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aTexture, VkRhiConvert::ToVkLayout( aLayout ) );
 }
 
 constexpr char kTonemapVertSpv[]    = "VulkanDesktop/Shader_Generated/TonemapVert.spv";
@@ -125,7 +126,7 @@ void CreateHybridRenderPass( Vk_Renderer& aCore ) {
     }
 
     Rhi_Format depthFormat = Rhi_Format::Undefined;
-    switch ( aCore.FindDepthFormat() ) {
+    switch ( aCore.Rhi().FindDepthFormat() ) {
     case VK_FORMAT_D32_SFLOAT:
         depthFormat = Rhi_Format::D32_Sfloat;
         break;
@@ -178,7 +179,7 @@ void CreateHybridFramebuffer( Vk_Renderer& aCore ) {
     Rhi_Device& rhi      = aCore.myGfxRhiDevice;
     Rhi_Texture colorTex = aCore.myPasses.myPostProcessState.myGfx.mySceneColor;
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.mySwapchainCtx.myDepthTexture.Image(), aCore.mySwapchainCtx.myDepthTexture.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.mySwapchainCtx.myDepthTexture.Image(), aCore.mySwapchainCtx.myDepthTexture.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     const std::array< Rhi_Texture, 2 > attachments = { colorTex, depthTex };
 
     Rhi::FramebufferDesc fbDesc{};

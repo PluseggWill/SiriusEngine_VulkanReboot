@@ -11,6 +11,7 @@
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 
 #include <glm/glm.hpp>
 
@@ -160,7 +161,7 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
     }
 
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
                                                      VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
     Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
@@ -265,11 +266,11 @@ VkImageLayout GetRawAoLayout( Vk_Renderer& aCore ) {
 namespace {
 
     Rhi_ImageLayout AoToRhiLayout( VkImageLayout aLayout ) {
-        return Vk_FrameCmd::ImageLayoutFromVk( aLayout );
+        return VkRhiConvert::FromVkLayout( aLayout );
     }
 
     VkImageLayout AoToVkLayout( Rhi_ImageLayout aLayout ) {
-        return Vk_FrameCmd::ImageLayoutToVk( aLayout );
+        return VkRhiConvert::ToVkLayout( aLayout );
     }
 
     Gfx_AoPass::GpuResources BuildAoGpuResources( Vk_Renderer& aCore, uint32_t aFrameIndex ) {

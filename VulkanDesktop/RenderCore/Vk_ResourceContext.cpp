@@ -166,7 +166,8 @@ void Vk_ResourceContext::TransitionCubemapLayout( VkImage aImage, VkFormat aForm
     EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
 }
 
-void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const {
+void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel,
+                                                uint32_t aArrayLayers ) const {
     VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, false );
 
     VkImageMemoryBarrier barrier{};
@@ -179,7 +180,7 @@ void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat
     barrier.subresourceRange.baseMipLevel   = 0;
     barrier.subresourceRange.levelCount     = aMipLevel;
     barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount     = 1;
+    barrier.subresourceRange.layerCount     = aArrayLayers;
 
     if ( aNewLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ) {
         barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;

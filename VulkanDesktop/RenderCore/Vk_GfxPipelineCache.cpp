@@ -68,8 +68,8 @@ void Vk_GfxPipelineCache::DestroyScenePipelines( Vk_Renderer& aCore ) {
 
 void Vk_GfxPipelineCache::CreateGfxPipeline( Vk_Renderer& aCore ) {
     UtilLogger::Info( "PIPELINE", "Creating graphics pipeline." );
-    VkShaderModule vertShaderModule = aCore.CreateShaderModule( aCore.GetSceneVertShaderPath() );
-    VkShaderModule fragShaderModule = aCore.CreateShaderModule( aCore.GetSceneFragShaderPath() );
+    VkShaderModule vertShaderModule = aCore.LoadShaderModule( aCore.GetSceneVertShaderPath() );
+    VkShaderModule fragShaderModule = aCore.LoadShaderModule( aCore.GetSceneFragShaderPath() );
 
     VkPipelineVertexInputStateCreateInfo vertexInputInfo      = VkInit::Pipeline_VertexInputStateCreateInfo();
     auto                                 bindingDescription   = Vk_GetGfxVertexBindingDescription();
@@ -127,7 +127,7 @@ void Vk_GfxPipelineCache::CreateGfxPipeline( Vk_Renderer& aCore ) {
     pipelineDiag.myPipelineLayoutSetCount  = pipelineLayoutCreateInfo.setLayoutCount;
     pipelineDiag.myPipelineLayoutPushCount = 0;
     pipelineDiag.myColorFormat             = aCore.mySwapchainCtx.mySwapChainImageFormat;
-    pipelineDiag.myDepthFormat             = aCore.FindDepthFormat();
+    pipelineDiag.myDepthFormat             = aCore.Rhi().FindDepthFormat();
 
     aCore.mySceneGpuCtx.myBasicPipeline =
         pipelineBuilder.BuildPipeline( aCore.myRhi.myDeviceCtx.myDevice, aCore.mySwapchainCtx.myRenderPass, aCore.myRhi.myDeviceCtx.myPipelineCache, &pipelineDiag );
@@ -146,8 +146,8 @@ void Vk_GfxPipelineCache::CreateGfxPipeline( Vk_Renderer& aCore ) {
 void Vk_GfxPipelineCache::CreateBindlessGfxPipelines( Vk_Renderer& aCore ) {
     UtilLogger::Info( "PIPELINE", "Creating bindless graphics pipelines." );
 
-    VkShaderModule vertShaderModule = aCore.CreateShaderModule( aCore.GetSceneVertShaderPath() );
-    VkShaderModule fragShaderModule = aCore.CreateShaderModule( aCore.GetSceneBindlessFragShaderPath() );
+    VkShaderModule vertShaderModule = aCore.LoadShaderModule( aCore.GetSceneVertShaderPath() );
+    VkShaderModule fragShaderModule = aCore.LoadShaderModule( aCore.GetSceneBindlessFragShaderPath() );
 
     VkPipelineVertexInputStateCreateInfo vertexInputInfo      = VkInit::Pipeline_VertexInputStateCreateInfo();
     auto                                 bindingDescription   = Vk_GetGfxVertexBindingDescription();
@@ -190,7 +190,7 @@ void Vk_GfxPipelineCache::CreateBindlessGfxPipelines( Vk_Renderer& aCore ) {
     diag.myVertShaderPath = aCore.GetSceneVertShaderPath().c_str();
     diag.myFragShaderPath = aCore.GetSceneBindlessFragShaderPath().c_str();
     diag.myColorFormat    = aCore.mySwapchainCtx.mySwapChainImageFormat;
-    diag.myDepthFormat    = aCore.FindDepthFormat();
+    diag.myDepthFormat    = aCore.Rhi().FindDepthFormat();
 
     aCore.mySceneGpuCtx.myBasicPipelineBindless =
         pipelineBuilder.BuildPipeline( aCore.myRhi.myDeviceCtx.myDevice, aCore.mySwapchainCtx.myRenderPass, aCore.myRhi.myDeviceCtx.myPipelineCache, &diag );
@@ -233,8 +233,8 @@ void Vk_GfxPipelineCache::CreateHybridResolveGfxPipelines( Vk_Renderer& aCore ) 
 
     const VkRenderPass hybridRenderPass = aCore.myPasses.myPostProcessState.myHybridRenderPass;
 
-    VkShaderModule vertShaderModule = aCore.CreateShaderModule( aCore.GetSceneVertShaderPath() );
-    VkShaderModule fragShaderModule = aCore.CreateShaderModule( aCore.GetSceneFragShaderPath() );
+    VkShaderModule vertShaderModule = aCore.LoadShaderModule( aCore.GetSceneVertShaderPath() );
+    VkShaderModule fragShaderModule = aCore.LoadShaderModule( aCore.GetSceneFragShaderPath() );
 
     VkPipelineVertexInputStateCreateInfo vertexInputInfo      = VkInit::Pipeline_VertexInputStateCreateInfo();
     auto                                 bindingDescription   = Vk_GetGfxVertexBindingDescription();
@@ -276,7 +276,7 @@ void Vk_GfxPipelineCache::CreateHybridResolveGfxPipelines( Vk_Renderer& aCore ) 
     diag.myVertShaderPath = aCore.GetSceneVertShaderPath().c_str();
     diag.myFragShaderPath = aCore.GetSceneFragShaderPath().c_str();
     diag.myColorFormat    = kPostSceneColorFormat;
-    diag.myDepthFormat    = aCore.FindDepthFormat();
+    diag.myDepthFormat    = aCore.Rhi().FindDepthFormat();
 
     pipelineBuilder.myPipelineLayout = aCore.mySceneGpuCtx.myPipelineLayout;
     aCore.mySceneGpuCtx.myBasicPipelineHybridResolve =
@@ -289,7 +289,7 @@ void Vk_GfxPipelineCache::CreateHybridResolveGfxPipelines( Vk_Renderer& aCore ) 
         pipelineBuilder.BuildPipeline( aCore.myRhi.myDeviceCtx.myDevice, hybridRenderPass, aCore.myRhi.myDeviceCtx.myPipelineCache, &diag );
 
     if ( aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ) {
-        VkShaderModule bindlessFragModule      = aCore.CreateShaderModule( aCore.GetSceneBindlessFragShaderPath() );
+        VkShaderModule bindlessFragModule      = aCore.LoadShaderModule( aCore.GetSceneBindlessFragShaderPath() );
         pipelineBuilder.myShaderStages[ 1 ]    = VkInit::Pipeline_ShaderStageCreateInfo( VK_SHADER_STAGE_FRAGMENT_BIT, bindlessFragModule, "main" );
         pipelineBuilder.myPipelineLayout       = aCore.mySceneGpuCtx.myBindlessPipelineLayout;
         pipelineBuilder.myDepthStencil         = depthStencilInfo;

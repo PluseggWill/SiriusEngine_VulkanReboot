@@ -38,7 +38,4 @@ struct Scope {
     return Scope( aCore, aCommandBuffer );
 }
 
-[[nodiscard]] Rhi_ImageLayout ImageLayoutFromVk( VkImageLayout aLayout );
-[[nodiscard]] VkImageLayout   ImageLayoutToVk( Rhi_ImageLayout aLayout );
-
 }  // namespace Vk_FrameCmd

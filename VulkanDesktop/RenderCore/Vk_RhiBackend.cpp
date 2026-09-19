@@ -4,6 +4,7 @@
 #include "../Rhi/Rhi_Device.h"
 #include "../Rhi/Rhi_Enums.h"
 #include "../Util/Util_Logger.h"
+#include "Vk_RhiConversions.h"
 #include "Vk_RhiDevice.h"
 
 #include <vk_mem_alloc.h>
@@ -16,8 +17,12 @@
 #include <unordered_set>
 #include <vector>
 
+using namespace VkRhiConvert;
+
 namespace {
 
+// Private backend records. Public Rhi_* handles contain only an id/pointer and
+// never expose these Vulkan objects to Gfx.
 struct BufferRecord {
     Vk_AllocatedBuffer myAlloc{};
     bool               myOwned  = true;
@@ -28,8 +33,12 @@ struct TextureRecord {
     Vk_AllocatedImage myAlloc{};
     VkImageView       myView          = VK_NULL_HANDLE;
     VkFormat          myFormat        = VK_FORMAT_UNDEFINED;
+    VkImageUsageFlags myUsage         = 0;
+    uint32_t          myWidth         = 0;
+    uint32_t          myHeight        = 0;
     uint32_t          myMipLevels     = 1;
     uint32_t          myArrayLayers   = 1;
+    size_t            myMip0ByteSize  = 0;
     Rhi_ImageLayout   myCurrentLayout = Rhi_ImageLayout::Undefined;
     bool              myOwned         = true;  // owns image (+ view when owned create)
     bool              myOwnsView      = true;  // destroy view on DeviceDestroyTexture
@@ -352,266 +361,6 @@ void UnregisterCommandList( DeviceImpl* aDevice, CommandListImpl* aList ) {
     }
 }
 
-VkBufferUsageFlags ToVkBufferUsage( Rhi_BufferUsage aUsage ) {
-    VkBufferUsageFlags flags = 0;
-    const auto         bits  = static_cast< uint32_t >( aUsage );
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::TransferSrc ) ) {
-        flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::TransferDst ) ) {
-        flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Uniform ) ) {
-        flags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Storage ) ) {
-        flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Vertex ) ) {
-        flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Index ) ) {
-        flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_BufferUsage::Indirect ) ) {
-        flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-    }
-    return flags;
-}
-
-VkImageUsageFlags ToVkImageUsage( Rhi_ImageUsage aUsage ) {
-    VkImageUsageFlags flags = 0;
-    const auto        bits  = static_cast< uint32_t >( aUsage );
-    if ( bits & static_cast< uint32_t >( Rhi_ImageUsage::TransferSrc ) ) {
-        flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ImageUsage::TransferDst ) ) {
-        flags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ImageUsage::Sampled ) ) {
-        flags |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ImageUsage::Storage ) ) {
-        flags |= VK_IMAGE_USAGE_STORAGE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ImageUsage::ColorAttachment ) ) {
-        flags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ImageUsage::DepthStencilAttachment ) ) {
-        flags |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    }
-    return flags;
-}
-
-VmaMemoryUsage ToVmaMemory( Rhi_MemoryUsage aUsage ) {
-    switch ( aUsage ) {
-    case Rhi_MemoryUsage::CpuToGpu:
-        return VMA_MEMORY_USAGE_CPU_TO_GPU;
-    case Rhi_MemoryUsage::GpuToCpu:
-        return VMA_MEMORY_USAGE_GPU_TO_CPU;
-    case Rhi_MemoryUsage::GpuOnly:
-    default:
-        return VMA_MEMORY_USAGE_GPU_ONLY;
-    }
-}
-
-bool IsDepthVkFormat( VkFormat aFormat ) {
-    return aFormat == VK_FORMAT_D32_SFLOAT || aFormat == VK_FORMAT_D32_SFLOAT_S8_UINT || aFormat == VK_FORMAT_D24_UNORM_S8_UINT;
-}
-
-VkFormat ToVkFormat( Rhi_Format aFormat ) {
-    switch ( aFormat ) {
-    case Rhi_Format::R8_Unorm:
-        return VK_FORMAT_R8_UNORM;
-    case Rhi_Format::RG8_Unorm:
-        return VK_FORMAT_R8G8_UNORM;
-    case Rhi_Format::R16_Sfloat:
-        return VK_FORMAT_R16_SFLOAT;
-    case Rhi_Format::R32_Sfloat:
-        return VK_FORMAT_R32_SFLOAT;
-    case Rhi_Format::RG16_Sfloat:
-        return VK_FORMAT_R16G16_SFLOAT;
-    case Rhi_Format::RGBA8_Unorm:
-        return VK_FORMAT_R8G8B8A8_UNORM;
-    case Rhi_Format::RGBA16_Sfloat:
-        return VK_FORMAT_R16G16B16A16_SFLOAT;
-    case Rhi_Format::D32_Sfloat:
-        return VK_FORMAT_D32_SFLOAT;
-    case Rhi_Format::D32_Sfloat_S8_Uint:
-        return VK_FORMAT_D32_SFLOAT_S8_UINT;
-    case Rhi_Format::D24_Unorm_S8_Uint:
-        return VK_FORMAT_D24_UNORM_S8_UINT;
-    case Rhi_Format::Undefined:
-    default:
-        return VK_FORMAT_UNDEFINED;
-    }
-}
-
-VkCompareOp ToVkCompareOp( Rhi_CompareOp aOp ) {
-    switch ( aOp ) {
-    case Rhi_CompareOp::Never:
-        return VK_COMPARE_OP_NEVER;
-    case Rhi_CompareOp::Less:
-        return VK_COMPARE_OP_LESS;
-    case Rhi_CompareOp::Equal:
-        return VK_COMPARE_OP_EQUAL;
-    case Rhi_CompareOp::Greater:
-        return VK_COMPARE_OP_GREATER;
-    case Rhi_CompareOp::NotEqual:
-        return VK_COMPARE_OP_NOT_EQUAL;
-    case Rhi_CompareOp::GreaterOrEqual:
-        return VK_COMPARE_OP_GREATER_OR_EQUAL;
-    case Rhi_CompareOp::Always:
-        return VK_COMPARE_OP_ALWAYS;
-    case Rhi_CompareOp::LessOrEqual:
-    default:
-        return VK_COMPARE_OP_LESS_OR_EQUAL;
-    }
-}
-
-VkImageLayout ToVkLayout( Rhi_ImageLayout aLayout ) {
-    switch ( aLayout ) {
-    case Rhi_ImageLayout::General:
-        return VK_IMAGE_LAYOUT_GENERAL;
-    case Rhi_ImageLayout::ColorAttachment:
-        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    case Rhi_ImageLayout::DepthStencilAttachment:
-        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    case Rhi_ImageLayout::DepthStencilReadOnly:
-        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-    case Rhi_ImageLayout::ShaderReadOnly:
-        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    case Rhi_ImageLayout::TransferSrc:
-        return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    case Rhi_ImageLayout::TransferDst:
-        return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    case Rhi_ImageLayout::Present:
-        return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    case Rhi_ImageLayout::Auto:
-    case Rhi_ImageLayout::Undefined:
-    default:
-        return VK_IMAGE_LAYOUT_UNDEFINED;
-    }
-}
-
-Rhi_ImageLayout FromVkLayout( VkImageLayout aLayout ) {
-    switch ( aLayout ) {
-    case VK_IMAGE_LAYOUT_GENERAL:
-        return Rhi_ImageLayout::General;
-    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
-        return Rhi_ImageLayout::ColorAttachment;
-    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
-        return Rhi_ImageLayout::DepthStencilAttachment;
-    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
-        return Rhi_ImageLayout::DepthStencilReadOnly;
-    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-        return Rhi_ImageLayout::ShaderReadOnly;
-    case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
-        return Rhi_ImageLayout::TransferSrc;
-    case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-        return Rhi_ImageLayout::TransferDst;
-    case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
-        return Rhi_ImageLayout::Present;
-    case VK_IMAGE_LAYOUT_UNDEFINED:
-    default:
-        return Rhi_ImageLayout::Undefined;
-    }
-}
-
-VkPipelineStageFlags ToVkStage( Rhi_PipelineStage aStage ) {
-    VkPipelineStageFlags flags = 0;
-    const auto           bits  = static_cast< uint32_t >( aStage );
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::TopOfPipe ) ) {
-        flags |= VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::DrawIndirect ) ) {
-        flags |= VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::VertexShader ) ) {
-        flags |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::FragmentShader ) ) {
-        flags |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::ComputeShader ) ) {
-        flags |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::ColorAttachment ) ) {
-        flags |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::Transfer ) ) {
-        flags |= VK_PIPELINE_STAGE_TRANSFER_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::BottomOfPipe ) ) {
-        flags |= VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::AllCommands ) ) {
-        flags |= VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::Host ) ) {
-        flags |= VK_PIPELINE_STAGE_HOST_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::EarlyFragmentTests ) ) {
-        flags |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_PipelineStage::LateFragmentTests ) ) {
-        flags |= VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    }
-    return flags == 0 ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : flags;
-}
-
-VkAccessFlags ToVkAccess( Rhi_Access aAccess ) {
-    VkAccessFlags flags = 0;
-    const auto    bits  = static_cast< uint32_t >( aAccess );
-    if ( bits & static_cast< uint32_t >( Rhi_Access::ShaderRead ) ) {
-        flags |= VK_ACCESS_SHADER_READ_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::ShaderWrite ) ) {
-        flags |= VK_ACCESS_SHADER_WRITE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::ColorAttachmentRW ) ) {
-        flags |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::DepthStencilRW ) ) {
-        flags |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::TransferRead ) ) {
-        flags |= VK_ACCESS_TRANSFER_READ_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::TransferWrite ) ) {
-        flags |= VK_ACCESS_TRANSFER_WRITE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::HostWrite ) ) {
-        flags |= VK_ACCESS_HOST_WRITE_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::IndirectCommandRead ) ) {
-        flags |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_Access::VertexAttributeRead ) ) {
-        flags |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-    }
-    return flags;
-}
-
-VkShaderStageFlags ToVkShaderStages( Rhi_ShaderStage aStages ) {
-    VkShaderStageFlags flags = 0;
-    const auto         bits  = static_cast< uint32_t >( aStages );
-    if ( bits & static_cast< uint32_t >( Rhi_ShaderStage::Vertex ) ) {
-        flags |= VK_SHADER_STAGE_VERTEX_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ShaderStage::Fragment ) ) {
-        flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
-    }
-    if ( bits & static_cast< uint32_t >( Rhi_ShaderStage::Compute ) ) {
-        flags |= VK_SHADER_STAGE_COMPUTE_BIT;
-    }
-    return flags;
-}
-
-VkPipelineBindPoint ToVkBindPoint( Rhi_PipelineBindPoint aBindPoint ) {
-    return aBindPoint == Rhi_PipelineBindPoint::Compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
-}
-
 bool HasLogicalDevice( const DeviceImpl* aImpl ) {
     return aImpl != nullptr && aImpl->myVk != nullptr && aImpl->myVk->myDeviceCtx.myDevice != VK_NULL_HANDLE;
 }
@@ -712,6 +461,8 @@ Rhi_Device MakeDeviceHandle( DeviceImpl* aImpl ) {
 
 namespace Rhi {
 
+// ---- Device and command-list lifetime --------------------------------------
+
 Rhi_Device DeviceCreateHeadless( bool aEnableValidationLayers ) {
     auto* vk = new Vk_RhiDevice();
     vk->SetEnableValidationLayers( aEnableValidationLayers, {} );
@@ -779,6 +530,8 @@ bool CommandListIsRecordingReady( const Rhi_CommandList& aList ) {
     return impl != nullptr && impl->myCmd != VK_NULL_HANDLE;
 }
 
+// ---- Command recording ----------------------------------------------------
+
 void CommandListBeginDebugLabel( Rhi_CommandList& aList, const char* aName ) {
     CommandListImpl* impl = AsCmd( aList );
     if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE || impl->myDevice == nullptr || impl->myDevice->myCmdBeginLabel == nullptr || aName == nullptr ) {
@@ -818,6 +571,12 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         if ( it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
             continue;
         }
+        const bool validRange = b.myMipCount > 0 && b.myBaseMip < it->second.myMipLevels && b.myMipCount <= it->second.myMipLevels - b.myBaseMip && b.myArrayLayerCount > 0
+                                && b.myBaseArrayLayer < it->second.myArrayLayers && b.myArrayLayerCount <= it->second.myArrayLayers - b.myBaseArrayLayer;
+        if ( !validRange ) {
+            UtilLogger::Error( "RHI", "Image barrier rejected: mip or array-layer range is outside the texture." );
+            continue;
+        }
         const Rhi_ImageLayout oldLayout = ResolveOldLayout( impl->myDevice, it->second, b.myOldLayout );
         VkImageMemoryBarrier  barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         barrier.oldLayout                       = ToVkLayout( oldLayout );
@@ -828,8 +587,8 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         barrier.subresourceRange.aspectMask     = IsDepthVkFormat( it->second.myFormat ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         barrier.subresourceRange.baseMipLevel   = b.myBaseMip;
         barrier.subresourceRange.levelCount     = b.myMipCount;
-        barrier.subresourceRange.baseArrayLayer = 0;
-        barrier.subresourceRange.layerCount     = 1;
+        barrier.subresourceRange.baseArrayLayer = b.myBaseArrayLayer;
+        barrier.subresourceRange.layerCount     = b.myArrayLayerCount;
         barrier.srcAccessMask                   = ToVkAccess( b.mySrcAccess );
         barrier.dstAccessMask                   = ToVkAccess( b.myDstAccess );
         srcStage |= ToVkStage( b.mySrcStage );
@@ -1195,13 +954,16 @@ void CommandListCopyImage( Rhi_CommandList& aList, const ImageCopy& aCopy ) {
     vkCmdCopyImage( impl->myCmd, srcIt->second.myAlloc.myImage, ToVkLayout( aCopy.mySrcLayout ), dstIt->second.myAlloc.myImage, ToVkLayout( aCopy.myDstLayout ), 1, &region );
 }
 
+// ---- Buffers, textures, and shaders ---------------------------------------
+
 Rhi_Buffer DeviceCreateBuffer( Rhi_Device& aDevice, const BufferDesc& aDesc ) {
     DeviceImpl* impl = AsDevice( aDevice );
     if ( !HasLogicalDevice( impl ) || aDesc.mySizeBytes == 0 || impl->myVk->myDeviceCtx.myAllocator == nullptr ) {
         return {};
     }
     BufferRecord record{};
-    impl->myVk->CreateBuffer( static_cast< VkDeviceSize >( aDesc.mySizeBytes ), ToVkBufferUsage( aDesc.myUsage ), ToVmaMemory( aDesc.myMemory ), record.myAlloc, true );
+    impl->myVk->myResourceContext.CreateBuffer( static_cast< VkDeviceSize >( aDesc.mySizeBytes ), ToVkBufferUsage( aDesc.myUsage ), ToVmaMemory( aDesc.myMemory ),
+                                                record.myAlloc, true );
     if ( record.myAlloc.myBuffer == VK_NULL_HANDLE ) {
         return {};
     }
@@ -1246,12 +1008,16 @@ Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc )
     }
 
     TextureRecord record{};
-    record.myFormat      = format;
-    record.myMipLevels   = aDesc.myMipLevels == 0 ? 1u : aDesc.myMipLevels;
-    record.myArrayLayers = aDesc.myArrayLayers == 0 ? 1u : aDesc.myArrayLayers;
+    record.myFormat       = format;
+    record.myUsage        = ToVkImageUsage( aDesc.myUsage );
+    record.myWidth        = aDesc.myWidth;
+    record.myHeight       = aDesc.myHeight;
+    record.myMipLevels    = aDesc.myMipLevels == 0 ? 1u : aDesc.myMipLevels;
+    record.myArrayLayers  = aDesc.myArrayLayers == 0 ? 1u : aDesc.myArrayLayers;
+    record.myMip0ByteSize = static_cast< size_t >( aDesc.myWidth ) * static_cast< size_t >( aDesc.myHeight ) * TightTexelSizeBytes( aDesc.myFormat );
     VkExtent2D extent{ aDesc.myWidth, aDesc.myHeight };
-    impl->myVk->CreateImage( extent, format, VK_IMAGE_TILING_OPTIMAL, ToVkImageUsage( aDesc.myUsage ), ToVmaMemory( aDesc.myMemory ), record.myMipLevels,
-                             VK_SAMPLE_COUNT_1_BIT, record.myAlloc, record.myArrayLayers );
+    impl->myVk->myResourceContext.CreateImage( extent, format, VK_IMAGE_TILING_OPTIMAL, record.myUsage, ToVmaMemory( aDesc.myMemory ), record.myMipLevels,
+                                               VK_SAMPLE_COUNT_1_BIT, record.myAlloc, record.myArrayLayers );
     if ( record.myAlloc.myImage == VK_NULL_HANDLE ) {
         return {};
     }
@@ -1307,7 +1073,8 @@ void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, R
         return;
     }
     const Rhi_ImageLayout oldLayout = ResolveOldLayout( impl, it->second, aOldLayout );
-    impl->myVk->TransitionImageLayout( it->second.myAlloc.myImage, it->second.myFormat, ToVkLayout( oldLayout ), ToVkLayout( aNewLayout ), it->second.myMipLevels );
+    impl->myVk->myResourceContext.TransitionImageLayout( it->second.myAlloc.myImage, it->second.myFormat, ToVkLayout( oldLayout ), ToVkLayout( aNewLayout ),
+                                                         it->second.myMipLevels, it->second.myArrayLayers );
     SetTextureLayout( impl, it->second, aNewLayout );
 }
 
@@ -1318,6 +1085,14 @@ bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const voi
     }
     auto it = impl->myTextures.find( aTexture.myId );
     if ( it == impl->myTextures.end() || it->second.myAlloc.myImage == VK_NULL_HANDLE ) {
+        return false;
+    }
+    const TextureRecord& texture  = it->second;
+    const bool validInitialUpload = texture.myOwned && texture.myMipLevels == 1 && texture.myArrayLayers == 1 && ( texture.myUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT ) != 0
+                                    && texture.myCurrentLayout == Rhi_ImageLayout::Undefined && texture.myWidth == aWidth && texture.myHeight == aHeight
+                                    && texture.myMip0ByteSize != 0 && texture.myMip0ByteSize == aByteCount;
+    if ( !validInitialUpload ) {
+        UtilLogger::Error( "RHI", "DeviceUploadTexture2D rejected: upload must exactly match a new, single-mip, single-layer TransferDst texture." );
         return false;
     }
 
@@ -1339,9 +1114,10 @@ bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const voi
 
     const VkImage  image  = it->second.myAlloc.myImage;
     const VkFormat format = it->second.myFormat;
-    impl->myVk->TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, it->second.myMipLevels );
-    impl->myVk->CopyBufferToImage( RhiVulkan::BufferGetVk( aDevice, staging ), image, aWidth, aHeight );
-    impl->myVk->TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, it->second.myMipLevels );
+    impl->myVk->myResourceContext.TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, it->second.myMipLevels );
+    impl->myVk->myResourceContext.CopyBufferToImage( RhiVulkan::BufferGetVk( aDevice, staging ), image, aWidth, aHeight );
+    impl->myVk->myResourceContext.TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                                         it->second.myMipLevels );
     SetTextureLayout( impl, it->second, Rhi_ImageLayout::ShaderReadOnly );
     DeviceDestroyBuffer( aDevice, staging );
     return true;
@@ -1383,45 +1159,7 @@ void DeviceDestroyShaderModule( Rhi_Device& aDevice, Rhi_ShaderModule& aModule )
     aModule.myId = 0;
 }
 
-VkFilter ToVkFilter( Rhi_Filter aFilter ) {
-    return aFilter == Rhi_Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-}
-
-VkSamplerMipmapMode ToVkMipmapMode( Rhi_MipmapMode aMode ) {
-    return aMode == Rhi_MipmapMode::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-}
-
-VkSamplerAddressMode ToVkAddressMode( Rhi_AddressMode aMode ) {
-    switch ( aMode ) {
-    case Rhi_AddressMode::Repeat:
-        return VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    case Rhi_AddressMode::MirroredRepeat:
-        return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
-    case Rhi_AddressMode::ClampToBorder:
-        return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-    case Rhi_AddressMode::ClampToEdge:
-    default:
-        return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    }
-}
-
-VkDescriptorType ToVkDescriptorType( Rhi_DescriptorType aType ) {
-    switch ( aType ) {
-    case Rhi_DescriptorType::Sampler:
-        return VK_DESCRIPTOR_TYPE_SAMPLER;
-    case Rhi_DescriptorType::SampledImage:
-        return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    case Rhi_DescriptorType::StorageImage:
-        return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    case Rhi_DescriptorType::UniformBuffer:
-        return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    case Rhi_DescriptorType::StorageBuffer:
-        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    case Rhi_DescriptorType::CombinedImageSampler:
-    default:
-        return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    }
-}
+// ---- Samplers, descriptors, render passes, and pipelines ------------------
 
 Rhi_Sampler DeviceCreateSampler( Rhi_Device& aDevice, const SamplerDesc& aDesc ) {
     DeviceImpl* impl = AsDevice( aDevice );
@@ -1729,71 +1467,6 @@ void DeviceDestroyPipeline( Rhi_Device& aDevice, Rhi_Pipeline& aPipeline ) {
     ForgetNonOwned( impl, aPipeline.myId );
     impl->myPipelines.erase( it );
     aPipeline.myId = 0;
-}
-
-VkSampleCountFlagBits ToVkSampleCount( uint32_t aSampleCount ) {
-    switch ( aSampleCount ) {
-    case 2:
-        return VK_SAMPLE_COUNT_2_BIT;
-    case 4:
-        return VK_SAMPLE_COUNT_4_BIT;
-    case 8:
-        return VK_SAMPLE_COUNT_8_BIT;
-    case 1:
-    default:
-        return VK_SAMPLE_COUNT_1_BIT;
-    }
-}
-
-VkAttachmentLoadOp ToVkLoadOp( Rhi_AttachmentLoadOp aOp ) {
-    switch ( aOp ) {
-    case Rhi_AttachmentLoadOp::Load:
-        return VK_ATTACHMENT_LOAD_OP_LOAD;
-    case Rhi_AttachmentLoadOp::DontCare:
-        return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    case Rhi_AttachmentLoadOp::Clear:
-    default:
-        return VK_ATTACHMENT_LOAD_OP_CLEAR;
-    }
-}
-
-VkAttachmentStoreOp ToVkStoreOp( Rhi_AttachmentStoreOp aOp ) {
-    return aOp == Rhi_AttachmentStoreOp::DontCare ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-}
-
-VkFormat ToVkVertexFormat( Rhi_VertexFormat aFormat ) {
-    switch ( aFormat ) {
-    case Rhi_VertexFormat::R32G32_Sfloat:
-        return VK_FORMAT_R32G32_SFLOAT;
-    case Rhi_VertexFormat::R32G32B32_Sfloat:
-        return VK_FORMAT_R32G32B32_SFLOAT;
-    case Rhi_VertexFormat::Undefined:
-    default:
-        return VK_FORMAT_UNDEFINED;
-    }
-}
-
-bool ToVkPrimitiveTopology( Rhi_PrimitiveTopology aTopology, VkPrimitiveTopology& aOut ) {
-    switch ( aTopology ) {
-    case Rhi_PrimitiveTopology::TriangleList:
-        aOut = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        return true;
-    default:
-        UtilLogger::Error( "RHI", "Unsupported graphics pipeline topology; create ignored." );
-        return false;
-    }
-}
-
-VkCullModeFlags ToVkCullMode( Rhi_CullMode aMode ) {
-    switch ( aMode ) {
-    case Rhi_CullMode::Front:
-        return VK_CULL_MODE_FRONT_BIT;
-    case Rhi_CullMode::Back:
-        return VK_CULL_MODE_BACK_BIT;
-    case Rhi_CullMode::None:
-    default:
-        return VK_CULL_MODE_NONE;
-    }
 }
 
 Rhi_RenderPass DeviceCreateRenderPass( Rhi_Device& aDevice, const RenderPassDesc& aDesc ) {
@@ -2360,6 +2033,8 @@ void DeviceUnmapBuffer( Rhi_Device& aDevice, Rhi_Buffer aBuffer ) {
 
 namespace RhiVulkan {
 
+// Vulkan-only bridge used while RenderCore-owned resources are progressively
+// migrated to Rhi ownership. Gfx must never include Vk_RhiBackend.h.
 Rhi_Device DeviceWrap( Vk_RhiDevice& aDevice ) {
     auto* impl       = new DeviceImpl();
     impl->myVk       = &aDevice;

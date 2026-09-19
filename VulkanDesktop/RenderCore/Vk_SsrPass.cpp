@@ -11,6 +11,7 @@
 #include "Vk_PostProcessPass.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 
 #include <glm/glm.hpp>
 
@@ -74,7 +75,7 @@ void UpdateDescriptorSetImpl( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     }
 
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
                                                      VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
     Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
@@ -205,7 +206,7 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     gpu.mySet      = gfx.mySets[ aFrameIndex ];
     gpu.myOutput   = gfx.mySsrOutput;
 
-    Rhi_ImageLayout outputLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_SsrPassDetail::gSsrLayout );
+    Rhi_ImageLayout outputLayout = VkRhiConvert::FromVkLayout( Vk_SsrPassDetail::gSsrLayout );
 
     Gfx_SsrPass::TraceInput input{};
     input.myWidth                 = extent.width;
@@ -227,7 +228,7 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
 
     Gfx_SsrPass::RecordTrace( frameCmd.Get(), gpu, input );
 
-    Vk_SsrPassDetail::gSsrLayout = Vk_FrameCmd::ImageLayoutToVk( outputLayout );
+    Vk_SsrPassDetail::gSsrLayout = VkRhiConvert::ToVkLayout( outputLayout );
 }
 
 void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
@@ -262,7 +263,7 @@ void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
     gpu.myHistoryWrite = ( writeIndex == 0u ) ? state.myGfx.myHistory0 : state.myGfx.myHistory1;
 
     Rhi_ImageLayout sceneLayout   = Rhi_ImageLayout::ShaderReadOnly;
-    Rhi_ImageLayout historyLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] );
+    Rhi_ImageLayout historyLayout = VkRhiConvert::FromVkLayout( Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] );
 
     Gfx_SsrPass::HistoryInput input{};
     input.myWidth         = extent.width;
@@ -279,7 +280,7 @@ void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
     historyLayout      = Rhi_ImageLayout::ShaderReadOnly;
     Gfx_SsrPass::RecordHistoryUpdate( frameCmd.Get(), gpu, input );
 
-    Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] = Vk_FrameCmd::ImageLayoutToVk( historyLayout );
+    Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] = VkRhiConvert::ToVkLayout( historyLayout );
     state.myHistoryWriteIndex                       = writeIndex;
     state.myHistoryReady                            = true;
 }

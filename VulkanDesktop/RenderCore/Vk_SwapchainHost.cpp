@@ -400,7 +400,7 @@ void Vk_SwapchainHost::CreateSwapChain( Vk_Renderer& aCore, VkSwapchainKHR aSupe
     aCore.mySwapchainCtx.mySwapChainImageViews.resize( imageCount );
     for ( size_t i = 0; i < imageCount; ++i ) {
         aCore.mySwapchainCtx.mySwapChainImageViews[ i ] =
-            aCore.CreateImageView( aCore.mySwapchainCtx.mySwapChainImages[ i ], surfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT );
+            aCore.Resources().CreateImageView( aCore.mySwapchainCtx.mySwapChainImages[ i ], surfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT );
     }
     const VkDevice       device     = aCore.myRhi.myDeviceCtx.myDevice;
     const VkSwapchainKHR swapchain  = aCore.mySwapchainCtx.mySwapChain;
@@ -418,7 +418,7 @@ void Vk_SwapchainHost::CreateRenderPass( Vk_Renderer& aCore ) {
     UtilLogger::Info( "RENDERPASS", "Creating render pass." );
 
     VkAttachmentDescription depthAttachment{};
-    depthAttachment.format         = aCore.FindDepthFormat();
+    depthAttachment.format         = aCore.Rhi().FindDepthFormat();
     depthAttachment.samples        = aCore.mySwapchainCtx.myMSAASamples;
     depthAttachment.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depthAttachment.storeOp        = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -558,12 +558,13 @@ void Vk_SwapchainHost::CreateFrameBuffers( Vk_Renderer& aCore ) {
 }
 
 void Vk_SwapchainHost::CreateDepthResources( Vk_Renderer& aCore ) {
-    const VkFormat depthFormat = aCore.FindDepthFormat();
-    aCore.CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, depthFormat, VK_IMAGE_TILING_OPTIMAL,
-                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1, aCore.mySwapchainCtx.myMSAASamples,
-                       aCore.mySwapchainCtx.myDepthTexture.AllocImage() );
-    aCore.mySwapchainCtx.myDepthTexture.ImageView() = aCore.CreateImageView( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT );
-    aCore.TransitionImageLayout( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1 );
+    const VkFormat depthFormat = aCore.Rhi().FindDepthFormat();
+    aCore.Resources().CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, depthFormat, VK_IMAGE_TILING_OPTIMAL,
+                                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1,
+                                   aCore.mySwapchainCtx.myMSAASamples, aCore.mySwapchainCtx.myDepthTexture.AllocImage() );
+    aCore.mySwapchainCtx.myDepthTexture.ImageView() = aCore.Resources().CreateImageView( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT );
+    aCore.Resources().TransitionImageLayout( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+                                             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1 );
 
     const VkDevice      device     = aCore.myRhi.myDeviceCtx.myDevice;
     const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
@@ -583,10 +584,10 @@ void Vk_SwapchainHost::CreateColorResources( Vk_Renderer& aCore ) {
     }
 
     const VkFormat colorFormat = aCore.mySwapchainCtx.mySwapChainImageFormat;
-    aCore.CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, colorFormat, VK_IMAGE_TILING_OPTIMAL,
-                       VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1, aCore.mySwapchainCtx.myMSAASamples,
-                       aCore.mySwapchainCtx.myColorTexture.AllocImage() );
-    aCore.mySwapchainCtx.myColorTexture.ImageView() = aCore.CreateImageView( aCore.mySwapchainCtx.myColorTexture.Image(), colorFormat, VK_IMAGE_ASPECT_COLOR_BIT );
+    aCore.Resources().CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, colorFormat, VK_IMAGE_TILING_OPTIMAL,
+                                   VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1,
+                                   aCore.mySwapchainCtx.myMSAASamples, aCore.mySwapchainCtx.myColorTexture.AllocImage() );
+    aCore.mySwapchainCtx.myColorTexture.ImageView() = aCore.Resources().CreateImageView( aCore.mySwapchainCtx.myColorTexture.Image(), colorFormat, VK_IMAGE_ASPECT_COLOR_BIT );
 
     const VkDevice      device     = aCore.myRhi.myDeviceCtx.myDevice;
     const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;

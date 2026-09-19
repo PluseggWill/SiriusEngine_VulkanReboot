@@ -197,7 +197,7 @@ void Vk_Renderer::InitRenderDevice() {
     Vk_GpuCull::Init( *this );
     Vk_GpuCull::CreateFrameBuffers( *this );
     CreateUniformBuffers();
-    SyncResourceContext();
+    myRhi.SyncResourceContext();
     Vk_DescriptorSystem::InitDeviceLayouts( *this );
     myLightingSettings = EngineConfig().GetLightingSettings();
     Vk_IblResources::Init( *this, EngineConfig().GetEnvironmentPath() );
@@ -248,9 +248,9 @@ void Vk_Renderer::LoadSceneGpuResources( const Gfx_SceneGpuLoadParams& aLoadPara
             myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myTransparentPipelineBindless : mySceneGpuCtx.myTransparentPipeline;
         const VkPipelineLayout layout =
             myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBindlessPipelineLayout : mySceneGpuCtx.myPipelineLayout;
-        SyncResourceContext();
-        mySceneGpuCtx.myResourceTables.LoadFromManifest( EngineConfig(), manifest, myRhi.myResourceContext, mySceneGpuCtx.mySceneDeletionQueue,
-                                                         mySceneGpuCtx.myTextureImageMipLevels, opaquePipe, transPipe, layout );
+        myRhi.SyncResourceContext();
+        mySceneGpuCtx.myResourceTables.LoadFromManifest( EngineConfig(), manifest, Resources(), mySceneGpuCtx.mySceneDeletionQueue, mySceneGpuCtx.myTextureImageMipLevels,
+                                                         opaquePipe, transPipe, layout );
         Gfx_ApplyMeshLocalBoundsToSceneSoA( *aLoadParams.mySceneDesc, *aLoadParams.mySceneIdTables, mySceneGpuCtx.myResourceTables.CollectMeshLocalBounds(),
                                             *aLoadParams.mySceneSoA );
     }
@@ -334,8 +334,8 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     const VkPipelineLayout layout =
         myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBindlessPipelineLayout : mySceneGpuCtx.myPipelineLayout;
 
-    mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, GetResourceContext(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe,
-                                                               transparentPipe, layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+    mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, Resources(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe, transparentPipe,
+                                                               layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
 
     // Sampler maxLod is created once at scene load; mip growth after hot reload is uncommon for DDS packs.
 
@@ -533,10 +533,6 @@ void Vk_Renderer::RecreateSurface() {
     myPlatformHost->RecreateSurface( myRhi );
 }
 
-void Vk_Renderer::SyncResourceContext() {
-    myRhi.SyncResourceContext();
-}
-
 void Vk_Renderer::InitAllocator() {
     myRhi.InitAllocator();
 }
@@ -553,9 +549,9 @@ void Vk_Renderer::CreateFrameData() {
         }
 
         // Per-frame camera UBO slab (one slot per render view).
-        VkDeviceSize bufferSize = static_cast< VkDeviceSize >( kGfxMaxRenderViews ) * static_cast< VkDeviceSize >( PadUniformBufferSize( sizeof( Gpu_CameraData ) ) );
+        VkDeviceSize bufferSize = static_cast< VkDeviceSize >( kGfxMaxRenderViews ) * static_cast< VkDeviceSize >( myRhi.PadUniformBufferSize( sizeof( Gpu_CameraData ) ) );
 
-        CreateBuffer( bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myCameraBuffer, true );
+        Resources().CreateBuffer( bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myCameraBuffer, true );
 
         // Per-frame sync primitives (fence starts signaled for first frame).
         VkSemaphoreCreateInfo semaphoreInfo{};
@@ -585,7 +581,7 @@ void Vk_Renderer::CreateInstanceSlabs() {
     const VkDeviceSize slabSize = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxInstanceSlabEntries ) * static_cast< VkDeviceSize >( InstanceSlabStride() );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( slabSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myObjectBuffer, true );
+        Resources().CreateBuffer( slabSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myObjectBuffer, true );
 
         void* mapped = nullptr;
         vmaMapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myObjectBuffer.myAllocation, &mapped );
@@ -612,8 +608,8 @@ void Vk_Renderer::CreateDrawTemplateBuffers() {
     const VkDeviceSize templateBytes = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxDrawTemplateEntries ) * sizeof( Gpu_DrawTemplate );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( indirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawIndirectBuffer, true );
-        CreateBuffer( templateBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawTemplateBuffer, true );
+        Resources().CreateBuffer( indirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawIndirectBuffer, true );
+        Resources().CreateBuffer( templateBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawTemplateBuffer, true );
 
         void* indirectMapped = nullptr;
         void* templateMapped = nullptr;
@@ -647,7 +643,7 @@ void Vk_Renderer::CreateEntityRecordBuffers() {
     const VkDeviceSize recordBytes = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxEntitySlots ) * sizeof( Gpu_EntityRecord );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( recordBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myEntityRecordBuffer, true );
+        Resources().CreateBuffer( recordBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myEntityRecordBuffer, true );
 
         void* recordMapped = nullptr;
         vmaMapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myEntityRecordBuffer.myAllocation, &recordMapped );
@@ -669,13 +665,13 @@ void Vk_Renderer::CreateEntityRecordBuffers() {
 void Vk_Renderer::CreateUniformBuffers() {
     // Device-scoped env UBO slab (CPU defaults at scene load; App_InitScenePresentation).
     // Each in-flight frame uses a static slice offset (not UNIFORM_BUFFER_DYNAMIC).
-    const size_t envDataBufferSize = MAX_FRAMES_IN_FLIGHT * PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) );
-    CreateBuffer( envDataBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myEnvDataBuffer, true );
+    const size_t envDataBufferSize = MAX_FRAMES_IN_FLIGHT * myRhi.PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) );
+    Resources().CreateBuffer( envDataBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myEnvDataBuffer, true );
 
     myRhi.myDeviceCtx.myDeletionQueue.pushFunction( [ = ]() { vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myEnvDataBuffer.myBuffer, myEnvDataBuffer.myAllocation ); } );
 
-    const size_t lightingGlobalsSize = MAX_FRAMES_IN_FLIGHT * PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) );
-    CreateBuffer( lightingGlobalsSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myLightingGlobalsBuffer, true );
+    const size_t lightingGlobalsSize = MAX_FRAMES_IN_FLIGHT * myRhi.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) );
+    Resources().CreateBuffer( lightingGlobalsSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myLightingGlobalsBuffer, true );
     myRhi.myDeviceCtx.myDeletionQueue.pushFunction(
         [ = ]() { vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myLightingGlobalsBuffer.myBuffer, myLightingGlobalsBuffer.myAllocation ); } );
 }
@@ -1164,11 +1160,7 @@ VkExtent2D Vk_Renderer::ChooseSwapExtent( const VkSurfaceCapabilitiesKHR& aCapab
     }
 }
 
-VkShaderModule Vk_Renderer::CreateShaderModule( const std::vector< char >& someShaderCode ) const {
-    return myRhi.CreateShaderModule( someShaderCode );
-}
-
-VkShaderModule Vk_Renderer::CreateShaderModule( const std::string aShaderPath ) const {
+VkShaderModule Vk_Renderer::LoadShaderModule( const std::string& aShaderPath ) const {
     UtilLogger::Debug( "SHADER", "Loading shader module: " + aShaderPath );
     const auto shaderCode = UtilLoader::ReadFile( EngineConfig(), aShaderPath );
 
@@ -1197,81 +1189,8 @@ void Vk_Renderer::SetGraphicsDynamicState( VkCommandBuffer aCommandBuffer, const
     vkCmdSetLineWidth( aCommandBuffer, 1.0f );
 }
 
-uint32_t Vk_Renderer::FindMemoryType( uint32_t aTypeFiler, VkMemoryPropertyFlags someProperties ) const {
-    VkPhysicalDeviceMemoryProperties memProperties;
-    vkGetPhysicalDeviceMemoryProperties( myRhi.myDeviceCtx.myPhysicalDevice, &memProperties );
-
-    for ( uint32_t i = 0; i < memProperties.memoryTypeCount; i++ ) {
-        if ( ( aTypeFiler & ( 1 << i ) ) && ( memProperties.memoryTypes[ i ].propertyFlags & someProperties ) == someProperties ) {
-            return i;
-        }
-    }
-
-    throw std::runtime_error( "failed to find suitable memory type!" );
-}
-
-void Vk_Renderer::CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool isExclusive ) const {
-    myRhi.CreateBuffer( aSize, aBufferUsage, aMemoryUsage, aBuffer, isExclusive );
-}
-
-void Vk_Renderer::CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    myRhi.CopyBuffer( aSrcBuffer, aDstBuffer, aSize );
-}
-
-void Vk_Renderer::CopyBufferGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    myRhi.CopyBufferOnGraphicsQueue( aSrcBuffer, aDstBuffer, aSize );
-}
-
 size_t Vk_Renderer::InstanceSlabStride() const {
-    return PadUniformBufferSize( sizeof( Gpu_ObjectData ) );
-}
-
-// Per-frame UBO upload is delegated to Vk_FrameUniformUploader.
-void Vk_Renderer::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                               Vk_AllocatedImage& anImage ) const {
-    myRhi.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, anImage );
-}
-
-void Vk_Renderer::CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                               VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myRhi.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
-}
-
-void Vk_Renderer::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                               VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myRhi.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
-}
-
-void Vk_Renderer::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const {
-    myRhi.TransitionImageLayout( aImage, aFormat, anOldLayout, aNewLayout, aMipLevel );
-}
-
-void Vk_Renderer::CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const {
-    myRhi.CopyBufferToImage( aBuffer, aImage, aWidth, aHeight );
-}
-
-void Vk_Renderer::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const {
-    myRhi.GenerateMipmaps( aImage, aImageFormat, aTexWidth, aTexHeight, aMipLevel );
-}
-
-VkImageView Vk_Renderer::CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel ) const {
-    return myRhi.CreateImageView( anImage, aFormat, anAspect, aMipLevel );
-}
-
-VkFormat Vk_Renderer::FindSupportedFormat( const std::vector< VkFormat >& someCandidates, VkImageTiling aTiling, VkFormatFeatureFlagBits someFeatures ) const {
-    return myRhi.FindSupportedFormat( someCandidates, aTiling, someFeatures );
-}
-
-VkFormat Vk_Renderer::FindDepthFormat() const {
-    return myRhi.FindDepthFormat();
-}
-
-bool Vk_Renderer::HasStencilComponent( VkFormat aFormat ) const {
-    return myRhi.HasStencilComponent( aFormat );
-}
-
-VkSampleCountFlagBits Vk_Renderer::GetMaxUsableSampleCount() const {
-    return myRhi.GetMaxUsableSampleCount();
+    return myRhi.PadUniformBufferSize( sizeof( Gpu_ObjectData ) );
 }
 
 void Vk_Renderer::BeginImGuiFrame() {
@@ -1297,10 +1216,6 @@ void Vk_Renderer::OnPlatformFrameStart( std::chrono::high_resolution_clock::time
 void Vk_Renderer::SetFrameInputSampleTime( std::chrono::high_resolution_clock::time_point aSampleTime ) {
     myPlatformCtx.myFrameInputSampleTime    = aSampleTime;
     myPlatformCtx.myHasFrameInputSampleTime = true;
-}
-
-size_t Vk_Renderer::PadUniformBufferSize( size_t anOriginalSize ) const {
-    return myRhi.PadUniformBufferSize( anOriginalSize );
 }
 
 void Vk_Renderer::SetPlatformWindow( GLFWwindow* aWindow ) {
