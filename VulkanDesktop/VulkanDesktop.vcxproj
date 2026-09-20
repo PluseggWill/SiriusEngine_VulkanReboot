@@ -250,6 +250,7 @@
     <ClCompile Include="RenderCore\Vk_GfxPipelineCache.cpp" />
     <ClCompile Include="RenderCore\Vk_RenderDoc.cpp" />
     <ClCompile Include="RenderCore\Vk_ResourceContext.cpp" />
+    <ClCompile Include="RenderCore\Vk_StagingRing.cpp" />
     <ClCompile Include="RenderCore\Vk_ResourceTables.cpp" />
     <ClCompile Include="RenderCore\Vk_Initializer.cpp" />
     <ClCompile Include="RenderCore\Vk_Pipeline.cpp" />
@@ -365,6 +366,7 @@
     <ClInclude Include="RenderCore\Vk_DeviceCapabilities.h" />
     <ClInclude Include="RenderCore\Vk_GpuProfiler.h" />
     <ClInclude Include="RenderCore\Vk_SubmissionTimeline.h" />
+    <ClInclude Include="RenderCore\Vk_StagingRing.h" />
     <ClInclude Include="Rhi\Rhi_Handles.h" />
     <ClInclude Include="Rhi\Rhi.h" />
     <ClInclude Include="Rhi\Rhi_Enums.h" />
@@ -457,6 +459,7 @@
     <ClInclude Include="Util\Util_ObjLoad.h" />
     <ClInclude Include="Util\Util_ObjectivePanel.h" />
     <ClInclude Include="Util\Util_Logger.h" />
+    <ClInclude Include="Util\Util_WorkerPool.h" />
     <ClInclude Include="Util\Util_VulkanResult.h" />
     <ClInclude Include="Platform\Pf_FrameHooks.h" />
     <ClInclude Include="Platform\Pf_PlatformHost.h" />

@@ -7,7 +7,7 @@
 |---|---|---|---|
 | 1 | M0.1 GPU timestamp + capability tier | 已完成 | 版本/能力日志；frame/pass GPU 时间；CI 与双 smoke |
 | 2 | M0.2 Synchronization2 + timeline + deferred destruction | 已完成 | 上传和资源退休不依赖 queue/device idle；validation clean |
-| 3 | M0.3 异步资源流送与 staging ring | 下一项 | render thread 无文件 IO；上传有批次、预算和完成值 |
+| 3 | M0.3 异步资源流送与 staging ring | 进行中 | render thread 无文件 IO；上传有批次、预算和完成值 |
 | 4 | M0.4 Render Graph transient resource pool | 未开始 | first/last use、复用/alias、自动 barrier、内存统计 |
 | 5 | M1.1 完整 clustered lights | 未开始 | point/spot lights、真实 Z slices、overflow 可观测 |
 | 6 | M1.2 Hi-Z occlusion + compaction + LOD | 未开始 | 无错误剔除；indirect count；固定场景性能对比 |
@@ -34,12 +34,24 @@
 - 最终 device shutdown、WSI 重建和截图读回仍保留显式全局等待，因为它们是设备/呈现生命周期边界，不属于普通资源退休。
 - GfxTests 覆盖完成值排序与 shutdown flush；CPU/GPU cull smoke 和 validation smoke 均通过。
 
-## 下一项：M0.3
+## M0.3 已落地：基础设施
 
-把“同步上传”演进为有预算的异步流送：
+第一批改动已经把资源加载拆成两条职责明确的流水线：
 
-1. 建立持久 mapped staging ring，按 transfer 完成值回收区间。
-2. 把文件读取、解码与 GPU 上传拆成 worker / render-thread 两段队列。
-3. 每帧限制上传字节和提交次数，避免资源加载制造长帧。
-4. 给纹理/mesh 增加 `Loading → Resident → Failed` 状态与默认资源回退。
-5. 记录排队字节、上传带宽、等待和显存占用，形成固定场景验收数据。
+1. `Util_WorkerPool` 在最多 4 个有界 worker 上读取、解码 texture/mesh；worker 产物只有普通 CPU 内存，不接触 Vulkan。
+2. `Vk_TextureCpuData` 把纹理解码与 GPU image 创建分开；mesh 也先生成 `Gfx_MeshCpu`，再交给渲染线程上传。
+3. `Vk_StagingRing` 持有一块 persistent-mapped VMA buffer；绝对 head/tail 计数处理环绕，区间按 upload timeline 完成值回收。
+4. scene texture、mesh、RHI texture upload 和默认纹理共用 staging ring，不再为每份资源反复 create/map/destroy staging buffer。
+5. scene upload 把 layout、copy、mipmap 与 mesh copy 合并到 graphics upload batch；每 32 MiB 切一个 chunk。Sponza 147.6 MB 上传从 76 次 submit 降为 5 次。
+6. texture/mesh 显式记录 `Loading → Resident / Failed`；解码失败时分别使用 1×1 洋红纹理与洋红三角形，句柄表不会出现半初始化对象。
+7. `[STREAM]` 日志记录 worker 数、排队/上传字节、decode 时间、submit 数、CPU wait、带宽、staging 峰值和 device-local VMA budget。
+8. GfxTests 覆盖 ring 环绕/按完成值回收、超大分配拒绝，以及 worker 结果与异常回传。
+
+当前 scene activation 仍会在创建 descriptor 前把 CPU future 和 GPU batch 全部 drain 完成；这保证现有调用方行为不变，但还不是“边渲染边替换资源”。
+
+## M0.3 下一切片
+
+1. 把 decode future 与待上传包提升为 renderer-owned streaming queue，不在 `LoadFromManifest` 内等待全部 future。
+2. 每帧只 pump 一个 upload chunk，并限制 submit 次数；未完成资源持续使用 fallback。
+3. 完成值到达后原子替换 texture/mesh 表项，刷新受影响 descriptor，再通过 graphics timeline 退休旧资源。
+4. 将材质热重载接入同一队列，记录 fixed-scene 长帧 P95/P99，完成 M0.3 验收后再进入 M0.4。

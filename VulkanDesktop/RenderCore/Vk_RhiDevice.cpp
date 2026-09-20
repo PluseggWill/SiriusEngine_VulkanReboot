@@ -59,7 +59,18 @@ void Vk_RhiDevice::InitAllocator() {
     vmaCreateAllocator( &allocatorInfo, &myDeviceCtx.myAllocator );
     SyncResourceContext();
 
+    try {
+        myResourceContext.InitUploadSystem( myDeviceCtx.myCapabilities.myTimelineSemaphore );
+    }
+    catch ( ... ) {
+        vmaDestroyAllocator( myDeviceCtx.myAllocator );
+        myDeviceCtx.myAllocator = VK_NULL_HANDLE;
+        throw;
+    }
+
     myDeviceCtx.myDeletionQueue.pushFunction( [ this ]() { vmaDestroyAllocator( myDeviceCtx.myAllocator ); } );
+    // DeletionQueue is LIFO, so the staging buffer/timeline are destroyed before VMA.
+    myDeviceCtx.myDeletionQueue.pushFunction( [ this ]() { myResourceContext.ShutdownUploadSystem(); } );
 }
 
 VkShaderModule Vk_RhiDevice::CreateShaderModule( const std::vector< char >& someShaderCode ) const {

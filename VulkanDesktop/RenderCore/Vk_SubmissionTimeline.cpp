@@ -88,15 +88,21 @@ bool Vk_SubmissionTimeline::WaitFor( uint64_t aCompletionValue, uint64_t aTimeou
     return vkWaitSemaphores( myDevice, &waitInfo, aTimeoutNanoseconds ) == VK_SUCCESS;
 }
 
+uint64_t Vk_SubmissionTimeline::CompletedValue() const {
+    if ( !IsEnabled() ) {
+        return myLastSubmittedValue;
+    }
+
+    uint64_t completedValue = 0;
+    return vkGetSemaphoreCounterValue( myDevice, mySemaphore, &completedValue ) == VK_SUCCESS ? completedValue : 0;
+}
+
 void Vk_SubmissionTimeline::CollectRetired() {
     if ( !IsEnabled() ) {
         return;
     }
 
-    uint64_t completedValue = 0;
-    if ( vkGetSemaphoreCounterValue( myDevice, mySemaphore, &completedValue ) == VK_SUCCESS ) {
-        myRetired.Collect( completedValue );
-    }
+    myRetired.Collect( CompletedValue() );
 }
 
 void Vk_SubmissionTimeline::RetireAfterLastSubmit( std::function< void() >&& aDeletor ) {

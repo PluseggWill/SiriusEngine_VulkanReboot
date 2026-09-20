@@ -22,11 +22,13 @@
 #include "../RenderCore/Vk_RhiBackend.h"
 #include "../RenderCore/Vk_RhiConversions.h"
 #include "../RenderCore/Vk_RhiDevice.h"
+#include "../RenderCore/Vk_StagingRing.h"
 #include "../RenderCore/Vk_SubmissionTimeline.h"
 #include "../Rhi/Rhi_CommandList.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_ResolvePath.h"
+#include "../Util/Util_WorkerPool.h"
 
 #include <vulkan/vulkan.h>
 
@@ -869,6 +871,47 @@ void TestDeferredDeletionQueue() {
     Expect( destroyed.back() == 99 && queue.PendingCount() == 0, "deferred deletion flush handles shutdown" );
 }
 
+void TestStagingRingAllocator() {
+    Vk_StagingRingAllocator ring;
+    ring.Init( 32 );
+
+    Vk_StagingReservation first{};
+    Vk_StagingReservation second{};
+    Vk_StagingReservation wrapped{};
+    Expect( ring.TryReserve( 12, 4, first ) && first.myOffset == 0, "staging ring: first reservation" );
+    Expect( ring.TryReserve( 12, 4, second ) && second.myOffset == 12, "staging ring: second reservation" );
+    ring.Commit( first, 1 );
+    ring.Commit( second, 2 );
+
+    ring.Collect( 1 );
+    Expect( ring.PendingCount() == 1 && ring.UsedBytes() == 12, "staging ring: completion value reclaims oldest range" );
+    Expect( ring.TryReserve( 12, 4, wrapped ) && wrapped.myOffset == 0, "staging ring: allocation wraps without straddling buffer end" );
+    ring.Commit( wrapped, 3 );
+    Expect( ring.PeakUsedBytes() == 32, "staging ring: wrap padding contributes to capacity" );
+
+    ring.Collect( 3 );
+    Expect( ring.PendingCount() == 0 && ring.UsedBytes() == 0, "staging ring: completed ranges fully reclaimed" );
+
+    Vk_StagingReservation tooLarge{};
+    Expect( !ring.TryReserve( 33, 4, tooLarge ), "staging ring: oversized upload rejected" );
+}
+
+void TestWorkerPool() {
+    Util_WorkerPool workers( 2 );
+    auto            value   = workers.Enqueue( []() { return 42; } );
+    auto            failing = workers.Enqueue( []() -> int { throw std::runtime_error( "worker failure" ); } );
+    Expect( value.get() == 42, "worker pool: result crosses CPU queue" );
+
+    bool propagated = false;
+    try {
+        ( void )failing.get();
+    }
+    catch ( const std::runtime_error& ) {
+        propagated = true;
+    }
+    Expect( propagated, "worker pool: decode exceptions propagate to render-thread consumer" );
+}
+
 void TestRhiOpaqueDeviceAndCommandList() {
     // Gfx-facing path: only Rhi/ headers (vulkan included elsewhere in this TU for legacy Vk_RhiDevice test).
     Rhi_Device device = Rhi::DeviceCreateHeadless( false );
@@ -1178,6 +1221,8 @@ int main() {
     TestRhiVulkanConversions();
     TestVulkanCapabilityTiers();
     TestDeferredDeletionQueue();
+    TestStagingRingAllocator();
+    TestWorkerPool();
     TestRhiDeviceHeadlessConstruct();
     TestRhiOpaqueDeviceAndCommandList();
     TestRhiComputeCreateSurface();

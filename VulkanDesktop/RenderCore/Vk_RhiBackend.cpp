@@ -1173,30 +1173,16 @@ bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const voi
         return false;
     }
 
-    Rhi::BufferDesc stagingDesc{};
-    stagingDesc.mySizeBytes = aByteCount;
-    stagingDesc.myUsage     = Rhi_BufferUsage::TransferSrc;
-    stagingDesc.myMemory    = Rhi_MemoryUsage::CpuToGpu;
-    Rhi_Buffer staging      = DeviceCreateBuffer( aDevice, stagingDesc );
-    if ( !staging ) {
-        return false;
-    }
-    void* mapped = DeviceMapBuffer( aDevice, staging );
-    if ( mapped == nullptr ) {
-        DeviceDestroyBuffer( aDevice, staging );
-        return false;
-    }
-    std::memcpy( mapped, aPixels, aByteCount );
-    DeviceUnmapBuffer( aDevice, staging );
+    Vk_StagingSlice staging = impl->myVk->myResourceContext.StageBytes( aPixels, static_cast< VkDeviceSize >( aByteCount ) );
 
     const VkImage  image  = it->second.myAlloc.myImage;
     const VkFormat format = it->second.myFormat;
     impl->myVk->myResourceContext.TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, it->second.myMipLevels );
-    impl->myVk->myResourceContext.CopyBufferToImage( RhiVulkan::BufferGetVk( aDevice, staging ), image, aWidth, aHeight );
+    const uint64_t completion = impl->myVk->myResourceContext.CopyBufferToImage( staging.myBuffer, image, aWidth, aHeight, staging.myReservation.myOffset );
+    impl->myVk->myResourceContext.RetireStagingSlice( staging, completion );
     impl->myVk->myResourceContext.TransitionImageLayout( image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                                          it->second.myMipLevels );
     SetTextureLayout( impl, it->second, Rhi_ImageLayout::ShaderReadOnly );
-    DeviceDestroyBuffer( aDevice, staging );
     return true;
 }
 

@@ -6,13 +6,19 @@
 #include "../Gfx/Scene/Gfx_MeshCpu.h"
 #include "Vk_AllocatedResource.h"
 
+#include <cstdint>
 #include <glm/glm.hpp>
 
 struct Vk_ResourceContext;
 
+// Streaming state is separate from handle validity. Failed resources still own
+// a small fallback GPU object, so descriptor and draw code remain simple.
+enum class Vk_ResourceResidency : uint8_t { Loading, Resident, Failed };
+
 struct Vk_TextureResource {
-    Vk_AllocatedImage myAllocImage{};
-    VkImageView       myImageView = VK_NULL_HANDLE;
+    Vk_AllocatedImage    myAllocImage{};
+    VkImageView          myImageView = VK_NULL_HANDLE;
+    Vk_ResourceResidency myResidency = Vk_ResourceResidency::Loading;
 
     VkImage& Image() {
         return myAllocImage.myImage;
@@ -59,10 +65,11 @@ inline Gpu_MaterialParams Vk_MaterialResourceToGpuParams( const Vk_MaterialResou
 }
 
 struct Vk_MeshResource {
-    Gfx_MeshCpu        myCpu{};
-    uint32_t           myIndexCount = 0;
-    Vk_AllocatedBuffer myVertexBuffer{};
-    Vk_AllocatedBuffer myIndexBuffer{};
+    Gfx_MeshCpu          myCpu{};
+    uint32_t             myIndexCount = 0;
+    Vk_AllocatedBuffer   myVertexBuffer{};
+    Vk_AllocatedBuffer   myIndexBuffer{};
+    Vk_ResourceResidency myResidency = Vk_ResourceResidency::Loading;
 
     const Gfx_Bounds& myLocalBounds() const {
         return myCpu.myLocalBounds;

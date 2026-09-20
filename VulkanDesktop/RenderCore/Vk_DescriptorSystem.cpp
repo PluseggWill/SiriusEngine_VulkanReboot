@@ -98,34 +98,24 @@ void Vk_DescriptorSystem::EnsureBindlessDefaultTexture( Vk_Renderer& aCore ) {
         return;
     }
 
-    Vk_ResourceContext context{};
-    context.Bind( aCore.myRhi.myDeviceCtx.myDevice, aCore.myRhi.myDeviceCtx.myAllocator, aCore.myRhi.myDeviceCtx.myPhysicalDevice, aCore.myRhi.myDeviceCtx.myGraphicsQueue,
-                  aCore.myRhi.myDeviceCtx.myTransferQueue, aCore.myRhi.myDeviceCtx.myGraphicsCommandPool, aCore.myRhi.myDeviceCtx.myTransferCommandPool,
-                  aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value_or( 0 ), aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value_or( 0 ) );
+    const Vk_ResourceContext& context = aCore.Resources();
 
     static constexpr uint8_t      kWhiteRgba[ 4 ] = { 255, 255, 255, 255 };
     static constexpr uint32_t     kWidth          = 1;
     static constexpr uint32_t     kHeight         = 1;
     static constexpr VkDeviceSize kImageSize      = 4;
 
-    Vk_AllocatedBuffer stagingBuffer{};
-    context.CreateBuffer( kImageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
-
-    void* mapped = nullptr;
-    vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, stagingBuffer.myAllocation, &mapped );
-    std::memcpy( mapped, kWhiteRgba, sizeof( kWhiteRgba ) );
-    vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, stagingBuffer.myAllocation );
+    Vk_StagingSlice staging = context.StageBytes( kWhiteRgba, kImageSize );
 
     const VkExtent3D    extent{ kWidth, kHeight, 1 };
     Vk_TextureResource& texture = aCore.myRhi.myDeviceCtx.myBindlessDefaultTexture;
     context.CreateImage( extent, kBindlessDefaultTextureFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VMA_MEMORY_USAGE_GPU_ONLY, 1, VK_SAMPLE_COUNT_1_BIT, texture.AllocImage() );
     context.TransitionImageLayout( texture.Image(), kBindlessDefaultTextureFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1 );
-    context.CopyBufferToImage( stagingBuffer.myBuffer, texture.Image(), kWidth, kHeight );
+    const uint64_t completion = context.CopyBufferToImage( staging.myBuffer, texture.Image(), kWidth, kHeight, staging.myReservation.myOffset );
+    context.RetireStagingSlice( staging, completion );
     context.TransitionImageLayout( texture.Image(), kBindlessDefaultTextureFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1 );
     texture.ImageView() = context.CreateImageView( texture.Image(), kBindlessDefaultTextureFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1 );
-
-    vmaDestroyBuffer( aCore.myRhi.myDeviceCtx.myAllocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
 
     const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
     const VkDevice      device     = aCore.myRhi.myDeviceCtx.myDevice;
@@ -476,20 +466,15 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
         tex.ImageView() = aCore.Resources().CreateImageView( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT );
 
         // Upload a single white pixel.
-        const uint8_t      white[ 4 ] = { 255, 255, 255, 255 };
-        Vk_AllocatedBuffer staging{};
-        aCore.Resources().CreateBuffer( 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, staging, true );
-        void* mapped = nullptr;
-        vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, staging.myAllocation, &mapped );
-        memcpy( mapped, white, 4 );
-        vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, staging.myAllocation );
+        const uint8_t white[ 4 ] = { 255, 255, 255, 255 };
 
-        const Vk_ResourceContext& rc = aCore.Resources();
+        const Vk_ResourceContext& rc      = aCore.Resources();
+        Vk_StagingSlice           staging = rc.StageBytes( white, sizeof( white ) );
         rc.TransitionImageLayout( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1 );
-        rc.CopyBufferToImage( staging.myBuffer, tex.Image(), 1, 1 );
+        const uint64_t completion = rc.CopyBufferToImage( staging.myBuffer, tex.Image(), 1, 1, staging.myReservation.myOffset );
+        rc.RetireStagingSlice( staging, completion );
         rc.TransitionImageLayout( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1 );
 
-        vmaDestroyBuffer( aCore.myRhi.myDeviceCtx.myAllocator, staging.myBuffer, staging.myAllocation );
         aoInfo.sampler     = aCore.mySceneGpuCtx.myTextureSampler;
         aoInfo.imageView   = tex.ImageView();
         aoInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

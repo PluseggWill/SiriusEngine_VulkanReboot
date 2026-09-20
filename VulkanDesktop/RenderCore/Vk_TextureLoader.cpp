@@ -81,21 +81,15 @@ std::string PrefilterMipSubdir( const std::string& aRootDir, uint32_t aMip ) {
 bool Upload2DImage( const Vk_ResourceContext& aContext, VkFormat aFormat, int aWidth, int aHeight, const uint8_t* aPixels, uint32_t aMipLevels,
                     Vk_TextureResource& aTextureOut ) {
     const VkDeviceSize imageSize = static_cast< VkDeviceSize >( aWidth ) * static_cast< VkDeviceSize >( aHeight ) * 4;
-    const VmaAllocator allocator = aContext.myAllocator;
-
-    Vk_AllocatedBuffer stagingBuffer{};
-    aContext.CreateBuffer( imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
-
-    void* data = nullptr;
-    vmaMapMemory( allocator, stagingBuffer.myAllocation, &data );
-    std::memcpy( data, aPixels, static_cast< size_t >( imageSize ) );
-    vmaUnmapMemory( allocator, stagingBuffer.myAllocation );
+    Vk_StagingSlice    staging   = aContext.StageBytes( aPixels, imageSize );
 
     const VkExtent3D texExtent = { static_cast< uint32_t >( aWidth ), static_cast< uint32_t >( aHeight ), 1 };
     aContext.CreateImage( texExtent, aFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VMA_MEMORY_USAGE_GPU_ONLY, aMipLevels, VK_SAMPLE_COUNT_1_BIT, aTextureOut.AllocImage() );
     aContext.TransitionImageLayout( aTextureOut.Image(), aFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aMipLevels );
-    aContext.CopyBufferToImage( stagingBuffer.myBuffer, aTextureOut.Image(), static_cast< uint32_t >( aWidth ), static_cast< uint32_t >( aHeight ) );
+    const uint64_t completion = aContext.CopyBufferToImage( staging.myBuffer, aTextureOut.Image(), static_cast< uint32_t >( aWidth ), static_cast< uint32_t >( aHeight ),
+                                                            staging.myReservation.myOffset );
+    aContext.RetireStagingSlice( staging, completion );
 
     if ( aMipLevels > 1 ) {
         aContext.GenerateMipmaps( aTextureOut.Image(), aFormat, aWidth, aHeight, aMipLevels );
@@ -105,13 +99,11 @@ bool Upload2DImage( const Vk_ResourceContext& aContext, VkFormat aFormat, int aW
     }
 
     aTextureOut.ImageView() = aContext.CreateImageView( aTextureOut.Image(), aFormat, VK_IMAGE_ASPECT_COLOR_BIT, aMipLevels );
-    vmaDestroyBuffer( allocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
     return true;
 }
 
 bool UploadBcImage( const Vk_ResourceContext& aContext, const Util_DecodedBcImage& aImage, Vk_TextureResource& aTextureOut ) {
-    const VkFormat     vkFormat  = ToVkFormat( aImage.myFormat );
-    const VmaAllocator allocator = aContext.myAllocator;
+    const VkFormat vkFormat = ToVkFormat( aImage.myFormat );
     if ( vkFormat == VK_FORMAT_UNDEFINED ) {
         throw std::runtime_error( "UploadBcImage: unsupported BC format" );
     }
@@ -126,78 +118,94 @@ bool UploadBcImage( const Vk_ResourceContext& aContext, const Util_DecodedBcImag
         throw std::runtime_error( "UploadBcImage: mip payload size mismatch" );
     }
 
-    Vk_AllocatedBuffer stagingBuffer{};
-    aContext.CreateBuffer( static_cast< VkDeviceSize >( aImage.myData.size() ), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
-
-    void* data = nullptr;
-    vmaMapMemory( allocator, stagingBuffer.myAllocation, &data );
-    std::memcpy( data, aImage.myData.data(), aImage.myData.size() );
-    vmaUnmapMemory( allocator, stagingBuffer.myAllocation );
+    Vk_StagingSlice staging = aContext.StageBytes( aImage.myData.data(), static_cast< VkDeviceSize >( aImage.myData.size() ) );
 
     const VkExtent3D texExtent = { aImage.myWidth, aImage.myHeight, 1 };
     // BC images are not blit-filtered; only TRANSFER_DST + SAMPLED (no runtime mipgen).
     aContext.CreateImage( texExtent, vkFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VMA_MEMORY_USAGE_GPU_ONLY,
                           aImage.myMipCount, VK_SAMPLE_COUNT_1_BIT, aTextureOut.AllocImage() );
     aContext.TransitionImageLayout( aTextureOut.Image(), vkFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aImage.myMipCount );
-    aContext.CopyBufferToImageMips( stagingBuffer.myBuffer, aTextureOut.Image(), aImage.myWidth, aImage.myHeight, aImage.myMipCount, mipOffsets.data() );
+    const uint64_t completion = aContext.CopyBufferToImageMips( staging.myBuffer, aTextureOut.Image(), aImage.myWidth, aImage.myHeight, aImage.myMipCount, mipOffsets.data(),
+                                                                staging.myReservation.myOffset );
+    aContext.RetireStagingSlice( staging, completion );
     aContext.TransitionImageLayout( aTextureOut.Image(), vkFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, aImage.myMipCount );
 
     aTextureOut.ImageView() = aContext.CreateImageView( aTextureOut.Image(), vkFormat, VK_IMAGE_ASPECT_COLOR_BIT, aImage.myMipCount );
-    vmaDestroyBuffer( allocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
     return true;
 }
 
 }  // namespace
 
-bool Vk_TextureLoader::LoadTexture( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, Vk_TextureResource& aTextureOut,
-                                    uint32_t& aTextureMipLevel, int aSrgb ) {
+Vk_TextureCpuData Vk_TextureLoader::DecodeTexture( const Util_EngineConfig& aConfig, const std::string& aFilename, int aSrgb ) {
     const std::string resolvedPath = UtilLoader::ResolvePath( aConfig, aFilename );
-    UtilLogger::Info( "RESOURCE", "Loading texture from disk: " + resolvedPath );
+    UtilLogger::Info( "STREAM", "Worker decoding texture: " + resolvedPath );
+
+    Vk_TextureCpuData result{};
 
     if ( EndsWithIgnoreCase( resolvedPath, ".dds" ) ) {
-        const bool          preferSrgb = aSrgb < 0 ? !UtilDdsDecode::PathSuggestsLinear( resolvedPath ) : aSrgb != 0;
-        Util_DecodedBcImage decoded{};
-        if ( !UtilDdsDecode::LoadBcFromFile( resolvedPath, decoded, preferSrgb ) ) {
+        const bool preferSrgb = aSrgb < 0 ? !UtilDdsDecode::PathSuggestsLinear( resolvedPath ) : aSrgb != 0;
+        if ( !UtilDdsDecode::LoadBcFromFile( resolvedPath, result.myBc, preferSrgb ) ) {
             throw std::runtime_error( "failed to load DDS texture image!" );
         }
         if ( aSrgb >= 0 ) {
-            switch ( decoded.myFormat ) {
+            switch ( result.myBc.myFormat ) {
             case Util_BcFormat::Bc1Unorm:
             case Util_BcFormat::Bc1Srgb:
-                decoded.myFormat = aSrgb ? Util_BcFormat::Bc1Srgb : Util_BcFormat::Bc1Unorm;
+                result.myBc.myFormat = aSrgb ? Util_BcFormat::Bc1Srgb : Util_BcFormat::Bc1Unorm;
                 break;
             case Util_BcFormat::Bc2Unorm:
             case Util_BcFormat::Bc2Srgb:
-                decoded.myFormat = aSrgb ? Util_BcFormat::Bc2Srgb : Util_BcFormat::Bc2Unorm;
+                result.myBc.myFormat = aSrgb ? Util_BcFormat::Bc2Srgb : Util_BcFormat::Bc2Unorm;
                 break;
             case Util_BcFormat::Bc3Unorm:
             case Util_BcFormat::Bc3Srgb:
-                decoded.myFormat = aSrgb ? Util_BcFormat::Bc3Srgb : Util_BcFormat::Bc3Unorm;
+                result.myBc.myFormat = aSrgb ? Util_BcFormat::Bc3Srgb : Util_BcFormat::Bc3Unorm;
                 break;
             case Util_BcFormat::Bc7Unorm:
             case Util_BcFormat::Bc7Srgb:
-                decoded.myFormat = aSrgb ? Util_BcFormat::Bc7Srgb : Util_BcFormat::Bc7Unorm;
+                result.myBc.myFormat = aSrgb ? Util_BcFormat::Bc7Srgb : Util_BcFormat::Bc7Unorm;
                 break;
             default:
                 break;
             }
         }
-        aTextureMipLevel = decoded.myMipCount;
-        UtilLogger::Info( "RESOURCE", std::string( "DDS BC upload format=" ) + UtilDdsDecode::FormatName( decoded.myFormat ) + " size=" + std::to_string( decoded.myWidth )
-                                          + "x" + std::to_string( decoded.myHeight ) + " mips=" + std::to_string( decoded.myMipCount ) );
-        return UploadBcImage( aContext, decoded, aTextureOut );
+        result.myBlockCompressed = true;
+        result.myFormat          = ToVkFormat( result.myBc.myFormat );
+        result.myMipLevels       = result.myBc.myMipCount;
+        UtilLogger::Info( "STREAM", std::string( "Decoded DDS format=" ) + UtilDdsDecode::FormatName( result.myBc.myFormat ) + " size=" + std::to_string( result.myBc.myWidth )
+                                        + "x" + std::to_string( result.myBc.myHeight ) + " mips=" + std::to_string( result.myBc.myMipCount ) );
+        return result;
     }
 
-    Util_DecodedRgba8Image decoded{};
-    if ( !UtilImageDecode::LoadRgba8FromFile( resolvedPath, decoded ) ) {
+    if ( !UtilImageDecode::LoadRgba8FromFile( resolvedPath, result.myRgba8 ) ) {
         throw std::runtime_error( "failed to load texture image!" );
     }
 
     const bool useRuntimeMipmap = aConfig.GetFeatures().myRuntimeMipmap;
-    aTextureMipLevel            = useRuntimeMipmap ? static_cast< uint32_t >( std::floor( std::log2( std::max( decoded.myWidth, decoded.myHeight ) ) ) ) + 1 : 1;
+    result.myMipLevels          = useRuntimeMipmap ? static_cast< uint32_t >( std::floor( std::log2( std::max( result.myRgba8.myWidth, result.myRgba8.myHeight ) ) ) ) + 1 : 1;
+    result.myFormat             = aSrgb == 0 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB;
+    return result;
+}
 
-    return Upload2DImage( aContext, aSrgb == 0 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, decoded.myWidth, decoded.myHeight, decoded.myPixels.data(),
-                          aTextureMipLevel, aTextureOut );
+bool Vk_TextureLoader::UploadTexture( const Vk_TextureCpuData& aDecoded, const Vk_ResourceContext& aContext, Vk_TextureResource& aTextureOut ) {
+    if ( aDecoded.myBlockCompressed ) {
+        return UploadBcImage( aContext, aDecoded.myBc, aTextureOut );
+    }
+    if ( !aDecoded.myRgba8.IsValid() ) {
+        throw std::runtime_error( "UploadTexture: invalid RGBA8 CPU package" );
+    }
+    return Upload2DImage( aContext, aDecoded.myFormat, aDecoded.myRgba8.myWidth, aDecoded.myRgba8.myHeight, aDecoded.myRgba8.myPixels.data(), aDecoded.myMipLevels,
+                          aTextureOut );
+}
+
+Vk_TextureCpuData Vk_TextureLoader::MakeFallbackTexture() {
+    Vk_TextureCpuData fallback{};
+    fallback.myFormat         = VK_FORMAT_R8G8B8A8_UNORM;
+    fallback.myMipLevels      = 1;
+    fallback.myRgba8.myWidth  = 1;
+    fallback.myRgba8.myHeight = 1;
+    fallback.myRgba8.myPixels = { 255, 0, 255, 255 };
+    return fallback;
 }
 
 bool Vk_TextureLoader::LoadImage2D( const Util_EngineConfig& aConfig, const std::string& aFilename, const Vk_ResourceContext& aContext, VkFormat aFormat,
@@ -237,24 +245,17 @@ bool Vk_TextureLoader::LoadCubemapFromFaceDirectory( const Util_EngineConfig& aC
         facePixels.push_back( std::move( decoded.myPixels ) );
     }
 
-    const VkDeviceSize faceBytes = static_cast< VkDeviceSize >( faceWidth ) * static_cast< VkDeviceSize >( faceHeight ) * 4;
-    const VmaAllocator allocator = aContext.myAllocator;
-
+    const VkDeviceSize      faceBytes    = static_cast< VkDeviceSize >( faceWidth ) * static_cast< VkDeviceSize >( faceHeight ) * 4;
     const VkImageUsageFlags cubemapUsage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     aContext.CreateCubemapImage( { static_cast< uint32_t >( faceWidth ), static_cast< uint32_t >( faceHeight ) }, aFormat, cubemapUsage, VMA_MEMORY_USAGE_GPU_ONLY, aMipLevels,
                                  aTextureOut.AllocImage() );
     aContext.TransitionCubemapLayout( aTextureOut.Image(), aFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aMipLevels );
 
     for ( uint32_t faceIndex = 0; faceIndex < static_cast< uint32_t >( facePixels.size() ); ++faceIndex ) {
-        Vk_AllocatedBuffer stagingBuffer{};
-        aContext.CreateBuffer( faceBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
-        void* data = nullptr;
-        vmaMapMemory( allocator, stagingBuffer.myAllocation, &data );
-        std::memcpy( data, facePixels[ faceIndex ].data(), static_cast< size_t >( faceBytes ) );
-        vmaUnmapMemory( allocator, stagingBuffer.myAllocation );
-        aContext.CopyBufferToCubemapFace( stagingBuffer.myBuffer, aTextureOut.Image(), static_cast< uint32_t >( faceWidth ), static_cast< uint32_t >( faceHeight ),
-                                          faceIndex );
-        vmaDestroyBuffer( allocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
+        Vk_StagingSlice staging    = aContext.StageBytes( facePixels[ faceIndex ].data(), faceBytes );
+        const uint64_t  completion = aContext.CopyBufferToCubemapFace( staging.myBuffer, aTextureOut.Image(), static_cast< uint32_t >( faceWidth ),
+                                                                       static_cast< uint32_t >( faceHeight ), faceIndex, 0, staging.myReservation.myOffset );
+        aContext.RetireStagingSlice( staging, completion );
     }
 
     if ( aMipLevels > 1 ) {
@@ -297,7 +298,6 @@ bool Vk_TextureLoader::LoadCubemapMipChainFromFaceDirectories( const Util_Engine
                                  aMipCount, aTextureOut.AllocImage() );
     aContext.TransitionCubemapLayout( aTextureOut.Image(), aFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aMipCount );
 
-    const VmaAllocator allocator = aContext.myAllocator;
     for ( uint32_t mip = 0; mip < aMipCount; ++mip ) {
         const uint32_t    faceWidth  = std::max( 1u, static_cast< uint32_t >( baseFaceWidth ) >> mip );
         const uint32_t    faceHeight = std::max( 1u, static_cast< uint32_t >( baseFaceHeight ) >> mip );
@@ -314,15 +314,10 @@ bool Vk_TextureLoader::LoadCubemapMipChainFromFaceDirectories( const Util_Engine
             }
 
             const VkDeviceSize faceBytes = static_cast< VkDeviceSize >( faceWidth ) * static_cast< VkDeviceSize >( faceHeight ) * 4;
-            Vk_AllocatedBuffer stagingBuffer{};
-            aContext.CreateBuffer( faceBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
-            void* data = nullptr;
-            vmaMapMemory( allocator, stagingBuffer.myAllocation, &data );
-            std::memcpy( data, decoded.myPixels.data(), static_cast< size_t >( faceBytes ) );
-            vmaUnmapMemory( allocator, stagingBuffer.myAllocation );
-
-            aContext.CopyBufferToCubemapFace( stagingBuffer.myBuffer, aTextureOut.Image(), faceWidth, faceHeight, faceIndex, mip );
-            vmaDestroyBuffer( allocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
+            Vk_StagingSlice    staging   = aContext.StageBytes( decoded.myPixels.data(), faceBytes );
+            const uint64_t     completion =
+                aContext.CopyBufferToCubemapFace( staging.myBuffer, aTextureOut.Image(), faceWidth, faceHeight, faceIndex, mip, staging.myReservation.myOffset );
+            aContext.RetireStagingSlice( staging, completion );
         }
     }
 

@@ -331,6 +331,9 @@
     <ClCompile Include="RenderCore\Vk_ResourceContext.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
+    <ClCompile Include="RenderCore\Vk_StagingRing.cpp">
+      <Filter>RenderCore</Filter>
+    </ClCompile>
     <ClCompile Include="RenderCore\Vk_ResourceTables.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
@@ -451,6 +454,9 @@
       <Filter>Util</Filter>
     </ClInclude>
     <ClInclude Include="Util\Util_Logger.h">
+      <Filter>Util</Filter>
+    </ClInclude>
+    <ClInclude Include="Util\Util_WorkerPool.h">
       <Filter>Util</Filter>
     </ClInclude>
     <ClInclude Include="Util\Util_VulkanResult.h">
@@ -664,6 +670,9 @@
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_SubmissionTimeline.h">
+      <Filter>RenderCore</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Vk_StagingRing.h">
       <Filter>RenderCore</Filter>
     </ClInclude>
     <ClInclude Include="Rhi\Rhi_Handles.h">

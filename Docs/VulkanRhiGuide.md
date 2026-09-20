@@ -113,6 +113,27 @@ fence 和 timeline 不重复：fence 绑定一个 frame slot，适合回答“�
 成为 live state，再把旧 descriptor、buffer、texture 交给 timeline retirement queue。这样不需要
 为了换一张纹理暂停整个 device。
 
+### 5.1 资源为什么分成 CPU 与 GPU 两段
+
+```mermaid
+flowchart LR
+    Request[资源请求] --> Worker[Worker<br/>文件读取 + 解码]
+    Worker --> Package[CPU 资产包<br/>bytes + metadata]
+    Package --> Render[Render thread<br/>创建 GPU resource]
+    Render --> Ring[Persistent staging ring]
+    Ring --> Batch[32 MiB upload batch]
+    Batch --> Value[Upload completion value]
+    Value --> Reclaim[回收 ring 区间]
+```
+
+worker 只能生成 `Vk_TextureCpuData` 或 `Gfx_MeshCpu` 这样的普通内存对象，不能调用 Vulkan/VMA。渲染线程消费这些包，保证 Vulkan 对象所有权仍然单一、可推理。
+
+staging ring 可以理解为“循环使用的搬运卡车”：CPU 把数据写进一段已映射内存，command buffer 从该 offset 搬到 device-local 资源；只有 completion value 到达后，那段空间才允许装下一批货。`Vk_StagingRingAllocator` 只处理 head/tail 和完成值，`Vk_StagingRing` 才持有 Vulkan buffer，因此环绕算法可以独立单测。
+
+scene 上传期间，texture layout、copy、mipmap 和 mesh copy 都录进同一个 graphics upload batch。达到 32 MiB 就结束当前 chunk 并提交，避免一个无限增长的 command buffer。没有 timeline semaphore 的设备仍用“只等待本次提交”的 fence 兼容路径。
+
+texture/mesh 的 `Vk_ResourceResidency` 不等同于“句柄是否为空”：`Failed` 资源仍持有醒目的 fallback GPU 对象。这让 descriptor 和 draw 代码无需散布空句柄判断，也让缺失资产在画面中可见。
+
 ## 6. RHI 句柄与所有权
 
 RHI 有两类句柄，语义不同：

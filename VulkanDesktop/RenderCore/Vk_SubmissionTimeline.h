@@ -28,7 +28,7 @@ private:
     std::deque< Entry > myEntries;
 };
 
-// One monotonically increasing completion clock for graphics submissions.
+// One monotonically increasing completion clock for submissions on one queue.
 //
 // A fence answers "is this frame slot reusable?". The timeline answers
 // "has every submission up to value N finished?". Resource replacement uses
@@ -53,10 +53,11 @@ public:
         return myLastSubmittedValue;
     }
 
-    bool WaitFor( uint64_t aCompletionValue, uint64_t aTimeoutNanoseconds = UINT64_MAX ) const;
-    void CollectRetired();
-    void RetireAfterLastSubmit( std::function< void() >&& aDeletor );
-    void FlushRetired();
+    bool     WaitFor( uint64_t aCompletionValue, uint64_t aTimeoutNanoseconds = UINT64_MAX ) const;
+    uint64_t CompletedValue() const;
+    void     CollectRetired();
+    void     RetireAfterLastSubmit( std::function< void() >&& aDeletor );
+    void     FlushRetired();
 
     size_t PendingRetirementCount() const {
         return myRetired.PendingCount();
