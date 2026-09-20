@@ -42,9 +42,9 @@ void Vk_ResourceTables::DestroyTextureGpuResources( VkDevice aDevice, VmaAllocat
     DestroyTextureList( myTextures, aDevice, aAllocator );
 }
 
-void Vk_ResourceTables::ReloadTexturesAndMaterials( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext,
-                                                    uint32_t& aTextureMipLevels, VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline, VkPipelineLayout aLayout,
-                                                    VkDevice aDevice, VmaAllocator aAllocator ) {
+Vk_DeletionQueue Vk_ResourceTables::ReloadTexturesAndMaterials( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext,
+                                                                uint32_t& aTextureMipLevels, VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline,
+                                                                VkPipelineLayout aLayout, VkDevice aDevice, VmaAllocator aAllocator ) {
     if ( aManifest.myMaterials.size() > VkDescriptorPolicy::kMaxSceneMaterials ) {
         throw std::runtime_error( "ReloadTexturesAndMaterials: material count exceeds kMaxSceneMaterials" );
     }
@@ -91,12 +91,14 @@ void Vk_ResourceTables::ReloadTexturesAndMaterials( const Util_EngineConfig& aCo
         throw;
     }
 
-    DestroyTextureList( oldTextures, aDevice, aAllocator );
+    Vk_DeletionQueue retiredResources;
+    retiredResources.pushFunction( [ oldTextures = std::move( oldTextures ), aDevice, aAllocator ]() mutable { DestroyTextureList( oldTextures, aDevice, aAllocator ); } );
     ++myMaterialTableGeneration;
 
     UtilLogger::Info( "RESOURCE-TABLE", "hot-reload textures=" + std::to_string( myTextures.size() ) + " materials=" + std::to_string( myMaterials.size() )
                                             + " materialTableGeneration=" + std::to_string( myMaterialTableGeneration )
                                             + " (meshes unchanged=" + std::to_string( myMeshes.size() ) + ")" );
+    return retiredResources;
 }
 
 void Vk_ResourceTables::LoadFromManifest( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext,

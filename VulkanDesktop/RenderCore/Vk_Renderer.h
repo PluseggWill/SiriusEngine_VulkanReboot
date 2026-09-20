@@ -217,6 +217,15 @@ public:
         return myRhi.myResourceContext;
     }
 
+    // Replace live resources now and destroy their old handles after every
+    // already-submitted graphics command has finished using them.
+    void RetireGpuResources( Vk_DeletionQueue&& someResources );
+
+    // Blocking boundary for bulk scene teardown/rebuild. Modern devices wait
+    // for the graphics completion value only; compatibility devices fall back
+    // to a device-wide wait.
+    void WaitForSubmittedGpuWork();
+
     Vk_RhiDevice& Rhi() {
         return myRhi;
     }

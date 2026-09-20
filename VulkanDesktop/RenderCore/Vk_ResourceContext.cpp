@@ -9,6 +9,31 @@
 #include <stdexcept>
 #include <vector>
 
+namespace {
+
+// Wait only for this upload submission. vkQueueWaitIdle also stalls unrelated
+// work already queued on the same family and prevents the upload path from
+// evolving into a staging ring later.
+void SubmitAndWaitForUpload( VkDevice aDevice, VkQueue aQueue, const VkSubmitInfo& aSubmitInfo ) {
+    VkFenceCreateInfo fenceInfo{};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+
+    VkFence fence = VK_NULL_HANDLE;
+    if ( vkCreateFence( aDevice, &fenceInfo, nullptr, &fence ) != VK_SUCCESS ) {
+        throw std::runtime_error( "Vk_ResourceContext: upload fence creation failed" );
+    }
+
+    const VkResult submitResult = vkQueueSubmit( aQueue, 1, &aSubmitInfo, fence );
+    const VkResult waitResult   = submitResult == VK_SUCCESS ? vkWaitForFences( aDevice, 1, &fence, VK_TRUE, UINT64_MAX ) : submitResult;
+    vkDestroyFence( aDevice, fence, nullptr );
+
+    if ( submitResult != VK_SUCCESS || waitResult != VK_SUCCESS ) {
+        throw std::runtime_error( "Vk_ResourceContext: upload submission failed" );
+    }
+}
+
+}  // namespace
+
 void Vk_ResourceContext::Bind( VkDevice aDevice, VmaAllocator aAllocator, VkPhysicalDevice aPhysicalDevice, VkQueue aGraphicsQueue, VkQueue aTransferQueue,
                                VkCommandPool aGraphicsCommandPool, VkCommandPool aTransferCommandPool, uint32_t aGraphicsQueueFamily, uint32_t aTransferQueueFamily ) {
     myDevice              = aDevice;
@@ -44,8 +69,7 @@ void Vk_ResourceContext::EndSceneUploadBatch() const {
         submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1;
         submitInfo.pCommandBuffers    = &myUploadBatch.myTransferCommandBuffer;
-        vkQueueSubmit( myTransferQueue, 1, &submitInfo, VK_NULL_HANDLE );
-        vkQueueWaitIdle( myTransferQueue );
+        SubmitAndWaitForUpload( myDevice, myTransferQueue, submitInfo );
         vkFreeCommandBuffers( myDevice, myTransferCommandPool, 1, &myUploadBatch.myTransferCommandBuffer );
     }
 
@@ -534,8 +558,7 @@ void Vk_ResourceContext::EndSingleTimeCommands( VkCommandBuffer aCommandBuffer, 
     submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers    = &aCommandBuffer;
-    vkQueueSubmit( aQueue, 1, &submitInfo, VK_NULL_HANDLE );
-    vkQueueWaitIdle( aQueue );
+    SubmitAndWaitForUpload( myDevice, aQueue, submitInfo );
     vkFreeCommandBuffers( myDevice, aCommandPool, 1, &aCommandBuffer );
 }
 

@@ -108,9 +108,6 @@ void Vk_GpuCull::CreateFrameBuffers( Vk_Renderer& aCore ) {
 }
 
 void Vk_GpuCull::Destroy( Vk_Renderer& aCore ) {
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_GpuCull::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myGpuCullState.myGfx );
     }

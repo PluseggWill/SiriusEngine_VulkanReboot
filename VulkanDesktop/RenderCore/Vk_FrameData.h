@@ -11,6 +11,10 @@ struct Vk_FrameData {
     VkSemaphore myRenderSemaphore;   // signaled when GPU finishes this frame's cmd buffer
     VkFence     myRenderFence;
 
+    // Value signaled on the graphics timeline by this frame submission.
+    // Zero means the compatibility path is active or the slot has not submitted.
+    uint64_t myGraphicsSubmitValue = 0;
+
     Vk_DeletionQueue myFrameDeletionQueue;
 
     VkCommandBuffer myCommandBuffer;

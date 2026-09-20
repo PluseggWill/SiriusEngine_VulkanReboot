@@ -7,6 +7,19 @@
 
 namespace VkDeviceCapabilities {
 
+namespace {
+
+    bool HasDeviceExtension( VkPhysicalDevice aPhysicalDevice, const char* anExtensionName ) {
+        uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties( aPhysicalDevice, nullptr, &count, nullptr );
+        std::vector< VkExtensionProperties > extensions( count );
+        vkEnumerateDeviceExtensionProperties( aPhysicalDevice, nullptr, &count, extensions.data() );
+        return std::any_of( extensions.begin(), extensions.end(),
+                            [ anExtensionName ]( const VkExtensionProperties& anExtension ) { return std::string( anExtension.extensionName ) == anExtensionName; } );
+    }
+
+}  // namespace
+
 uint32_t QueryLoaderApiVersion() {
     const auto enumerateVersion = reinterpret_cast< PFN_vkEnumerateInstanceVersion >( vkGetInstanceProcAddr( VK_NULL_HANDLE, "vkEnumerateInstanceVersion" ) );
     if ( enumerateVersion == nullptr ) {
@@ -78,17 +91,25 @@ void PopulatePhysicalDevice( VkPhysicalDevice aPhysicalDevice, uint32_t aGraphic
     }
     anOut.myTimestampQueries = anOut.myGraphicsTimestampValidBits > 0 && anOut.myTimestampPeriodNanoseconds > 0.0f;
 
-    // Timeline semaphores are core in Vulkan 1.2. Query support without enabling
-    // it yet; the synchronization milestone will consume this capability.
+    // Timeline semaphores are core in Vulkan 1.2. Synchronization2 is queried
+    // through its extension because this build intentionally requests Vulkan
+    // 1.2 even when a newer driver is installed.
     if ( properties.apiVersion >= VK_API_VERSION_1_2 ) {
         VkPhysicalDeviceTimelineSemaphoreFeatures timeline{};
         timeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+
+        VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2{};
+        synchronization2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+        if ( HasDeviceExtension( aPhysicalDevice, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME ) ) {
+            timeline.pNext = &synchronization2;
+        }
 
         VkPhysicalDeviceFeatures2 features{};
         features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         features.pNext = &timeline;
         vkGetPhysicalDeviceFeatures2( aPhysicalDevice, &features );
         anOut.myTimelineSemaphore = timeline.timelineSemaphore == VK_TRUE;
+        anOut.mySynchronization2  = synchronization2.synchronization2 == VK_TRUE;
     }
 }
 
@@ -96,10 +117,10 @@ void Log( const Vk_DeviceCapabilities& aCaps ) {
     UtilLogger::Info( "GPU-CAPS", "loader=" + FormatApiVersion( aCaps.myLoaderApiVersion ) + " instance=" + FormatApiVersion( aCaps.myRequestedInstanceApiVersion )
                                       + " device=" + FormatApiVersion( aCaps.myDeviceApiVersion ) + " tier='" + ApiTierName( aCaps.myApiTier ) + "' header=1.2."
                                       + std::to_string( VK_HEADER_VERSION ) );
-    UtilLogger::Info( "GPU-CAPS",
-                      std::string( "timestampQueries=" ) + ( aCaps.myTimestampQueries ? "yes" : "no" ) + " periodNs=" + std::to_string( aCaps.myTimestampPeriodNanoseconds )
-                          + " timelineSemaphore=" + ( aCaps.myTimelineSemaphore ? "yes" : "no" ) + " descriptorIndexing=" + ( aCaps.myDescriptorIndexing ? "yes" : "no" )
-                          + " dedicatedTransferQueue=" + ( aCaps.myDedicatedTransferQueue ? "yes" : "no" ) );
+    UtilLogger::Info( "GPU-CAPS", std::string( "timestampQueries=" ) + ( aCaps.myTimestampQueries ? "yes" : "no" ) + " periodNs="
+                                      + std::to_string( aCaps.myTimestampPeriodNanoseconds ) + " timelineSemaphore=" + ( aCaps.myTimelineSemaphore ? "yes" : "no" )
+                                      + " synchronization2=" + ( aCaps.mySynchronization2 ? "yes" : "no" ) + " descriptorIndexing="
+                                      + ( aCaps.myDescriptorIndexing ? "yes" : "no" ) + " dedicatedTransferQueue=" + ( aCaps.myDedicatedTransferQueue ? "yes" : "no" ) );
 }
 
 }  // namespace VkDeviceCapabilities

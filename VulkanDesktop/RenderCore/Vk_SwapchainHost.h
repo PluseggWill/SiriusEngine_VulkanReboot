@@ -25,7 +25,7 @@ public:
     // Extent precheck before heavy recreate (B1); returns true when extent changed or resize flag set.
     static bool           NeedsSwapchainRebuild( Vk_Renderer& aCore, VkExtent2D& aOutTargetExtent );
     static bool           AcquireNextImage( Vk_Renderer& aCore, const Vk_FrameData& aFrameData, uint32_t& anOutImageIndex );
-    static Vk_FrameResult SubmitAndPresent( Vk_Renderer& aCore, const Vk_FrameData& aFrameData, uint32_t anImageIndex, float* aOutPresentWaitMs = nullptr );
+    static Vk_FrameResult SubmitAndPresent( Vk_Renderer& aCore, Vk_FrameData& aFrameData, uint32_t anImageIndex, float* aOutPresentWaitMs = nullptr );
     // aSupersededSwapChain: WSI handle kept for createInfo.oldSwapchain during recreate (destroyed after new chain exists).
     static void CreateSwapChain( Vk_Renderer& aCore, VkSwapchainKHR aSupersededSwapChain = VK_NULL_HANDLE );
     static void CreateRenderPass( Vk_Renderer& aCore );

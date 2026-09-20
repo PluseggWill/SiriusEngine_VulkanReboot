@@ -7,6 +7,9 @@
 #include "Vk_DevicePipelineCache.h"
 #include "Vk_Renderer.h"
 
+#include <algorithm>
+#include <string>
+
 void Vk_RenderDevice::Init( Vk_Renderer& aCore, Pf_PlatformHost& aPlatformHost ) {
     UtilLogger::Info( "VULKAN", "Vk_RenderDevice::Init: instance/device/allocator." );
 
@@ -20,7 +23,16 @@ void Vk_RenderDevice::Init( Vk_Renderer& aCore, Pf_PlatformHost& aPlatformHost )
                                                   dedicatedTransfer, aCore.myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension,
                                                   aCore.myRhi.myDeviceCtx.myCapabilities );
     VkDeviceCapabilities::Log( aCore.myRhi.myDeviceCtx.myCapabilities );
+    if ( aCore.myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
+        const auto& extensions       = aCore.myRhi.myDeviceCtx.myDeviceExtensions;
+        const bool  alreadyRequested = std::any_of( extensions.begin(), extensions.end(),
+                                                    []( const char* aName ) { return aName != nullptr && std::string( aName ) == VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME; } );
+        if ( !alreadyRequested ) {
+            aCore.myRhi.myDeviceCtx.myDeviceExtensions.push_back( VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME );
+        }
+    }
     aCore.CreateLogicalDevice();
+    aCore.myRhi.myDeviceCtx.mySubmissionTimeline.Init( aCore.myRhi.myDeviceCtx.myDevice, aCore.myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore );
     aCore.myRhi.myDeviceCtx.myMaterialPath = Vk_SelectRenderMaterialPath( aCore.myRhi.myDeviceCtx.myBindlessCaps );
     UtilLogger::Info( "BINDLESS", std::string( "materialPath=" ) + Vk_RenderMaterialPathName( aCore.myRhi.myDeviceCtx.myMaterialPath ) );
     // After material path is known (bindless frag included in shader fingerprint when applicable).

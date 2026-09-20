@@ -99,6 +99,7 @@
     <ClCompile Include="RenderCore\Vk_RhiBackend.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiConversions.cpp" />
     <ClCompile Include="RenderCore\Vk_DeviceCapabilities.cpp" />
+    <ClCompile Include="RenderCore\Vk_SubmissionTimeline.cpp" />
     <ClCompile Include="RenderCore\Vk_ResourceContext.cpp" />
     <ClCompile Include="RenderCore\Vk_Initializer.cpp" />
     <ClCompile Include="RenderCore\Vk_VertexLayout.cpp" />

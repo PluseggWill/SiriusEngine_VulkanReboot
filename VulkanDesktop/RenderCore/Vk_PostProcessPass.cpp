@@ -443,10 +443,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myPostProcessState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
-
     Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     state.myDeletionQueue.flush();
     DestroyHybridResolveRhi( aCore );

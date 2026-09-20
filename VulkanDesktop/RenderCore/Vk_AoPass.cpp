@@ -210,9 +210,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myAoState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_AoPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myAoState.myGfx );
     }
@@ -224,9 +221,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myAoState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_AoPass: recreate images failed" );

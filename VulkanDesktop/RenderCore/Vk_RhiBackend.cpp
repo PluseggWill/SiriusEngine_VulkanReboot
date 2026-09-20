@@ -558,6 +558,8 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
 
     std::vector< VkImageMemoryBarrier > vkBarriers;
     vkBarriers.reserve( aBarrierCount );
+    std::vector< VkImageMemoryBarrier2KHR > vkBarriers2;
+    vkBarriers2.reserve( aBarrierCount );
     VkPipelineStageFlags srcStage = 0;
     VkPipelineStageFlags dstStage = 0;
 
@@ -579,28 +581,54 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBa
         }
         const Rhi_ImageLayout oldLayout = ResolveOldLayout( impl->myDevice, it->second, b.myOldLayout );
         VkImageMemoryBarrier  barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-        barrier.oldLayout                       = ToVkLayout( oldLayout );
-        barrier.newLayout                       = ToVkLayout( b.myNewLayout );
-        barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image                           = it->second.myAlloc.myImage;
-        barrier.subresourceRange.aspectMask     = IsDepthVkFormat( it->second.myFormat ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-        barrier.subresourceRange.baseMipLevel   = b.myBaseMip;
-        barrier.subresourceRange.levelCount     = b.myMipCount;
-        barrier.subresourceRange.baseArrayLayer = b.myBaseArrayLayer;
-        barrier.subresourceRange.layerCount     = b.myArrayLayerCount;
-        barrier.srcAccessMask                   = ToVkAccess( b.mySrcAccess );
-        barrier.dstAccessMask                   = ToVkAccess( b.myDstAccess );
-        srcStage |= ToVkStage( b.mySrcStage );
-        dstStage |= ToVkStage( b.myDstStage );
+        barrier.oldLayout                          = ToVkLayout( oldLayout );
+        barrier.newLayout                          = ToVkLayout( b.myNewLayout );
+        barrier.srcQueueFamilyIndex                = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex                = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image                              = it->second.myAlloc.myImage;
+        barrier.subresourceRange.aspectMask        = IsDepthVkFormat( it->second.myFormat ) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel      = b.myBaseMip;
+        barrier.subresourceRange.levelCount        = b.myMipCount;
+        barrier.subresourceRange.baseArrayLayer    = b.myBaseArrayLayer;
+        barrier.subresourceRange.layerCount        = b.myArrayLayerCount;
+        barrier.srcAccessMask                      = ToVkAccess( b.mySrcAccess );
+        barrier.dstAccessMask                      = ToVkAccess( b.myDstAccess );
+        const VkPipelineStageFlags barrierSrcStage = ToVkStage( b.mySrcStage );
+        const VkPipelineStageFlags barrierDstStage = ToVkStage( b.myDstStage );
+        srcStage |= barrierSrcStage;
+        dstStage |= barrierDstStage;
         vkBarriers.push_back( barrier );
+
+        VkImageMemoryBarrier2KHR barrier2{};
+        barrier2.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR;
+        barrier2.srcStageMask        = static_cast< VkPipelineStageFlags2KHR >( barrierSrcStage );
+        barrier2.srcAccessMask       = static_cast< VkAccessFlags2KHR >( barrier.srcAccessMask );
+        barrier2.dstStageMask        = static_cast< VkPipelineStageFlags2KHR >( barrierDstStage );
+        barrier2.dstAccessMask       = static_cast< VkAccessFlags2KHR >( barrier.dstAccessMask );
+        barrier2.oldLayout           = barrier.oldLayout;
+        barrier2.newLayout           = barrier.newLayout;
+        barrier2.srcQueueFamilyIndex = barrier.srcQueueFamilyIndex;
+        barrier2.dstQueueFamilyIndex = barrier.dstQueueFamilyIndex;
+        barrier2.image               = barrier.image;
+        barrier2.subresourceRange    = barrier.subresourceRange;
+        vkBarriers2.push_back( barrier2 );
         SetTextureLayout( impl->myDevice, it->second, b.myNewLayout );
     }
 
     if ( vkBarriers.empty() ) {
         return;
     }
-    vkCmdPipelineBarrier( impl->myCmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, static_cast< uint32_t >( vkBarriers.size() ), vkBarriers.data() );
+    const PFN_vkCmdPipelineBarrier2KHR barrier2 = impl->myDevice->myVk->myDeviceCtx.myCmdPipelineBarrier2;
+    if ( barrier2 != nullptr ) {
+        VkDependencyInfoKHR dependency{};
+        dependency.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+        dependency.imageMemoryBarrierCount = static_cast< uint32_t >( vkBarriers2.size() );
+        dependency.pImageMemoryBarriers    = vkBarriers2.data();
+        barrier2( impl->myCmd, &dependency );
+    }
+    else {
+        vkCmdPipelineBarrier( impl->myCmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, static_cast< uint32_t >( vkBarriers.size() ), vkBarriers.data() );
+    }
 }
 
 void CommandListPipelineBarrier( Rhi_CommandList& aList, const BufferBarrier* aBarriers, uint32_t aBarrierCount ) {
@@ -611,6 +639,8 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const BufferBarrier* aB
 
     std::vector< VkBufferMemoryBarrier > vkBarriers;
     vkBarriers.reserve( aBarrierCount );
+    std::vector< VkBufferMemoryBarrier2KHR > vkBarriers2;
+    vkBarriers2.reserve( aBarrierCount );
     VkPipelineStageFlags srcStage = 0;
     VkPipelineStageFlags dstStage = 0;
 
@@ -626,22 +656,47 @@ void CommandListPipelineBarrier( Rhi_CommandList& aList, const BufferBarrier* aB
             continue;
         }
         VkBufferMemoryBarrier barrier{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
-        barrier.srcAccessMask       = ToVkAccess( b.mySrcAccess );
-        barrier.dstAccessMask       = ToVkAccess( b.myDstAccess );
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.buffer              = resolved;
-        barrier.offset              = 0;
-        barrier.size                = VK_WHOLE_SIZE;
-        srcStage |= ToVkStage( b.mySrcStage );
-        dstStage |= ToVkStage( b.myDstStage );
+        barrier.srcAccessMask                      = ToVkAccess( b.mySrcAccess );
+        barrier.dstAccessMask                      = ToVkAccess( b.myDstAccess );
+        barrier.srcQueueFamilyIndex                = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex                = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer                             = resolved;
+        barrier.offset                             = 0;
+        barrier.size                               = VK_WHOLE_SIZE;
+        const VkPipelineStageFlags barrierSrcStage = ToVkStage( b.mySrcStage );
+        const VkPipelineStageFlags barrierDstStage = ToVkStage( b.myDstStage );
+        srcStage |= barrierSrcStage;
+        dstStage |= barrierDstStage;
         vkBarriers.push_back( barrier );
+
+        VkBufferMemoryBarrier2KHR barrier2{};
+        barrier2.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2_KHR;
+        barrier2.srcStageMask        = static_cast< VkPipelineStageFlags2KHR >( barrierSrcStage );
+        barrier2.srcAccessMask       = static_cast< VkAccessFlags2KHR >( barrier.srcAccessMask );
+        barrier2.dstStageMask        = static_cast< VkPipelineStageFlags2KHR >( barrierDstStage );
+        barrier2.dstAccessMask       = static_cast< VkAccessFlags2KHR >( barrier.dstAccessMask );
+        barrier2.srcQueueFamilyIndex = barrier.srcQueueFamilyIndex;
+        barrier2.dstQueueFamilyIndex = barrier.dstQueueFamilyIndex;
+        barrier2.buffer              = barrier.buffer;
+        barrier2.offset              = barrier.offset;
+        barrier2.size                = barrier.size;
+        vkBarriers2.push_back( barrier2 );
     }
 
     if ( vkBarriers.empty() ) {
         return;
     }
-    vkCmdPipelineBarrier( impl->myCmd, srcStage, dstStage, 0, 0, nullptr, static_cast< uint32_t >( vkBarriers.size() ), vkBarriers.data(), 0, nullptr );
+    const PFN_vkCmdPipelineBarrier2KHR barrier2 = impl->myDevice->myVk->myDeviceCtx.myCmdPipelineBarrier2;
+    if ( barrier2 != nullptr ) {
+        VkDependencyInfoKHR dependency{};
+        dependency.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+        dependency.bufferMemoryBarrierCount = static_cast< uint32_t >( vkBarriers2.size() );
+        dependency.pBufferMemoryBarriers    = vkBarriers2.data();
+        barrier2( impl->myCmd, &dependency );
+    }
+    else {
+        vkCmdPipelineBarrier( impl->myCmd, srcStage, dstStage, 0, 0, nullptr, static_cast< uint32_t >( vkBarriers.size() ), vkBarriers.data(), 0, nullptr );
+    }
 }
 
 void CommandListMemoryBarrier( Rhi_CommandList& aList, const MemoryBarrierDesc& aBarrier ) {
@@ -649,10 +704,32 @@ void CommandListMemoryBarrier( Rhi_CommandList& aList, const MemoryBarrierDesc& 
     if ( impl == nullptr || impl->myCmd == VK_NULL_HANDLE ) {
         return;
     }
-    VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-    barrier.srcAccessMask = ToVkAccess( aBarrier.mySrcAccess );
-    barrier.dstAccessMask = ToVkAccess( aBarrier.myDstAccess );
-    vkCmdPipelineBarrier( impl->myCmd, ToVkStage( aBarrier.mySrcStage ), ToVkStage( aBarrier.myDstStage ), 0, 1, &barrier, 0, nullptr, 0, nullptr );
+    const VkPipelineStageFlags srcStage  = ToVkStage( aBarrier.mySrcStage );
+    const VkPipelineStageFlags dstStage  = ToVkStage( aBarrier.myDstStage );
+    const VkAccessFlags        srcAccess = ToVkAccess( aBarrier.mySrcAccess );
+    const VkAccessFlags        dstAccess = ToVkAccess( aBarrier.myDstAccess );
+
+    const PFN_vkCmdPipelineBarrier2KHR barrier2 = impl->myDevice->myVk->myDeviceCtx.myCmdPipelineBarrier2;
+    if ( barrier2 != nullptr ) {
+        VkMemoryBarrier2KHR memoryBarrier{};
+        memoryBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2_KHR;
+        memoryBarrier.srcStageMask  = static_cast< VkPipelineStageFlags2KHR >( srcStage );
+        memoryBarrier.srcAccessMask = static_cast< VkAccessFlags2KHR >( srcAccess );
+        memoryBarrier.dstStageMask  = static_cast< VkPipelineStageFlags2KHR >( dstStage );
+        memoryBarrier.dstAccessMask = static_cast< VkAccessFlags2KHR >( dstAccess );
+
+        VkDependencyInfoKHR dependency{};
+        dependency.sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers    = &memoryBarrier;
+        barrier2( impl->myCmd, &dependency );
+    }
+    else {
+        VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+        barrier.srcAccessMask = srcAccess;
+        barrier.dstAccessMask = dstAccess;
+        vkCmdPipelineBarrier( impl->myCmd, srcStage, dstStage, 0, 1, &barrier, 0, nullptr, 0, nullptr );
+    }
 }
 
 void CommandListBindPipeline( Rhi_CommandList& aList, Rhi_PipelineBindPoint aBindPoint, Rhi_Pipeline aPipeline ) {

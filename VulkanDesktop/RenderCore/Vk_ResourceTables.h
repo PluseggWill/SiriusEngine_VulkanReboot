@@ -5,11 +5,11 @@
 #include <vector>
 
 #include "../Gfx/Gfx_ResourceManifest.h"
+#include "Vk_DataStruct.h"
 #include "Vk_Types.h"
 
 struct Util_EngineConfig;
 struct Vk_ResourceContext;
-struct Vk_DeletionQueue;
 
 // GPU resource tables: stable mesh/material/texture ids → loaded Vk_*Resource + material→texture link.
 // Hot path (extract/draw records) uses ids only; resolve at record/descriptor update boundaries.
@@ -20,9 +20,12 @@ public:
     // Destroys GPU textures only (meshes unchanged). Used by material hot reload (S10).
     void DestroyTextureGpuResources( VkDevice aDevice, VmaAllocator aAllocator );
 
-    // Reloads textures + materials from manifest; keeps mesh GPU buffers. Caller must wait-idle first.
-    void ReloadTexturesAndMaterials( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext, uint32_t& aTextureMipLevels,
-                                     VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline, VkPipelineLayout aLayout, VkDevice aDevice, VmaAllocator aAllocator );
+    // Reloads textures + materials from manifest; keeps mesh GPU buffers. The
+    // returned queue owns the superseded textures and must be retired after the
+    // last submission that could still reference the old descriptor sets.
+    Vk_DeletionQueue ReloadTexturesAndMaterials( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext,
+                                                 uint32_t& aTextureMipLevels, VkPipeline aOpaquePipeline, VkPipeline aTransparentPipeline, VkPipelineLayout aLayout,
+                                                 VkDevice aDevice, VmaAllocator aAllocator );
 
     // Loads unique paths once; registers GPU teardown on aDeletionQueue. Pipeline/layout applied to all materials v0.
     void LoadFromManifest( const Util_EngineConfig& aConfig, const Gfx_ResourceManifest& aManifest, const Vk_ResourceContext& aContext, Vk_DeletionQueue& aSceneDeletionQueue,

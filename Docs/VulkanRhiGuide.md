@@ -51,6 +51,7 @@ flowchart LR
 - `Vk_RhiConversions.cpp`：纯 RHI→Vulkan 枚举/flag 映射；无设备状态、无资源所有权。
 - `Vk_DeviceCapabilities.cpp`：协商 loader/instance/device 版本并形成可读的 capability tier。
 - `Vk_GpuProfiler.cpp`：每帧独立 timestamp query pool；在 fence 完成后读取 frame/pass GPU 时间。
+- `Vk_SubmissionTimeline.cpp`：graphics 完成值与延迟销毁队列；解决“旧资源什么时候才能释放”。
 - `Vk_RhiDevice.cpp`：instance/device 状态和设备能力查询。
 - `Vk_ResourceContext.cpp`：VMA 分配、上传、copy、image view 和一次性 command buffer。
 - `Vk_RenderDevice.cpp`：按顺序创建 instance、surface、physical/logical device、queue、allocator。
@@ -103,8 +104,14 @@ flowchart LR
 - acquire semaphore：交换链图像可以开始使用。
 - render semaphore：GPU 渲染完成，可以 present。
 - render fence：CPU 可以再次使用这一帧槽位里的 command buffer 和上传内存。
+- graphics timeline：用单调递增数值表示“此前所有 graphics submit 已完成到哪里”，用于跨帧资源回收。
 
 `MAX_FRAMES_IN_FLIGHT` 是 CPU/GPU 并行的帧槽数量，不等于 swapchain image 数量，但必须小于等于后者。
+
+fence 和 timeline 不重复：fence 绑定一个 frame slot，适合回答“这个槽能否重录”；timeline
+横跨所有提交，适合回答“仍被旧帧引用的 texture/pipeline 能否销毁”。材质热重载先让新资源
+成为 live state，再把旧 descriptor、buffer、texture 交给 timeline retirement queue。这样不需要
+为了换一张纹理暂停整个 device。
 
 ## 6. RHI 句柄与所有权
 
@@ -173,6 +180,11 @@ Image layout 同时表达图像的用途和访问约束。最常见的状态：
 `Rhi_ImageLayout::Auto` 表示使用后端记录的当前 layout。不要用 `Undefined` 代替“不知道旧 layout”；`Undefined` 的含义是允许丢弃旧内容。
 
 `Rhi::ImageBarrier` 必须给出 stage、access、mip 范围和 array-layer 范围。后端会拒绝越界范围。所有 RHI↔Vulkan layout 映射统一在 `Vk_RhiConversions.cpp`，不要再复制 switch。
+
+支持设备上，RHI barrier 会翻译为 `Vk*MemoryBarrier2KHR` 并由
+`vkCmdPipelineBarrier2KHR` 提交；graphics frame 使用 `vkQueueSubmit2KHR`。兼容设备仍走旧
+`vkCmdPipelineBarrier` / `vkQueueSubmit`，Gfx pass 不需要写两套逻辑。Synchronization2 的价值
+不是函数名更新，而是把每个 barrier 的 stage/access 放在同一个结构中，减少跨数组配错。
 
 ## 10. 怎样添加一个新 pass
 

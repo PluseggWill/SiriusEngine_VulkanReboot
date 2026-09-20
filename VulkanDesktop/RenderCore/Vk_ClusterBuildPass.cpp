@@ -77,9 +77,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myClusterBuildState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_ClusterBuildPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myClusterBuildState.myGfx );
     }
@@ -89,9 +86,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myClusterBuildState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshLists( aCore ) ) {
         throw std::runtime_error( "Vk_ClusterBuildPass: recreate lists failed" );

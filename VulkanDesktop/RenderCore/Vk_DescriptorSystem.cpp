@@ -369,8 +369,37 @@ void Vk_DescriptorSystem::DestroyMaterialDescriptorPool( Vk_Renderer& aCore ) {
     }
 }
 
-void Vk_DescriptorSystem::RecreateMaterialDescriptors( Vk_Renderer& aCore ) {
-    DestroyMaterialDescriptorPool( aCore );
+void Vk_DescriptorSystem::RecreateMaterialDescriptors( Vk_Renderer& aCore, Vk_DeletionQueue&& someRetiredResources ) {
+    // Detach the old Set 1 allocation as one lifetime unit. Destroy descriptor
+    // sets/pool before their buffers and textures when the GPU reaches the
+    // submission value captured by RetireGpuResources.
+    const VkDevice                    device     = aCore.myRhi.myDeviceCtx.myDevice;
+    const VmaAllocator                allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
+    const VkDescriptorPool            oldPool    = aCore.mySceneGpuCtx.myMaterialDescriptorPool;
+    std::vector< Vk_AllocatedBuffer > oldBuffers = std::move( aCore.mySceneGpuCtx.myMaterialParamBuffers );
+    const Vk_AllocatedBuffer          oldTable   = aCore.mySceneGpuCtx.myMaterialTableBuffer;
+
+    aCore.mySceneGpuCtx.myMaterialDescriptorPool = VK_NULL_HANDLE;
+    aCore.mySceneGpuCtx.myMaterialDescriptorSets.clear();
+    aCore.mySceneGpuCtx.myBindlessDescriptorSet = VK_NULL_HANDLE;
+    aCore.mySceneGpuCtx.myMaterialParamBuffers.clear();
+    aCore.mySceneGpuCtx.myMaterialTableBuffer = {};
+
+    someRetiredResources.pushFunction( [ device, allocator, oldPool, oldBuffers = std::move( oldBuffers ), oldTable ]() mutable {
+        if ( oldPool != VK_NULL_HANDLE ) {
+            vkDestroyDescriptorPool( device, oldPool, nullptr );
+        }
+        for ( Vk_AllocatedBuffer& buffer : oldBuffers ) {
+            if ( buffer.myBuffer != VK_NULL_HANDLE ) {
+                vmaDestroyBuffer( allocator, buffer.myBuffer, buffer.myAllocation );
+            }
+        }
+        if ( oldTable.myBuffer != VK_NULL_HANDLE ) {
+            vmaDestroyBuffer( allocator, oldTable.myBuffer, oldTable.myAllocation );
+        }
+    } );
+    aCore.RetireGpuResources( std::move( someRetiredResources ) );
+
     CreateMaterialDescriptorPool( aCore );
     if ( aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Batch ) {
         CreateMaterialDescriptorSets( aCore );

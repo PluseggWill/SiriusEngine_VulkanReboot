@@ -1,6 +1,6 @@
 # Renderer 状态与下一阶段
 
-更新：2026-09-19。DDGI 最新验收见 [DdgiRefactor-2026-09-19.md](DdgiRefactor-2026-09-19.md)；此前验收见 [BistroCompletion-2026-09-18.md](BistroCompletion-2026-09-18.md)；
+更新：2026-09-20。DDGI 最新验收见 [DdgiRefactor-2026-09-19.md](DdgiRefactor-2026-09-19.md)；此前验收见 [BistroCompletion-2026-09-18.md](BistroCompletion-2026-09-18.md)；
 旧缺陷和旧数据见 [BistroAudit-2026-09-16.md](BistroAudit-2026-09-16.md)。
 
 当前已有混合延迟 PBR、透明前向、CSM、SSAO/HBAO/GTAO、SSR、DDGI、TAA、Bloom、
@@ -11,6 +11,12 @@ IBL、bindless 材质和 GPU frustum culling。它已经是功能较丰富的 re
 engine capability tier、timestamp/timeline/bindless/transfer queue 能力；每个 in-flight frame
 使用独立 timestamp query pool，Performance 面板显示最近完成 GPU frame 与各 HybridDeferred
 pass 的 GPU 时间。查询结果只在对应 frame fence 完成后读取，不会用 WAIT 阻塞 CPU。
+
+现代化基础阶段 M0.2 已完成：graphics submit 与 RHI barrier 在支持设备上使用
+Synchronization2，每次提交同时推进 timeline semaphore。材质热重载的旧 descriptor、buffer
+和 texture 会按最后一次提交值延迟销毁；场景批量卸载只等待 graphics timeline。一次性上传
+从 `vkQueueWaitIdle` 改为独立 fence，因此不会等待同 queue 的无关未来工作。旧 Vulkan 路径
+保留 capability fallback；WSI 重建、最终关机与截图读回仍保留必要的全局等待。
 
 本轮恢复了可构建基线，并实际复现、修复了 CSM 阴影消失：非对称正交投影的 Y
 平移翻转遗漏、相机旋转方向错误、延迟通道级联方向重建错误。阴影现在支持与

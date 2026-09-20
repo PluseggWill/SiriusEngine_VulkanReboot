@@ -131,9 +131,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myShadowAoSoftState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_ShadowAoSoftPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myShadowAoSoftState.myGfx );
     }
@@ -145,9 +142,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myShadowAoSoftState.myInitialized ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_ShadowAoSoftPass: recreate images failed" );

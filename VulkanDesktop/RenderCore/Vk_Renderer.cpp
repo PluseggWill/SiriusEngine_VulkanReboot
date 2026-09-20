@@ -141,6 +141,10 @@ void Vk_Renderer::Clear() {
 
     myGpuProfiler.Shutdown();
 
+    // Shutdown() waited for the device, so every pending retirement callback
+    // is safe before pass/RHI owners and the allocator are destroyed.
+    myRhi.myDeviceCtx.mySubmissionTimeline.Shutdown();
+
     // Device-lifetime Gfx resources (ShadowMap Init in InitRenderDevice) must free VMA
     // allocations before the allocator is destroyed via myDeletionQueue.
     Vk_ShadowMapPass::Destroy( *this );
@@ -168,6 +172,39 @@ void Vk_Renderer::Clear() {
     myPlatformCtx.myWindow = nullptr;
     myPlatformCtx.myRenderDoc.Shutdown();
     UtilLogger::Info( "CORE", "Resource cleanup completed." );
+}
+
+void Vk_Renderer::RetireGpuResources( Vk_DeletionQueue&& someResources ) {
+    if ( someResources.myDeletors.empty() ) {
+        return;
+    }
+
+    if ( myRhi.myDeviceCtx.mySubmissionTimeline.IsEnabled() ) {
+        myRhi.myDeviceCtx.mySubmissionTimeline.RetireAfterLastSubmit( [ resources = std::move( someResources ) ]() mutable { resources.flush(); } );
+        return;
+    }
+
+    // Compatibility devices have no cross-frame completion counter. Preserve
+    // correctness with the old coarse wait, isolated to this fallback path.
+    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
+        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
+    }
+    someResources.flush();
+}
+
+void Vk_Renderer::WaitForSubmittedGpuWork() {
+    Vk_SubmissionTimeline& timeline = myRhi.myDeviceCtx.mySubmissionTimeline;
+    if ( timeline.IsEnabled() ) {
+        if ( !timeline.WaitFor( timeline.LastSubmittedValue() ) ) {
+            throw std::runtime_error( "WaitForSubmittedGpuWork: timeline wait failed" );
+        }
+        timeline.CollectRetired();
+        return;
+    }
+
+    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE && vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice ) != VK_SUCCESS ) {
+        throw std::runtime_error( "WaitForSubmittedGpuWork: compatibility device wait failed" );
+    }
 }
 
 // Render device bootstrap entry point (instance/device/queues/swapchain host orchestration).
@@ -273,10 +310,10 @@ void Vk_Renderer::UnloadSceneGpuResources() {
 
     UtilLogger::Info( "SCENE", "UnloadSceneGpuResources: releasing GPU scene resources." );
     Vk_Temporal::NotifySceneSwap( *this );
-    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
-    }
+    WaitForSubmittedGpuWork();
 
+    // One completion boundary covers the whole scene. Individual pass Destroy
+    // functions only release ownership; they must not each stall the device.
     ShutdownImGui();
     Vk_DeferredLightingPass::Destroy( *this );
     Vk_PostProcessPass::Destroy( *this );
@@ -322,10 +359,6 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     if ( !mySceneGpuLoaded ) {
         throw std::runtime_error( "ReloadMaterialGpuResources: no scene loaded" );
     }
-    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
-    }
-
     UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources: textures + Set 1 only (meshes unchanged)." );
 
     Gfx_ResourceManifest manifest{};
@@ -337,12 +370,13 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     const VkPipelineLayout layout =
         myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBindlessPipelineLayout : mySceneGpuCtx.myPipelineLayout;
 
-    mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, Resources(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe, transparentPipe,
-                                                               layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+    Vk_DeletionQueue retiredTextures =
+        mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, Resources(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe, transparentPipe,
+                                                                   layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
 
     // Sampler maxLod is created once at scene load; mip growth after hot reload is uncommon for DDS packs.
 
-    Vk_DescriptorSystem::RecreateMaterialDescriptors( *this );
+    Vk_DescriptorSystem::RecreateMaterialDescriptors( *this, std::move( retiredTextures ) );
 
     UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources completed." );
 }
@@ -490,18 +524,43 @@ void Vk_Renderer::CreateLogicalDevice() {
         indexingFeatures.descriptorBindingPartiallyBound = VK_TRUE;
     }
 
+    VkPhysicalDeviceTimelineSemaphoreFeatures timelineFeatures{};
+    timelineFeatures.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+    timelineFeatures.timelineSemaphore = myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ? VK_TRUE : VK_FALSE;
+
+    VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2Features{};
+    synchronization2Features.sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+    synchronization2Features.synchronization2 = myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ? VK_TRUE : VK_FALSE;
+
+    // Build the optional feature chain back-to-front. VkPhysicalDeviceFeatures2
+    // remains the single device-create root, which keeps feature ownership easy
+    // to audit as new capability tiers are added.
+    void* featureChain = nullptr;
+    if ( myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ) {
+        indexingFeatures.pNext = featureChain;
+        featureChain           = &indexingFeatures;
+    }
+    if ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
+        synchronization2Features.pNext = featureChain;
+        featureChain                   = &synchronization2Features;
+    }
+    if ( myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ) {
+        timelineFeatures.pNext = featureChain;
+        featureChain           = &timelineFeatures;
+    }
+
     VkPhysicalDeviceFeatures2 features2{};
     features2.sType    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     features2.features = deviceFeatures;
-    features2.pNext    = myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ? static_cast< void* >( &indexingFeatures ) : nullptr;
+    features2.pNext    = featureChain;
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    createInfo.pNext = myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ? static_cast< void* >( &features2 ) : nullptr;
+    createInfo.pNext = featureChain != nullptr ? static_cast< void* >( &features2 ) : nullptr;
 
     createInfo.pQueueCreateInfos       = queueCreateInfos.data();
     createInfo.queueCreateInfoCount    = static_cast< uint32_t >( queueCreateInfos.size() );
-    createInfo.pEnabledFeatures        = myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ? nullptr : &deviceFeatures;
+    createInfo.pEnabledFeatures        = featureChain != nullptr ? nullptr : &deviceFeatures;
     createInfo.enabledExtensionCount   = static_cast< uint32_t >( myRhi.myDeviceCtx.myDeviceExtensions.size() );
     createInfo.ppEnabledExtensionNames = myRhi.myDeviceCtx.myDeviceExtensions.data();
 
@@ -522,6 +581,19 @@ void Vk_Renderer::CreateLogicalDevice() {
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value(), 0, &myRhi.myDeviceCtx.myGraphicsQueue );
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value(), 0, &myRhi.myDeviceCtx.myPresentQueue );
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value(), 0, &myRhi.myDeviceCtx.myTransferQueue );
+
+    if ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
+        myRhi.myDeviceCtx.myQueueSubmit2 = reinterpret_cast< PFN_vkQueueSubmit2KHR >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkQueueSubmit2KHR" ) );
+        myRhi.myDeviceCtx.myCmdPipelineBarrier2 =
+            reinterpret_cast< PFN_vkCmdPipelineBarrier2KHR >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdPipelineBarrier2KHR" ) );
+        if ( myRhi.myDeviceCtx.myQueueSubmit2 == nullptr || myRhi.myDeviceCtx.myCmdPipelineBarrier2 == nullptr ) {
+            myRhi.myDeviceCtx.myQueueSubmit2                    = nullptr;
+            myRhi.myDeviceCtx.myCmdPipelineBarrier2             = nullptr;
+            myRhi.myDeviceCtx.myCapabilities.mySynchronization2 = false;
+        }
+    }
+    UtilLogger::Info( "SYNC", std::string( "submit/barrier=" ) + ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ? "Synchronization2" : "Vulkan 1.0 compatibility" )
+                                  + " timeline=" + ( myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ? "enabled" : "compatibility" ) );
 }
 
 void Vk_Renderer::CreateSurface() {
@@ -721,6 +793,7 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     const auto fenceWaitStart = std::chrono::high_resolution_clock::now();
     vkWaitForFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence, VK_TRUE, UINT64_MAX );
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
+    myRhi.myDeviceCtx.mySubmissionTimeline.CollectRetired();
     myGpuProfiler.ResolveFrame( myFrameCtx.myCurrentFrame, myFrameStats );
 
     myFrameStats.ResetPerFrameCounters();

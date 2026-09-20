@@ -1,6 +1,7 @@
 #pragma once
 
 class Vk_Renderer;
+struct Vk_DeletionQueue;
 
 // Vk_DescriptorSystem: owns descriptor-related orchestration slice (phase-2 #4).
 class Vk_DescriptorSystem {
@@ -16,7 +17,7 @@ public:
     static void DestroyMaterialDescriptorPool( Vk_Renderer& aCore );
     static void CreateDescriptorSets( Vk_Renderer& aCore );
     static void CreateMaterialDescriptorSets( Vk_Renderer& aCore );
-    static void RecreateMaterialDescriptors( Vk_Renderer& aCore );
+    static void RecreateMaterialDescriptors( Vk_Renderer& aCore, Vk_DeletionQueue&& someRetiredResources );
     static void CreateTextureSampler( Vk_Renderer& aCore );
     static void EnsureBindlessDefaultTexture( Vk_Renderer& aCore );
 

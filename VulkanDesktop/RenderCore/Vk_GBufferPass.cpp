@@ -175,9 +175,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myGBufferState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_GBufferPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myGBufferState.myGfx );
     }

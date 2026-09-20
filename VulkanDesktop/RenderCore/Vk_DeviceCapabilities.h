@@ -22,6 +22,7 @@ struct Vk_DeviceCapabilities {
 
     bool myTimestampQueries       = false;
     bool myTimelineSemaphore      = false;
+    bool mySynchronization2       = false;
     bool myDescriptorIndexing     = false;
     bool myDedicatedTransferQueue = false;
 };

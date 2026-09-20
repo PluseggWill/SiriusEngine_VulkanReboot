@@ -225,6 +225,8 @@ void Vk_SwapchainHost::Recreate( Vk_Renderer& aCore ) {
 
     const VkSwapchainKHR supersededSwapChain = aCore.mySwapchainCtx.mySwapChain;
 
+    // WSI lifetime is broader than graphics command completion: presentation
+    // may still own an image after the graphics timeline is signaled.
     vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
 
     const bool includeRenderPass = RenderPassNeedsRebuild( aCore );
@@ -277,30 +279,86 @@ bool Vk_SwapchainHost::AcquireNextImage( Vk_Renderer& aCore, const Vk_FrameData&
     return true;
 }
 
-Vk_FrameResult Vk_SwapchainHost::SubmitAndPresent( Vk_Renderer& aCore, const Vk_FrameData& aFrameData, uint32_t anImageIndex, float* aOutPresentWaitMs ) {
+Vk_FrameResult Vk_SwapchainHost::SubmitAndPresent( Vk_Renderer& aCore, Vk_FrameData& aFrameData, uint32_t anImageIndex, float* aOutPresentWaitMs ) {
     static bool sPresentPathLogged = false;
     if ( aOutPresentWaitMs != nullptr ) {
         *aOutPresentWaitMs = 0.f;
     }
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    Vk_DeviceContext&      deviceCtx   = aCore.myRhi.myDeviceCtx;
+    Vk_SubmissionTimeline& timeline    = deviceCtx.mySubmissionTimeline;
+    const uint64_t         signalValue = timeline.AcquireSignalValue();
 
-    VkSemaphore          waitSemaphore[] = { aFrameData.myPresentSemaphore };
-    VkPipelineStageFlags waitStages[]    = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
-    submitInfo.waitSemaphoreCount        = 1;
-    submitInfo.pWaitSemaphores           = waitSemaphore;
-    submitInfo.pWaitDstStageMask         = waitStages;
-    submitInfo.commandBufferCount        = 1;
-    submitInfo.pCommandBuffers           = &aFrameData.myCommandBuffer;
+    VkResult submitResult = VK_SUCCESS;
+    if ( deviceCtx.myQueueSubmit2 != nullptr ) {
+        VkSemaphoreSubmitInfoKHR waitInfo{};
+        waitInfo.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        waitInfo.semaphore = aFrameData.myPresentSemaphore;
+        waitInfo.value     = 0;  // Binary semaphore.
+        waitInfo.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR;
 
-    VkSemaphore signalSemaphores[]  = { aFrameData.myRenderSemaphore };
-    submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores    = signalSemaphores;
+        VkCommandBufferSubmitInfoKHR commandInfo{};
+        commandInfo.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR;
+        commandInfo.commandBuffer = aFrameData.myCommandBuffer;
 
-    const VkResult submitResult = vkQueueSubmit( aCore.myRhi.myDeviceCtx.myGraphicsQueue, 1, &submitInfo, aFrameData.myRenderFence );
-    if ( submitResult != VK_SUCCESS ) {
-        return ClassifyQueueResult( submitResult, "vkQueueSubmit" );
+        std::array< VkSemaphoreSubmitInfoKHR, 2 > signalInfos{};
+        signalInfos[ 0 ].sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        signalInfos[ 0 ].semaphore = aFrameData.myRenderSemaphore;
+        signalInfos[ 0 ].value     = 0;  // Binary semaphore consumed by present.
+        signalInfos[ 0 ].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        uint32_t signalCount       = 1;
+        if ( timeline.IsEnabled() ) {
+            signalInfos[ 1 ].sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+            signalInfos[ 1 ].semaphore = timeline.Semaphore();
+            signalInfos[ 1 ].value     = signalValue;
+            signalInfos[ 1 ].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+            signalCount                = 2;
+        }
+
+        VkSubmitInfo2KHR submitInfo{};
+        submitInfo.sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR;
+        submitInfo.waitSemaphoreInfoCount   = 1;
+        submitInfo.pWaitSemaphoreInfos      = &waitInfo;
+        submitInfo.commandBufferInfoCount   = 1;
+        submitInfo.pCommandBufferInfos      = &commandInfo;
+        submitInfo.signalSemaphoreInfoCount = signalCount;
+        submitInfo.pSignalSemaphoreInfos    = signalInfos.data();
+        submitResult                        = deviceCtx.myQueueSubmit2( deviceCtx.myGraphicsQueue, 1, &submitInfo, aFrameData.myRenderFence );
     }
+    else {
+        VkSubmitInfo submitInfo{};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+
+        VkSemaphore          waitSemaphore[] = { aFrameData.myPresentSemaphore };
+        VkPipelineStageFlags waitStages[]    = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+        submitInfo.waitSemaphoreCount        = 1;
+        submitInfo.pWaitSemaphores           = waitSemaphore;
+        submitInfo.pWaitDstStageMask         = waitStages;
+        submitInfo.commandBufferCount        = 1;
+        submitInfo.pCommandBuffers           = &aFrameData.myCommandBuffer;
+
+        std::array< VkSemaphore, 2 > signalSemaphores = { aFrameData.myRenderSemaphore, timeline.Semaphore() };
+        std::array< uint64_t, 2 >    signalValues     = { 0, signalValue };
+        const uint32_t               signalCount      = timeline.IsEnabled() ? 2u : 1u;
+
+        VkTimelineSemaphoreSubmitInfo timelineInfo{};
+        if ( timeline.IsEnabled() ) {
+            timelineInfo.sType                     = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+            timelineInfo.signalSemaphoreValueCount = signalCount;
+            timelineInfo.pSignalSemaphoreValues    = signalValues.data();
+            submitInfo.pNext                       = &timelineInfo;
+        }
+        submitInfo.signalSemaphoreCount = signalCount;
+        submitInfo.pSignalSemaphores    = signalSemaphores.data();
+        submitResult                    = vkQueueSubmit( deviceCtx.myGraphicsQueue, 1, &submitInfo, aFrameData.myRenderFence );
+    }
+    if ( submitResult != VK_SUCCESS ) {
+        return ClassifyQueueResult( submitResult, deviceCtx.myQueueSubmit2 != nullptr ? "vkQueueSubmit2KHR" : "vkQueueSubmit" );
+    }
+
+    timeline.NotifySubmitted( signalValue );
+    aFrameData.myGraphicsSubmitValue = signalValue;
+
+    VkSemaphore signalSemaphores[] = { aFrameData.myRenderSemaphore };
 
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;

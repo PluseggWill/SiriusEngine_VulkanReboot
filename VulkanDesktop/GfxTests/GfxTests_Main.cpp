@@ -22,6 +22,7 @@
 #include "../RenderCore/Vk_RhiBackend.h"
 #include "../RenderCore/Vk_RhiConversions.h"
 #include "../RenderCore/Vk_RhiDevice.h"
+#include "../RenderCore/Vk_SubmissionTimeline.h"
 #include "../Rhi/Rhi_CommandList.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_EngineConfig.h"
@@ -844,6 +845,30 @@ void TestVulkanCapabilityTiers() {
     Expect( VkDeviceCapabilities::FormatApiVersion( VK_MAKE_API_VERSION( 0, 1, 2, 182 ) ) == "1.2.182", "Vulkan API version formatting" );
 }
 
+void TestDeferredDeletionQueue() {
+    Vk_DeferredDeletionQueue queue;
+    std::vector< int >       destroyed;
+
+    // Insert deliberately out of order: collection follows completion values,
+    // while callbacks with the same value keep registration order.
+    queue.Retire( 3, [ &destroyed ]() { destroyed.push_back( 30 ); } );
+    queue.Retire( 1, [ &destroyed ]() { destroyed.push_back( 1 ); } );
+    queue.Retire( 3, [ &destroyed ]() { destroyed.push_back( 31 ); } );
+    Expect( queue.PendingCount() == 3, "deferred deletion tracks pending callbacks" );
+
+    queue.Collect( 0 );
+    Expect( destroyed.empty(), "deferred deletion keeps resources before completion" );
+    queue.Collect( 1 );
+    Expect( destroyed == std::vector< int >{ 1 }, "deferred deletion collects the completed prefix" );
+    queue.Collect( 3 );
+    Expect( destroyed == std::vector< int >( { 1, 30, 31 } ), "deferred deletion preserves equal-value order" );
+    Expect( queue.PendingCount() == 0, "deferred deletion queue drains completed callbacks" );
+
+    queue.Retire( 99, [ &destroyed ]() { destroyed.push_back( 99 ); } );
+    queue.Flush();
+    Expect( destroyed.back() == 99 && queue.PendingCount() == 0, "deferred deletion flush handles shutdown" );
+}
+
 void TestRhiOpaqueDeviceAndCommandList() {
     // Gfx-facing path: only Rhi/ headers (vulkan included elsewhere in this TU for legacy Vk_RhiDevice test).
     Rhi_Device device = Rhi::DeviceCreateHeadless( false );
@@ -1152,6 +1177,7 @@ int main() {
     TestTemporalHaltonJitter();
     TestRhiVulkanConversions();
     TestVulkanCapabilityTiers();
+    TestDeferredDeletionQueue();
     TestRhiDeviceHeadlessConstruct();
     TestRhiOpaqueDeviceAndCommandList();
     TestRhiComputeCreateSurface();

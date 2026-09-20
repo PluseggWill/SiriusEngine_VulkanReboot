@@ -70,8 +70,6 @@ void Vk_ImGuiLayer::Shutdown() {
     if ( !myInitialized )
         return;
 
-    vkDeviceWaitIdle( myDevice );
-
     ShutdownImGuiBackends();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

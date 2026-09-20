@@ -526,7 +526,7 @@ void PrepareDdgiScene( Vk_Renderer& aCore, const Gfx_SceneSoA& aScene, const Gfx
 
     // This preparation runs before command recording. Wait for ALL readers of
     // shared buffers/atlases before replacing resources or updating descriptors.
-    vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
+    aCore.WaitForSubmittedGpuWork();
     if ( countsChanged ) {
         if ( !CreateOrRefreshDdgiImages( aCore ) ) {
             throw std::runtime_error( "DDGI invalid probe grid / atlas allocation" );
@@ -555,9 +555,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myDeferredLightingState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_DeferredLightingPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDeferredLightingState.myDeferredGfx );
         Gfx_DdgiPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDeferredLightingState.myDdgiGfx );
@@ -579,10 +576,6 @@ void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myDeferredLightingState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
-
     if ( !CreateGfxPipelines( aCore ) ) {
         throw std::runtime_error( "Vk_DeferredLightingPass: Gfx pipeline recreate failed" );
     }

@@ -4,6 +4,7 @@
 #include "Vk_DataStruct.h"
 #include "Vk_DeviceCapabilities.h"
 #include "Vk_Enum.h"
+#include "Vk_SubmissionTimeline.h"
 #include "Vk_Types.h"
 
 #include <vector>
@@ -32,6 +33,14 @@ struct Vk_DeviceContext {
     VmaAllocator myAllocator = VK_NULL_HANDLE;
 
     Vk_DeletionQueue myDeletionQueue;
+
+    // Graphics completion clock used by submit and deferred destruction.
+    Vk_SubmissionTimeline mySubmissionTimeline;
+
+    // Extension entry points are loaded only after the logical device enables
+    // VK_KHR_synchronization2. Null keeps the Vulkan 1.0 submit/barrier path.
+    PFN_vkQueueSubmit2KHR        myQueueSubmit2        = nullptr;
+    PFN_vkCmdPipelineBarrier2KHR myCmdPipelineBarrier2 = nullptr;
 
     std::vector< const char* > myValidationLayers;
     std::vector< const char* > myDeviceExtensions;
