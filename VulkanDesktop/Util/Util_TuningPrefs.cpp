@@ -69,11 +69,12 @@ namespace {
         return nlohmann::json{
             { "shadowsEnabled", aLighting.myShadowsEnabled },
             { "shadowRecordMode", Gpu_ShadowRecordModeLabel( aLighting.myShadowRecordMode ) },
-            { "shadowCascadeCount", aLighting.myShadowCascadeCount },
             { "shadowMaxDistance", aLighting.myShadowMaxDistance },
-            { "shadowSplitLambda", aLighting.myShadowSplitLambda },
             { "shadowNormalBiasTexels", aLighting.myShadowNormalBiasTexels },
             { "shadowCascadeFadeFraction", aLighting.myShadowCascadeFadeFraction },
+            { "cascadeCount", aLighting.myCascadeCount },
+            { "cascadeSplitLambda", aLighting.myCascadeSplitLambda },
+            { "cascadeDebugTint", aLighting.myCascadeDebugTint },
             { "iblEnabled", aLighting.myIblEnabled },
             { "iblIntensity", aLighting.myIblIntensity },
             { "specularOcclusionEnabled", aLighting.mySpecularOcclusionEnabled },
@@ -83,12 +84,17 @@ namespace {
             { "ssrThickness", aLighting.mySsrThickness },
             { "ssrMaxSteps", aLighting.mySsrMaxSteps },
             { "ssrHistoryDepthReject", aLighting.mySsrHistoryDepthReject },
+            { "ssrEdgeFadeMargin", aLighting.mySsrEdgeFadeMargin },
+            { "ssrRoughnessFadeStart", aLighting.mySsrRoughnessFadeStart },
+            { "ssrDielectricScale", aLighting.mySsrDielectricScale },
+            { "ssrMinConfidence", aLighting.mySsrMinConfidence },
             { "specularOcclusionUseCones", aLighting.mySpecularOcclusionUseCones },
             { "localReflectionProbeEnabled", aLighting.myLocalReflectionProbeEnabled },
             { "localProbeIntensity", aLighting.myLocalProbeIntensity },
             { "localProbeCenter", nlohmann::json::array( { aLighting.myLocalProbeCenter.x, aLighting.myLocalProbeCenter.y, aLighting.myLocalProbeCenter.z } ) },
             { "localProbeExtents", nlohmann::json::array( { aLighting.myLocalProbeExtents.x, aLighting.myLocalProbeExtents.y, aLighting.myLocalProbeExtents.z } ) },
             { "ddgiEnabled", aLighting.myDdgiEnabled },
+            { "ddgiAutoFitVolume", aLighting.myDdgiAutoFitVolume },
             { "ddgiStaggeredUpdate", aLighting.myDdgiStaggeredUpdate },
             { "ddgiIntensity", aLighting.myDdgiIntensity },
             { "ddgiDebugOverlay", aLighting.myDdgiDebugOverlay },
@@ -103,20 +109,24 @@ namespace {
     }
 
     void LightingFromJson( const nlohmann::json& aJson, Gfx_LightingSettings& aOut ) {
+        if ( aJson.contains( "cascadeCount" ) )
+            aOut.myCascadeCount = static_cast< uint32_t >( std::clamp( aJson[ "cascadeCount" ].get< int >(), 1, 4 ) );
+        else if ( aJson.contains( "shadowCascadeCount" ) )
+            aOut.myCascadeCount = static_cast< uint32_t >( std::clamp( aJson[ "shadowCascadeCount" ].get< int >(), 1, 4 ) );
+        if ( aJson.contains( "cascadeSplitLambda" ) )
+            aOut.myCascadeSplitLambda = std::clamp( aJson[ "cascadeSplitLambda" ].get< float >(), 0.0f, 1.0f );
+        else if ( aJson.contains( "shadowSplitLambda" ) )
+            aOut.myCascadeSplitLambda = std::clamp( aJson[ "shadowSplitLambda" ].get< float >(), 0.0f, 1.0f );
+        if ( aJson.contains( "cascadeDebugTint" ) )
+            aOut.myCascadeDebugTint = std::clamp( aJson[ "cascadeDebugTint" ].get< float >(), 0.0f, 1.0f );
         if ( aJson.contains( "shadowsEnabled" ) ) {
             aOut.myShadowsEnabled = aJson[ "shadowsEnabled" ].get< bool >();
         }
         if ( aJson.contains( "shadowRecordMode" ) ) {
             aOut.myShadowRecordMode = ShadowRecordModeFromString( aJson[ "shadowRecordMode" ].get< std::string >() );
         }
-        if ( aJson.contains( "shadowCascadeCount" ) ) {
-            aOut.myShadowCascadeCount = std::clamp( aJson[ "shadowCascadeCount" ].get< uint32_t >(), 1u, 4u );
-        }
         if ( aJson.contains( "shadowMaxDistance" ) ) {
             aOut.myShadowMaxDistance = std::clamp( aJson[ "shadowMaxDistance" ].get< float >(), 20.0f, 400.0f );
-        }
-        if ( aJson.contains( "shadowSplitLambda" ) ) {
-            aOut.myShadowSplitLambda = std::clamp( aJson[ "shadowSplitLambda" ].get< float >(), 0.0f, 1.0f );
         }
         if ( aJson.contains( "shadowNormalBiasTexels" ) ) {
             aOut.myShadowNormalBiasTexels = std::clamp( aJson[ "shadowNormalBiasTexels" ].get< float >(), 0.0f, 4.0f );
@@ -151,6 +161,18 @@ namespace {
         if ( aJson.contains( "ssrHistoryDepthReject" ) ) {
             aOut.mySsrHistoryDepthReject = aJson[ "ssrHistoryDepthReject" ].get< float >();
         }
+        if ( aJson.contains( "ssrEdgeFadeMargin" ) ) {
+            aOut.mySsrEdgeFadeMargin = aJson[ "ssrEdgeFadeMargin" ].get< float >();
+        }
+        if ( aJson.contains( "ssrRoughnessFadeStart" ) ) {
+            aOut.mySsrRoughnessFadeStart = aJson[ "ssrRoughnessFadeStart" ].get< float >();
+        }
+        if ( aJson.contains( "ssrDielectricScale" ) ) {
+            aOut.mySsrDielectricScale = aJson[ "ssrDielectricScale" ].get< float >();
+        }
+        if ( aJson.contains( "ssrMinConfidence" ) ) {
+            aOut.mySsrMinConfidence = aJson[ "ssrMinConfidence" ].get< float >();
+        }
         if ( aJson.contains( "specularOcclusionUseCones" ) ) {
             aOut.mySpecularOcclusionUseCones = aJson[ "specularOcclusionUseCones" ].get< bool >();
         }
@@ -168,6 +190,9 @@ namespace {
         }
         if ( aJson.contains( "ddgiEnabled" ) ) {
             aOut.myDdgiEnabled = aJson[ "ddgiEnabled" ].get< bool >();
+        }
+        if ( aJson.contains( "ddgiAutoFitVolume" ) ) {
+            aOut.myDdgiAutoFitVolume = aJson[ "ddgiAutoFitVolume" ].get< bool >();
         }
         if ( aJson.contains( "ddgiStaggeredUpdate" ) ) {
             aOut.myDdgiStaggeredUpdate = aJson[ "ddgiStaggeredUpdate" ].get< bool >();
@@ -288,11 +313,13 @@ namespace {
                                { "taaEnabled", aPost.myTaaEnabled },
                                { "taaBlend", aPost.myTaaBlend },
                                { "taaVarianceGamma", aPost.myTaaVarianceGamma },
+                               { "taaSharpen", aPost.myTaaSharpen },
                                { "taaDebugMode", aPost.myTaaDebugMode },
                                { "taaDebugHoldFrames", aPost.myTaaDebugHoldFrames },
                                { "tonemapEnabled", aPost.myTonemapEnabled },
                                { "bloomEnabled", aPost.myBloomEnabled },
                                { "bloomThreshold", aPost.myBloomThreshold },
+                               { "bloomSoftKnee", aPost.myBloomSoftKnee },
                                { "bloomIntensity", aPost.myBloomIntensity },
                                { "tonemapMode", aPost.myTonemapMode } };
     }
@@ -310,11 +337,14 @@ namespace {
         if ( aJson.contains( "taaVarianceGamma" ) ) {
             aOut.myTaaVarianceGamma = aJson[ "taaVarianceGamma" ].get< float >();
         }
+        if ( aJson.contains( "taaSharpen" ) ) {
+            aOut.myTaaSharpen = std::clamp( aJson[ "taaSharpen" ].get< float >(), 0.0f, 1.5f );
+        }
         if ( aJson.contains( "taaDebugMode" ) ) {
-            aOut.myTaaDebugMode = aJson[ "taaDebugMode" ].get< int >();
+            aOut.myTaaDebugMode = std::clamp( aJson[ "taaDebugMode" ].get< int >(), 0, 8 );
         }
         if ( aJson.contains( "taaDebugHoldFrames" ) ) {
-            aOut.myTaaDebugHoldFrames = aJson[ "taaDebugHoldFrames" ].get< int >();
+            aOut.myTaaDebugHoldFrames = std::clamp( aJson[ "taaDebugHoldFrames" ].get< int >(), 1, 64 );
         }
         if ( aJson.contains( "tonemapEnabled" ) ) {
             aOut.myTonemapEnabled = aJson[ "tonemapEnabled" ].get< bool >();
@@ -327,6 +357,9 @@ namespace {
         }
         if ( aJson.contains( "bloomIntensity" ) ) {
             aOut.myBloomIntensity = aJson[ "bloomIntensity" ].get< float >();
+        }
+        if ( aJson.contains( "bloomSoftKnee" ) ) {
+            aOut.myBloomSoftKnee = std::clamp( aJson[ "bloomSoftKnee" ].get< float >(), 0.0f, 1.0f );
         }
         if ( aJson.contains( "tonemapMode" ) ) {
             aOut.myTonemapMode = aJson[ "tonemapMode" ].get< int >();
@@ -454,7 +487,7 @@ void SaveToFile( const std::filesystem::path& aPath, const Snapshot& aSnapshot )
 
 void ResetTuning( const Util_EngineConfig& aConfig, Gfx_LightingSettings& aLighting, Gfx_AoSettings& anAo, Gfx_PostSettings& aPost, Util_CameraSettings& aCamera,
                   ViewportToggles& aViewport ) {
-    const std::filesystem::path path = DefaultPath( aConfig.GetAssetRoot() );
+    const std::filesystem::path path = aConfig.GetTuningPath();
     std::error_code             ec;
     std::filesystem::remove( path, ec );
 
@@ -464,7 +497,7 @@ void ResetTuning( const Util_EngineConfig& aConfig, Gfx_LightingSettings& aLight
     aCamera   = Util_CameraSettings{};
     aViewport = ViewportToggles{};
 
-    UtilLogger::Info( "CONFIG", "Reset renderer tuning (user-tuning.json removed if present)." );
+    UtilLogger::Info( "CONFIG", "Reset renderer tuning (selected tuning file removed if present)." );
 }
 
 }  // namespace Util_TuningPrefs

@@ -22,12 +22,33 @@ void Vk_ResourceContext::Bind( VkDevice aDevice, VmaAllocator aAllocator, VkPhys
     myTransferQueueFamily = aTransferQueueFamily;
 }
 
+void Vk_ResourceContext::InitUploadSystem( bool aTimelineSupported ) {
+    if ( myStagingRing.Capacity() != 0 ) {
+        return;
+    }
+    myStagingRing.Init( myAllocator, kStagingRingBytes, myGraphicsQueueFamily, myTransferQueueFamily );
+    myUploadTimeline.Init( myDevice, aTimelineSupported );
+    myUploadStats                = {};
+    myUploadStats.myRingCapacity = kStagingRingBytes;
+    UtilLogger::Info( "STREAM", "Persistent staging ring initialized: capacityMiB=" + std::to_string( kStagingRingBytes / ( 1024 * 1024 ) )
+                                    + " chunkBudgetMiB=" + std::to_string( kUploadChunkBytes / ( 1024 * 1024 ) )
+                                    + " completion=" + ( myUploadTimeline.IsEnabled() ? "timeline" : "fence-compatibility" ) );
+}
+
+void Vk_ResourceContext::ShutdownUploadSystem() {
+    myUploadBatch = {};
+    myUploadTimeline.Shutdown();
+    myStagingRing.Shutdown();
+    myUploadStats = {};
+}
+
 void Vk_ResourceContext::BeginSceneUploadBatch() const {
     if ( myUploadBatch.myActive ) {
         throw std::runtime_error( "Vk_ResourceContext: nested BeginSceneUploadBatch" );
     }
-    myUploadBatch          = UploadBatchState{};
-    myUploadBatch.myActive = true;
+    myUploadBatch                         = UploadBatchState{};
+    myUploadBatch.myActive                = true;
+    myUploadBatch.myWaitStartMilliseconds = myUploadStats.myCpuWaitMilliseconds;
 }
 
 void Vk_ResourceContext::EndSceneUploadBatch() const {
@@ -35,29 +56,64 @@ void Vk_ResourceContext::EndSceneUploadBatch() const {
         return;
     }
 
-    const auto waitStart = std::chrono::steady_clock::now();
+    FlushUploadBatchChunk();
 
-    if ( myUploadBatch.myTransferRecording ) {
-        vkEndCommandBuffer( myUploadBatch.myTransferCommandBuffer );
-
-        VkSubmitInfo submitInfo{};
-        submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers    = &myUploadBatch.myTransferCommandBuffer;
-        vkQueueSubmit( myTransferQueue, 1, &submitInfo, VK_NULL_HANDLE );
-        vkQueueWaitIdle( myTransferQueue );
-        vkFreeCommandBuffers( myDevice, myTransferCommandPool, 1, &myUploadBatch.myTransferCommandBuffer );
-    }
-
-    for ( const Vk_AllocatedBuffer& staging : myUploadBatch.myPendingStagingDestroys ) {
-        vmaDestroyBuffer( myAllocator, staging.myBuffer, staging.myAllocation );
-    }
-
-    const auto   waitEnd = std::chrono::steady_clock::now();
-    const double waitMs  = std::chrono::duration< double, std::milli >( waitEnd - waitStart ).count();
-    UtilLogger::Info( "RESOURCE", "Scene upload batch waitMs=" + std::to_string( waitMs ) );
+    UtilLogger::Info( "STREAM", "GPU upload batch bytes=" + std::to_string( myUploadBatch.myTotalBytes ) + " submits=" + std::to_string( myUploadBatch.mySubmitCount )
+                                    + " waitMs=" + std::to_string( myUploadStats.myCpuWaitMilliseconds - myUploadBatch.myWaitStartMilliseconds ) );
 
     myUploadBatch = UploadBatchState{};
+}
+
+Vk_StagingSlice Vk_ResourceContext::StageBytes( const void* someData, VkDeviceSize aSize, VkDeviceSize anAlignment ) const {
+    if ( myStagingRing.Capacity() == 0 ) {
+        throw std::runtime_error( "Vk_ResourceContext: upload system is not initialized" );
+    }
+    if ( aSize > myStagingRing.Capacity() ) {
+        throw std::runtime_error( "Vk_ResourceContext: one upload is larger than the staging ring" );
+    }
+
+    if ( myUploadBatch.myActive && myUploadBatch.myRecording && myUploadBatch.myChunkBytes + aSize > kUploadChunkBytes ) {
+        FlushUploadBatchChunk();
+    }
+
+    myStagingRing.Collect( myUploadTimeline.CompletedValue() );
+    Vk_StagingSlice slice{};
+    if ( !myStagingRing.Stage( someData, aSize, anAlignment, slice ) && myUploadBatch.myActive && myUploadBatch.myRecording ) {
+        FlushUploadBatchChunk();
+    }
+    if ( !slice.IsValid() && !myStagingRing.Stage( someData, aSize, anAlignment, slice ) ) {
+        throw std::runtime_error( "Vk_ResourceContext: staging ring exhausted before prior uploads completed" );
+    }
+
+    if ( myUploadBatch.myActive ) {
+        myUploadBatch.myChunkBytes += aSize;
+        myUploadBatch.myTotalBytes += aSize;
+    }
+    myUploadStats.myBytesUploaded += static_cast< uint64_t >( aSize );
+    myUploadStats.myRingPeakUsed = std::max( myUploadStats.myRingPeakUsed, myStagingRing.PeakUsedBytes() );
+    return slice;
+}
+
+void Vk_ResourceContext::RetireStagingSlice( Vk_StagingSlice& aSlice, uint64_t aCompletionValue ) const {
+    if ( !aSlice.IsValid() ) {
+        return;
+    }
+    if ( myUploadBatch.myActive && aCompletionValue == 0 ) {
+        myUploadBatch.myPendingStagingSlices.push_back( aSlice );
+    }
+    else {
+        myStagingRing.Commit( aSlice, aCompletionValue );
+        // SubmitAndWaitForUpload already proved this exact value complete.
+        myStagingRing.Collect( aCompletionValue );
+    }
+    aSlice = {};
+}
+
+Vk_UploadStats Vk_ResourceContext::GetUploadStats() const {
+    Vk_UploadStats stats = myUploadStats;
+    stats.myRingCapacity = myStagingRing.Capacity();
+    stats.myRingPeakUsed = std::max( stats.myRingPeakUsed, myStagingRing.PeakUsedBytes() );
+    return stats;
 }
 
 void Vk_ResourceContext::CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer,
@@ -86,15 +142,16 @@ void Vk_ResourceContext::CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aB
 }
 
 void Vk_ResourceContext::CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
+                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, const uint32_t aArrayLayers ) const {
     const VkExtent3D extent = { anExtent.width, anExtent.height, 1 };
-    CreateImage( extent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
+    CreateImage( extent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage, aArrayLayers );
 }
 
 void Vk_ResourceContext::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
+                                      uint32_t aMipLevel, VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage, const uint32_t aArrayLayers ) const {
     VkImageCreateInfo imageInfo = VkInit::ImageCreateInfo( aFormat, anImageUsage, anExtent );
     imageInfo.mipLevels         = aMipLevel;
+    imageInfo.arrayLayers       = std::max( 1u, aArrayLayers );
     imageInfo.tiling            = aTiling;
     imageInfo.samples           = aNumSamples;
     imageInfo.flags             = 0;
@@ -127,7 +184,7 @@ void Vk_ResourceContext::CreateCubemapImage( VkExtent2D anExtent, VkFormat aForm
 }
 
 void Vk_ResourceContext::TransitionCubemapLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const {
-    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, false );
+    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, true );
 
     VkImageMemoryBarrier barrier{};
     barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -155,18 +212,19 @@ void Vk_ResourceContext::TransitionCubemapLayout( VkImage aImage, VkFormat aForm
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         srcStage              = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     }
     else {
         throw std::invalid_argument( "Vk_ResourceContext: unsupported cubemap layout transition" );
     }
 
     vkCmdPipelineBarrier( commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier );
-    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
+    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, true );
 }
 
-void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const {
-    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, false );
+void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel,
+                                                uint32_t aArrayLayers ) const {
+    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, true );
 
     VkImageMemoryBarrier barrier{};
     barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -178,7 +236,7 @@ void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat
     barrier.subresourceRange.baseMipLevel   = 0;
     barrier.subresourceRange.levelCount     = aMipLevel;
     barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount     = 1;
+    barrier.subresourceRange.layerCount     = aArrayLayers;
 
     if ( aNewLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ) {
         barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -203,7 +261,7 @@ void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         srcStage              = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dstStage              = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     }
     else if ( anOldLayout == VK_IMAGE_LAYOUT_UNDEFINED && aNewLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ) {
         // Discard contents; used for feature atlases sampled when the producer pass is skipped.
@@ -223,16 +281,16 @@ void Vk_ResourceContext::TransitionImageLayout( VkImage aImage, VkFormat aFormat
     }
 
     vkCmdPipelineBarrier( commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier );
-    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
+    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, true );
 }
 
-void Vk_ResourceContext::CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const {
+uint64_t Vk_ResourceContext::CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, VkDeviceSize aBufferOffset ) const {
     const size_t mip0Offset = 0;
-    CopyBufferToImageMips( aBuffer, aImage, aWidth, aHeight, 1u, &mip0Offset );
+    return CopyBufferToImageMips( aBuffer, aImage, aWidth, aHeight, 1u, &mip0Offset, aBufferOffset );
 }
 
-void Vk_ResourceContext::CopyBufferToImageMips( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, uint32_t aMipCount,
-                                                const size_t* aMipByteOffsets ) const {
+uint64_t Vk_ResourceContext::CopyBufferToImageMips( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, uint32_t aMipCount, const size_t* aMipByteOffsets,
+                                                    VkDeviceSize aBufferBaseOffset ) const {
     if ( aMipCount == 0u || aMipByteOffsets == nullptr ) {
         throw std::invalid_argument( "CopyBufferToImageMips: mipCount/offsets invalid" );
     }
@@ -243,7 +301,7 @@ void Vk_ResourceContext::CopyBufferToImageMips( VkBuffer aBuffer, VkImage aImage
         const uint32_t     mipH                = std::max( 1u, aHeight >> mip );
         VkBufferImageCopy& region              = regions[ mip ];
         region                                 = {};
-        region.bufferOffset                    = static_cast< VkDeviceSize >( aMipByteOffsets[ mip ] );
+        region.bufferOffset                    = aBufferBaseOffset + static_cast< VkDeviceSize >( aMipByteOffsets[ mip ] );
         region.bufferRowLength                 = 0;
         region.bufferImageHeight               = 0;
         region.imageSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -254,15 +312,22 @@ void Vk_ResourceContext::CopyBufferToImageMips( VkBuffer aBuffer, VkImage aImage
         region.imageExtent                     = { mipW, mipH, 1 };
     }
 
-    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myTransferCommandPool, false );
+    const bool      batched       = myUploadBatch.myActive;
+    VkCommandPool   commandPool   = batched ? myGraphicsCommandPool : myTransferCommandPool;
+    VkQueue         queue         = batched ? myGraphicsQueue : myTransferQueue;
+    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( commandPool, batched );
     vkCmdCopyBufferToImage( commandBuffer, aBuffer, aImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aMipCount, regions.data() );
-    EndSingleTimeCommands( commandBuffer, myTransferCommandPool, myTransferQueue, false );
+    return EndSingleTimeCommands( commandBuffer, commandPool, queue, batched );
 }
 
-void Vk_ResourceContext::CopyBufferToCubemapFace( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, uint32_t aFaceIndex, uint32_t aMipLevel ) const {
-    VkCommandBuffer   commandBuffer = BeginSingleTimeCommands( myTransferCommandPool, false );
+uint64_t Vk_ResourceContext::CopyBufferToCubemapFace( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, uint32_t aFaceIndex, uint32_t aMipLevel,
+                                                      VkDeviceSize aBufferOffset ) const {
+    const bool        batched       = myUploadBatch.myActive;
+    VkCommandPool     commandPool   = batched ? myGraphicsCommandPool : myTransferCommandPool;
+    VkQueue           queue         = batched ? myGraphicsQueue : myTransferQueue;
+    VkCommandBuffer   commandBuffer = BeginSingleTimeCommands( commandPool, batched );
     VkBufferImageCopy region{};
-    region.bufferOffset                    = 0;
+    region.bufferOffset                    = aBufferOffset;
     region.bufferRowLength                 = 0;
     region.bufferImageHeight               = 0;
     region.imageSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -273,40 +338,20 @@ void Vk_ResourceContext::CopyBufferToCubemapFace( VkBuffer aBuffer, VkImage aIma
     region.imageExtent                     = { aWidth, aHeight, 1 };
 
     vkCmdCopyBufferToImage( commandBuffer, aBuffer, aImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
-    EndSingleTimeCommands( commandBuffer, myTransferCommandPool, myTransferQueue, false );
+    return EndSingleTimeCommands( commandBuffer, commandPool, queue, batched );
 }
 
-void Vk_ResourceContext::CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myTransferCommandPool, true );
+uint64_t Vk_ResourceContext::CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize, VkDeviceSize aSrcOffset, VkDeviceSize aDstOffset ) const {
+    const bool      batched       = myUploadBatch.myActive;
+    VkCommandPool   commandPool   = batched ? myGraphicsCommandPool : myTransferCommandPool;
+    VkQueue         queue         = batched ? myGraphicsQueue : myTransferQueue;
+    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( commandPool, batched );
     VkBufferCopy    copyRegion{};
-    copyRegion.srcOffset = 0;
-    copyRegion.dstOffset = 0;
+    copyRegion.srcOffset = aSrcOffset;
+    copyRegion.dstOffset = aDstOffset;
     copyRegion.size      = aSize;
     vkCmdCopyBuffer( commandBuffer, aSrcBuffer, aDstBuffer, 1, &copyRegion );
-    EndSingleTimeCommands( commandBuffer, myTransferCommandPool, myTransferQueue, true );
-}
-
-void Vk_ResourceContext::DestroyStagingBuffer( Vk_AllocatedBuffer& aBuffer ) const {
-    if ( aBuffer.myBuffer == VK_NULL_HANDLE ) {
-        return;
-    }
-    if ( myUploadBatch.myActive ) {
-        myUploadBatch.myPendingStagingDestroys.push_back( aBuffer );
-        aBuffer = {};
-        return;
-    }
-    vmaDestroyBuffer( myAllocator, aBuffer.myBuffer, aBuffer.myAllocation );
-    aBuffer = {};
-}
-
-void Vk_ResourceContext::CopyBufferOnGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, false );
-    VkBufferCopy    copyRegion{};
-    copyRegion.srcOffset = 0;
-    copyRegion.dstOffset = 0;
-    copyRegion.size      = aSize;
-    vkCmdCopyBuffer( commandBuffer, aSrcBuffer, aDstBuffer, 1, &copyRegion );
-    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
+    return EndSingleTimeCommands( commandBuffer, commandPool, queue, batched );
 }
 
 void Vk_ResourceContext::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const {
@@ -316,7 +361,7 @@ void Vk_ResourceContext::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat,
         throw std::runtime_error( "texture image does not support linear blitting!" );
     }
 
-    VkCommandBuffer      commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, false );
+    VkCommandBuffer      commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, true );
     VkImageMemoryBarrier barrier{};
     barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.image                           = aImage;
@@ -356,7 +401,8 @@ void Vk_ResourceContext::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat,
         barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+        vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                              nullptr, 1, &barrier );
 
         if ( mipWidth > 1 ) {
             mipWidth /= 2;
@@ -371,9 +417,10 @@ void Vk_ResourceContext::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat,
     barrier.newLayout                     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask                 = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                          nullptr, 1, &barrier );
 
-    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
+    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, true );
 }
 
 void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aFaceWidth, int32_t aFaceHeight, uint32_t aMipLevel ) const {
@@ -383,7 +430,7 @@ void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImage
         throw std::runtime_error( "cubemap image does not support linear blitting!" );
     }
 
-    VkCommandBuffer      commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, false );
+    VkCommandBuffer      commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, true );
     VkImageMemoryBarrier barrier{};
     barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.image                           = aImage;
@@ -426,7 +473,8 @@ void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImage
             barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+            vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
+                                  0, nullptr, 1, &barrier );
         }
 
         if ( mipWidth > 1 ) {
@@ -444,17 +492,38 @@ void Vk_ResourceContext::GenerateCubemapMipmaps( VkImage aImage, VkFormat aImage
     barrier.newLayout                       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     barrier.srcAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier );
+    vkCmdPipelineBarrier( commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                          nullptr, 1, &barrier );
 
-    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, false );
+    EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, true );
 }
 
 VkImageView Vk_ResourceContext::CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel ) const {
-    VkImageViewCreateInfo viewInfo = VkInit::ImageViewCreateInfo( aFormat, anImage, anAspect, aMipLevel );
+    return CreateArrayImageView( anImage, aFormat, anAspect, aMipLevel, 1 );
+}
+
+VkImageView Vk_ResourceContext::CreateArrayImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel, uint32_t aArrayLayers ) const {
+    VkImageViewCreateInfo viewInfo       = VkInit::ImageViewCreateInfo( aFormat, anImage, anAspect, aMipLevel );
+    viewInfo.viewType                    = aArrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.subresourceRange.layerCount = std::max( 1u, aArrayLayers );
 
     VkImageView imageView;
     if ( vkCreateImageView( myDevice, &viewInfo, nullptr, &imageView ) != VK_SUCCESS ) {
         throw std::runtime_error( "Vk_ResourceContext: failed to create image view" );
+    }
+
+    return imageView;
+}
+
+VkImageView Vk_ResourceContext::CreateArrayLayerImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel, uint32_t aArrayLayer ) const {
+    VkImageViewCreateInfo viewInfo           = VkInit::ImageViewCreateInfo( aFormat, anImage, anAspect, aMipLevel );
+    viewInfo.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.subresourceRange.baseArrayLayer = aArrayLayer;
+    viewInfo.subresourceRange.layerCount     = 1;
+
+    VkImageView imageView;
+    if ( vkCreateImageView( myDevice, &viewInfo, nullptr, &imageView ) != VK_SUCCESS ) {
+        throw std::runtime_error( "Vk_ResourceContext: failed to create array layer image view" );
     }
 
     return imageView;
@@ -473,17 +542,16 @@ VkImageView Vk_ResourceContext::CreateCubemapImageView( VkImage anImage, VkForma
     return imageView;
 }
 
-VkCommandBuffer Vk_ResourceContext::BeginSingleTimeCommands( VkCommandPool aCommandPool, bool aDeferTransferCopyToBatch ) const {
-    // aDeferTransferCopyToBatch: only mesh CopyBuffer on transfer queue joins the scene batch.
-    if ( myUploadBatch.myActive && aDeferTransferCopyToBatch && aCommandPool == myTransferCommandPool ) {
-        if ( !myUploadBatch.myTransferRecording ) {
+VkCommandBuffer Vk_ResourceContext::BeginSingleTimeCommands( VkCommandPool aCommandPool, bool aDeferToBatch ) const {
+    if ( myUploadBatch.myActive && aDeferToBatch && aCommandPool == myGraphicsCommandPool ) {
+        if ( !myUploadBatch.myRecording ) {
             const VkCommandBufferAllocateInfo allocInfo = VkInit::CommandBufferAllocInfo( aCommandPool, 1, VK_COMMAND_BUFFER_LEVEL_PRIMARY );
-            vkAllocateCommandBuffers( myDevice, &allocInfo, &myUploadBatch.myTransferCommandBuffer );
+            vkAllocateCommandBuffers( myDevice, &allocInfo, &myUploadBatch.myCommandBuffer );
             const VkCommandBufferBeginInfo beginInfo = VkInit::CommandBufferBeginInfo( VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT );
-            vkBeginCommandBuffer( myUploadBatch.myTransferCommandBuffer, &beginInfo );
-            myUploadBatch.myTransferRecording = true;
+            vkBeginCommandBuffer( myUploadBatch.myCommandBuffer, &beginInfo );
+            myUploadBatch.myRecording = true;
         }
-        return myUploadBatch.myTransferCommandBuffer;
+        return myUploadBatch.myCommandBuffer;
     }
 
     const VkCommandBufferAllocateInfo allocInfo = VkInit::CommandBufferAllocInfo( aCommandPool, 1, VK_COMMAND_BUFFER_LEVEL_PRIMARY );
@@ -495,22 +563,94 @@ VkCommandBuffer Vk_ResourceContext::BeginSingleTimeCommands( VkCommandPool aComm
     return commandBuffer;
 }
 
-void Vk_ResourceContext::EndSingleTimeCommands( VkCommandBuffer aCommandBuffer, VkCommandPool aCommandPool, VkQueue aQueue, bool aDeferTransferCopyToBatch ) const {
-    if ( myUploadBatch.myActive && aDeferTransferCopyToBatch && aCommandPool == myTransferCommandPool ) {
+uint64_t Vk_ResourceContext::EndSingleTimeCommands( VkCommandBuffer aCommandBuffer, VkCommandPool aCommandPool, VkQueue aQueue, bool aDeferToBatch ) const {
+    if ( myUploadBatch.myActive && aDeferToBatch && aCommandPool == myGraphicsCommandPool ) {
         ( void )aCommandBuffer;
         ( void )aQueue;
-        return;
+        return 0;
     }
 
     vkEndCommandBuffer( aCommandBuffer );
 
     VkSubmitInfo submitInfo{};
-    submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers    = &aCommandBuffer;
-    vkQueueSubmit( aQueue, 1, &submitInfo, VK_NULL_HANDLE );
-    vkQueueWaitIdle( aQueue );
+    submitInfo.sType               = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submitInfo.commandBufferCount  = 1;
+    submitInfo.pCommandBuffers     = &aCommandBuffer;
+    const uint64_t completionValue = SubmitAndWaitForUpload( aQueue, submitInfo );
     vkFreeCommandBuffers( myDevice, aCommandPool, 1, &aCommandBuffer );
+    return completionValue;
+}
+
+uint64_t Vk_ResourceContext::SubmitAndWaitForUpload( VkQueue aQueue, const VkSubmitInfo& aSubmitInfo ) const {
+    const auto waitStart       = std::chrono::steady_clock::now();
+    VkResult   submitResult    = VK_SUCCESS;
+    VkResult   waitResult      = VK_SUCCESS;
+    uint64_t   completionValue = myUploadTimeline.AcquireSignalValue();
+
+    if ( myUploadTimeline.IsEnabled() ) {
+        VkTimelineSemaphoreSubmitInfo timelineInfo{};
+        timelineInfo.sType                     = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+        timelineInfo.signalSemaphoreValueCount = 1;
+        timelineInfo.pSignalSemaphoreValues    = &completionValue;
+
+        const VkSemaphore signalSemaphore = myUploadTimeline.Semaphore();
+        VkSubmitInfo      submitInfo      = aSubmitInfo;
+        timelineInfo.pNext                = submitInfo.pNext;
+        submitInfo.pNext                  = &timelineInfo;
+        submitInfo.signalSemaphoreCount   = 1;
+        submitInfo.pSignalSemaphores      = &signalSemaphore;
+
+        submitResult = vkQueueSubmit( aQueue, 1, &submitInfo, VK_NULL_HANDLE );
+        if ( submitResult == VK_SUCCESS ) {
+            myUploadTimeline.NotifySubmitted( completionValue );
+            waitResult = myUploadTimeline.WaitFor( completionValue ) ? VK_SUCCESS : VK_ERROR_DEVICE_LOST;
+        }
+    }
+    else {
+        VkFenceCreateInfo fenceInfo{};
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+
+        VkFence fence = VK_NULL_HANDLE;
+        if ( vkCreateFence( myDevice, &fenceInfo, nullptr, &fence ) != VK_SUCCESS ) {
+            throw std::runtime_error( "Vk_ResourceContext: upload fence creation failed" );
+        }
+        submitResult = vkQueueSubmit( aQueue, 1, &aSubmitInfo, fence );
+        waitResult   = submitResult == VK_SUCCESS ? vkWaitForFences( myDevice, 1, &fence, VK_TRUE, UINT64_MAX ) : submitResult;
+        vkDestroyFence( myDevice, fence, nullptr );
+    }
+
+    const auto waitEnd = std::chrono::steady_clock::now();
+    myUploadStats.myCpuWaitMilliseconds += std::chrono::duration< double, std::milli >( waitEnd - waitStart ).count();
+    ++myUploadStats.mySubmitCount;
+
+    if ( submitResult != VK_SUCCESS || waitResult != VK_SUCCESS ) {
+        throw std::runtime_error( "Vk_ResourceContext: upload submission failed" );
+    }
+    return completionValue;
+}
+
+void Vk_ResourceContext::FlushUploadBatchChunk() const {
+    if ( myUploadBatch.myRecording ) {
+        vkEndCommandBuffer( myUploadBatch.myCommandBuffer );
+
+        VkSubmitInfo submitInfo{};
+        submitInfo.sType               = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submitInfo.commandBufferCount  = 1;
+        submitInfo.pCommandBuffers     = &myUploadBatch.myCommandBuffer;
+        const uint64_t completionValue = SubmitAndWaitForUpload( myGraphicsQueue, submitInfo );
+        vkFreeCommandBuffers( myDevice, myGraphicsCommandPool, 1, &myUploadBatch.myCommandBuffer );
+
+        for ( const Vk_StagingSlice& slice : myUploadBatch.myPendingStagingSlices ) {
+            myStagingRing.Commit( slice, completionValue );
+        }
+        myStagingRing.Collect( completionValue );
+        ++myUploadBatch.mySubmitCount;
+    }
+
+    myUploadBatch.myCommandBuffer = VK_NULL_HANDLE;
+    myUploadBatch.myRecording     = false;
+    myUploadBatch.myChunkBytes    = 0;
+    myUploadBatch.myPendingStagingSlices.clear();
 }
 
 bool Vk_ResourceContext::HasStencilComponent( VkFormat aFormat ) {

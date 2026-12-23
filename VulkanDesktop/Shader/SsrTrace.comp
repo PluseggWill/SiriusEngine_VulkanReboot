@@ -14,6 +14,7 @@ layout(push_constant) uniform PushConstants {
     vec2 screenSize;
     float historyValid;
     float depthRejectSigma;
+    vec4 gates; // x=edgeFadeMargin, y=roughnessFadeStart, z=dielectricScale, w=minConfidence
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D gbufferDepth;
@@ -22,6 +23,7 @@ layout(set = 0, binding = 2) uniform sampler2D gbufferWorldPosition;
 layout(set = 0, binding = 3) uniform sampler2D litHdrHistory;
 layout(set = 0, binding = 4) uniform sampler2D hiZPyramid;
 layout(set = 0, binding = 5) uniform sampler2D gbufferAlbedo;
+layout(set = 0, binding = 7) uniform sampler2D worldPositionHistory;
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D ssrOut;
 
 void main()
@@ -44,12 +46,25 @@ void main()
         return;
     }
 
+    const vec4 albedoMetallic = texture(gbufferAlbedo, uv);
     const vec4 normalRoughness = texture(gbufferNormalRoughness, uv);
     const float roughness = normalRoughness.w;
-    if (roughness > pc.params.y) {
+    const float metallic = albedoMetallic.a;
+
+    const float roughWeight = Ssr_RoughnessWeight(roughness, pc.params.y, pc.gates.y);
+    if (roughWeight <= 0.001) {
         imageStore(ssrOut, pix, vec4(0.0));
         return;
     }
+
+    const float edgeWeight = Ssr_EdgeFade(uv, pc.gates.x);
+    if (edgeWeight <= 0.001) {
+        imageStore(ssrOut, pix, vec4(0.0));
+        return;
+    }
+
+    const float metallicWeight = Ssr_MetallicWeight(metallic, pc.gates.z);
+    float confidence = roughWeight * edgeWeight * metallicWeight;
 
     const vec3 worldPos = texture(gbufferWorldPosition, uv).rgb;
     const vec3 Nworld = normalize(normalRoughness.xyz);
@@ -58,29 +73,51 @@ void main()
     const vec3 Nview = Ao_WorldNormalToView(Nworld, pc.view);
     const vec3 Rview = reflect(-Vview, Nview);
 
-    if (dot(Rview, Vview) <= 0.0) {
-        imageStore(ssrOut, pix, vec4(0.0));
-        return;
-    }
-
     vec2 hitUV = vec2(0.0);
+    float hitDepthDelta = 0.0;
     const int maxSteps = int(pc.trace.x);
     const float hiZMaxMip = float(pc.trace.y);
-    const bool hit = Ssr_TraceHiZ(fragPosView, Rview, pc.proj, pc.screenSize, hiZPyramid, maxSteps, pc.params.x, pc.params.w, hiZMaxMip, hitUV);
+    const bool hit = Ssr_TraceHiZ(fragPosView + Nview * 0.01, Rview, pc.proj, pc.screenSize, hiZPyramid, maxSteps, pc.params.x, pc.params.w, hiZMaxMip, hitUV, hitDepthDelta);
     if (!hit) {
         imageStore(ssrOut, pix, vec4(0.0));
         return;
     }
 
-    const vec3 hitWorld = texture(gbufferWorldPosition, hitUV).rgb;
-    vec3 reflectedRgb = texture(gbufferAlbedo, hitUV).rgb;
-    float confidence = 1.0;
+    const float hitDepth = texture(gbufferDepth, hitUV).r;
+    if (hitDepth >= 0.999) {
+        imageStore(ssrOut, pix, vec4(0.0));
+        return;
+    }
 
+    confidence *= Ssr_EdgeFade(hitUV, pc.gates.x);
+    confidence *= Ssr_HitThicknessWeight(hitDepthDelta, pc.params.w);
+
+    const vec3 hitWorld = texture(gbufferWorldPosition, hitUV).rgb;
+    const vec4 hitNormalRoughness = texture(gbufferNormalRoughness, hitUV);
+    const vec3 hitNview = Ao_WorldNormalToView(normalize(hitNormalRoughness.xyz), pc.view);
+    const vec3 hitFragView = (pc.view * vec4(hitWorld, 1.0)).xyz;
+    const vec3 VhitView = normalize(-hitFragView);
+    confidence *= Ssr_HitNormalWeight(hitNview, Rview, VhitView);
+
+    const float hitMetallic = texture(gbufferAlbedo, hitUV).a;
+    confidence *= Ssr_MetallicWeight(max(metallic, hitMetallic), pc.gates.z);
+
+    if (confidence < pc.gates.w) {
+        imageStore(ssrOut, pix, vec4(0.0));
+        return;
+    }
+
+    vec3 reflectedRgb = vec3(0.0);
     vec3 histRgb;
     float histConf;
-    if (Ssr_SampleLitHdrHistory(litHdrHistory, gbufferWorldPosition, hitWorld, pc.prevViewProj, pc.historyValid, pc.depthRejectSigma, histRgb, histConf)) {
+    if (Ssr_SampleLitHdrHistory(litHdrHistory, worldPositionHistory, hitWorld, pc.prevViewProj, pc.historyValid, pc.depthRejectSigma, histRgb, histConf)) {
         reflectedRgb = histRgb;
-        confidence = histConf;
+        confidence *= histConf;
+    } else { confidence = 0.0; }
+
+    if (confidence < pc.gates.w) {
+        imageStore(ssrOut, pix, vec4(0.0));
+        return;
     }
 
     imageStore(ssrOut, pix, vec4(reflectedRgb, confidence));

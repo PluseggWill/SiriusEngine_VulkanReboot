@@ -22,6 +22,8 @@ namespace {
         if ( aState.myDepth ) {
             Rhi::DeviceDestroyTexture( aDevice, aState.myDepth );
         }
+        if ( aState.myEmissionOcclusion )
+            Rhi::DeviceDestroyTexture( aDevice, aState.myEmissionOcclusion );
         if ( aState.myMotionVector ) {
             Rhi::DeviceDestroyTexture( aDevice, aState.myMotionVector );
         }
@@ -45,7 +47,7 @@ namespace {
         desc.myWidth  = aWidth;
         desc.myHeight = aHeight;
         desc.myFormat = aFormat;
-        desc.myUsage  = Rhi_ImageUsage::ColorAttachment | Rhi_ImageUsage::Sampled;
+        desc.myUsage  = Rhi_ImageUsage::ColorAttachment | Rhi_ImageUsage::Sampled | Rhi_ImageUsage::TransferSrc;
         desc.myMemory = Rhi_MemoryUsage::GpuOnly;
         return Rhi::DeviceCreateTexture( aDevice, desc );
     }
@@ -69,9 +71,9 @@ namespace {
         pipe.myFragmentShader         = frag;
         pipe.myLayout                 = aLayout;
         pipe.myRenderPass             = aRenderPass;
-        pipe.myColorAttachmentCount   = 4;
+        pipe.myColorAttachmentCount   = 5;
         pipe.mySampleCount            = 1;
-        pipe.myCullMode               = Rhi_CullMode::Back;
+        pipe.myCullMode               = Rhi_CullMode::None;
         pipe.myTopology               = Rhi_PrimitiveTopology::TriangleList;
         pipe.myDepthTestEnable        = true;
         pipe.myDepthWriteEnable       = true;
@@ -103,6 +105,8 @@ bool CreateOrRecreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aD
     aState.myWorldPosition   = CreateColorTarget( aDevice, aDesc.myWidth, aDesc.myHeight, kWorldPositionFormat );
     aState.myMotionVector    = CreateColorTarget( aDevice, aDesc.myWidth, aDesc.myHeight, kMotionVectorFormat );
 
+    aState.myEmissionOcclusion = CreateColorTarget( aDevice, aDesc.myWidth, aDesc.myHeight, kNormalRoughnessFormat );
+
     Rhi::TextureDesc depthDesc{};
     depthDesc.myWidth  = aDesc.myWidth;
     depthDesc.myHeight = aDesc.myHeight;
@@ -111,19 +115,20 @@ bool CreateOrRecreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aD
     depthDesc.myMemory = Rhi_MemoryUsage::GpuOnly;
     aState.myDepth     = Rhi::DeviceCreateTexture( aDevice, depthDesc );
 
-    if ( !aState.myAlbedo || !aState.myNormalRoughness || !aState.myWorldPosition || !aState.myMotionVector || !aState.myDepth ) {
+    if ( !aState.myAlbedo || !aState.myNormalRoughness || !aState.myWorldPosition || !aState.myEmissionOcclusion || !aState.myMotionVector || !aState.myDepth ) {
         DestroyResourcesOnly( aDevice, aState );
         return false;
     }
 
-    const std::array< Rhi::AttachmentDesc, 5 > attachments  = { {
+    const std::array< Rhi::AttachmentDesc, 6 > attachments  = { {
         { kAlbedoFormat, Rhi_AttachmentLoadOp::Clear, Rhi_AttachmentStoreOp::Store, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly, 1 },
         { kNormalRoughnessFormat, Rhi_AttachmentLoadOp::Clear, Rhi_AttachmentStoreOp::Store, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly, 1 },
         { kWorldPositionFormat, Rhi_AttachmentLoadOp::Clear, Rhi_AttachmentStoreOp::Store, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly, 1 },
         { kMotionVectorFormat, Rhi_AttachmentLoadOp::Clear, Rhi_AttachmentStoreOp::Store, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly, 1 },
+        { kNormalRoughnessFormat, Rhi_AttachmentLoadOp::Clear, Rhi_AttachmentStoreOp::Store, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::ShaderReadOnly, 1 },
         { aDesc.myDepthFormat, Rhi_AttachmentLoadOp::Clear, Rhi_AttachmentStoreOp::Store, Rhi_ImageLayout::Undefined, Rhi_ImageLayout::DepthStencilAttachment, 1 },
     } };
-    const std::array< uint32_t, 4 >            colorIndices = { 0, 1, 2, 3 };
+    const std::array< uint32_t, 5 >            colorIndices = { 0, 1, 2, 3, 4 };
 
     Rhi::RenderPassDesc rpDesc{};
     rpDesc.myAttachments                 = attachments.data();
@@ -131,14 +136,15 @@ bool CreateOrRecreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aD
     rpDesc.myColorAttachmentIndices      = colorIndices.data();
     rpDesc.myColorAttachmentCount        = static_cast< uint32_t >( colorIndices.size() );
     rpDesc.myHasDepthStencil             = true;
-    rpDesc.myDepthStencilAttachmentIndex = 4;
+    rpDesc.myDepthStencilAttachmentIndex = 5;
     aState.myRenderPass                  = Rhi::DeviceCreateRenderPass( aDevice, rpDesc );
     if ( !aState.myRenderPass ) {
         DestroyResourcesOnly( aDevice, aState );
         return false;
     }
 
-    const std::array< Rhi_Texture, 5 > fbAttachments = { aState.myAlbedo, aState.myNormalRoughness, aState.myWorldPosition, aState.myMotionVector, aState.myDepth };
+    const std::array< Rhi_Texture, 6 > fbAttachments = { aState.myAlbedo,       aState.myNormalRoughness,   aState.myWorldPosition,
+                                                         aState.myMotionVector, aState.myEmissionOcclusion, aState.myDepth };
     Rhi::FramebufferDesc               fbDesc{};
     fbDesc.myRenderPass      = aState.myRenderPass;
     fbDesc.myAttachments     = fbAttachments.data();

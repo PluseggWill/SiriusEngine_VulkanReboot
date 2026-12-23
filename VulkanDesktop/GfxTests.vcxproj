@@ -93,10 +93,15 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="GfxTests\GfxTests_Main.cpp" />
+    <ClCompile Include="Gfx\Lighting\Gfx_DdgiScene.cpp" />
     <ClCompile Include="GfxTests\GfxTests_VmaImpl.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiDevice.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiBackend.cpp" />
+    <ClCompile Include="RenderCore\Vk_RhiConversions.cpp" />
+    <ClCompile Include="RenderCore\Vk_DeviceCapabilities.cpp" />
+    <ClCompile Include="RenderCore\Vk_SubmissionTimeline.cpp" />
     <ClCompile Include="RenderCore\Vk_ResourceContext.cpp" />
+    <ClCompile Include="RenderCore\Vk_StagingRing.cpp" />
     <ClCompile Include="RenderCore\Vk_Initializer.cpp" />
     <ClCompile Include="RenderCore\Vk_VertexLayout.cpp" />
     <ClCompile Include="Gfx\Gfx_DrawBatch.cpp" />

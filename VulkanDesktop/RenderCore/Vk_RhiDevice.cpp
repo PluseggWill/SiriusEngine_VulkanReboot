@@ -1,8 +1,9 @@
-// Module: Vk_RhiDevice — Vulkan instance/device slice + resource factory (no scene passes).
+// Module: Vk_RhiDevice — Vulkan instance/device state (no scene passes).
 #include "Vk_RhiDevice.h"
 
 #include "../Util/Util_Logger.h"
 #include "../Util/Util_ValidationLayers.h"
+#include "Vk_DeviceCapabilities.h"
 
 #include <stdexcept>
 
@@ -17,12 +18,14 @@ void Vk_RhiDevice::SetRequiredExtension( std::vector< const char* > someDeviceEx
 
 bool Vk_RhiDevice::CreateInstanceHeadless() {
     VkApplicationInfo appInfo{};
-    appInfo.sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName   = "Sirius GfxTests";
-    appInfo.applicationVersion = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.pEngineName        = "Sirius Engine";
-    appInfo.engineVersion      = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.apiVersion         = VK_API_VERSION_1_0;
+    appInfo.sType                                            = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName                                 = "Sirius GfxTests";
+    appInfo.applicationVersion                               = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    appInfo.pEngineName                                      = "Sirius Engine";
+    appInfo.engineVersion                                    = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    myDeviceCtx.myCapabilities.myLoaderApiVersion            = VkDeviceCapabilities::QueryLoaderApiVersion();
+    myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion = VkDeviceCapabilities::ChooseInstanceApiVersion( myDeviceCtx.myCapabilities.myLoaderApiVersion );
+    appInfo.apiVersion                                       = myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion;
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType                 = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -56,26 +59,18 @@ void Vk_RhiDevice::InitAllocator() {
     vmaCreateAllocator( &allocatorInfo, &myDeviceCtx.myAllocator );
     SyncResourceContext();
 
+    try {
+        myResourceContext.InitUploadSystem( myDeviceCtx.myCapabilities.myTimelineSemaphore );
+    }
+    catch ( ... ) {
+        vmaDestroyAllocator( myDeviceCtx.myAllocator );
+        myDeviceCtx.myAllocator = VK_NULL_HANDLE;
+        throw;
+    }
+
     myDeviceCtx.myDeletionQueue.pushFunction( [ this ]() { vmaDestroyAllocator( myDeviceCtx.myAllocator ); } );
-}
-
-void Vk_RhiDevice::CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool aIsExclusive ) const {
-    myResourceContext.CreateBuffer( aSize, aBufferUsage, aMemoryUsage, aBuffer, aIsExclusive );
-}
-
-void Vk_RhiDevice::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                                Vk_AllocatedImage& anImage ) const {
-    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, 1, VK_SAMPLE_COUNT_1_BIT, anImage );
-}
-
-void Vk_RhiDevice::CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                                VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
-}
-
-void Vk_RhiDevice::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                                VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myResourceContext.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
+    // DeletionQueue is LIFO, so the staging buffer/timeline are destroyed before VMA.
+    myDeviceCtx.myDeletionQueue.pushFunction( [ this ]() { myResourceContext.ShutdownUploadSystem(); } );
 }
 
 VkShaderModule Vk_RhiDevice::CreateShaderModule( const std::vector< char >& someShaderCode ) const {
@@ -89,34 +84,6 @@ VkShaderModule Vk_RhiDevice::CreateShaderModule( const std::vector< char >& some
         throw std::runtime_error( "Vk_RhiDevice::CreateShaderModule failed" );
     }
     return shaderModule;
-}
-
-VkImageView Vk_RhiDevice::CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel ) const {
-    return myResourceContext.CreateImageView( anImage, aFormat, anAspect, aMipLevel );
-}
-
-void Vk_RhiDevice::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const {
-    myResourceContext.TransitionImageLayout( aImage, aFormat, anOldLayout, aNewLayout, aMipLevel );
-}
-
-void Vk_RhiDevice::CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const {
-    myResourceContext.CopyBufferToImage( aBuffer, aImage, aWidth, aHeight );
-}
-
-void Vk_RhiDevice::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const {
-    myResourceContext.GenerateMipmaps( aImage, aImageFormat, aTexWidth, aTexHeight, aMipLevel );
-}
-
-void Vk_RhiDevice::CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    myResourceContext.CopyBuffer( aSrcBuffer, aDstBuffer, aSize );
-}
-
-void Vk_RhiDevice::CopyBufferOnGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    myResourceContext.CopyBufferOnGraphicsQueue( aSrcBuffer, aDstBuffer, aSize );
-}
-
-bool Vk_RhiDevice::HasStencilComponent( VkFormat aFormat ) const {
-    return aFormat == VK_FORMAT_D32_SFLOAT_S8_UINT || aFormat == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
 VkFormat Vk_RhiDevice::FindSupportedFormat( const std::vector< VkFormat >& someCandidates, VkImageTiling aTiling, VkFormatFeatureFlagBits someFeatures ) const {

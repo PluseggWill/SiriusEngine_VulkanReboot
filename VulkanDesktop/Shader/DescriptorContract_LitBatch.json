@@ -10,55 +10,74 @@
           "binding": 0,
           "name": "CameraData",
           "descriptorType": "UNIFORM_BUFFER",
-          "stages": ["VERTEX"]
+          "stages": [
+            "VERTEX",
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 1,
           "name": "EnvironmentData",
           "descriptorType": "UNIFORM_BUFFER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 2,
           "name": "LightingGlobals",
           "descriptorType": "UNIFORM_BUFFER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 3,
           "name": "shadowMap",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 4,
           "name": "irradianceMap",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 5,
           "name": "prefilterMap",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 6,
           "name": "brdfLut",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 7,
           "name": "skyMap",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 8,
           "name": "aoMap",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         }
       ]
     },
@@ -69,13 +88,49 @@
           "binding": 0,
           "name": "texSampler",
           "descriptorType": "COMBINED_IMAGE_SAMPLER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
         },
         {
           "binding": 1,
           "name": "MaterialData",
           "descriptorType": "UNIFORM_BUFFER",
-          "stages": ["FRAGMENT"]
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 2,
+          "name": "normalTexture",
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 3,
+          "name": "ormTexture",
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 4,
+          "name": "emissiveTexture",
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 5,
+          "name": "occlusionTexture",
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "stages": [
+            "FRAGMENT"
+          ]
         }
       ]
     },
@@ -86,7 +141,9 @@
           "binding": 0,
           "name": "ObjectData",
           "descriptorType": "UNIFORM_BUFFER",
-          "stages": ["VERTEX"]
+          "stages": [
+            "VERTEX"
+          ]
         }
       ]
     }

@@ -10,10 +10,12 @@
           "descriptorType": "UNIFORM_BUFFER",
           "name": "cameraData",
           "seenIn": [
-            "TriangleVert.spv"
+            "TriangleVert.spv",
+            "TrianglePix.spv"
           ],
           "stages": [
-            "VERTEX"
+            "VERTEX",
+            "FRAGMENT"
           ]
         },
         {
@@ -134,6 +136,54 @@
           "count": 1,
           "descriptorType": "UNIFORM_BUFFER",
           "name": "material",
+          "seenIn": [
+            "TrianglePix.spv"
+          ],
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 2,
+          "count": 1,
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "name": "normalTexture",
+          "seenIn": [
+            "TrianglePix.spv"
+          ],
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 3,
+          "count": 1,
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "name": "ormTexture",
+          "seenIn": [
+            "TrianglePix.spv"
+          ],
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 4,
+          "count": 1,
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "name": "emissiveTexture",
+          "seenIn": [
+            "TrianglePix.spv"
+          ],
+          "stages": [
+            "FRAGMENT"
+          ]
+        },
+        {
+          "binding": 5,
+          "count": 1,
+          "descriptorType": "COMBINED_IMAGE_SAMPLER",
+          "name": "occlusionTexture",
           "seenIn": [
             "TrianglePix.spv"
           ],

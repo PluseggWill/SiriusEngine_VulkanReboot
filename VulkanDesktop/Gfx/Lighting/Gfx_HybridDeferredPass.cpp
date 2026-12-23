@@ -9,10 +9,10 @@ bool BeginGBuffer( Rhi_CommandList& aCmd, const GBufferGpu& aGpu ) {
         return false;
     }
 
-    // Match Vk_GBufferPass attachment order: albedo, normalRoughness, worldPos, motionVector, depth.
-    const std::array< Rhi::ClearValue, 5 > clears = {
+    // Match Vk_GBufferPass attachment order: albedo, normalRoughness, worldPos, motionVector, emissionOcclusion, depth.
+    const std::array< Rhi::ClearValue, 6 > clears = {
         Rhi::MakeClearColor( 0.0f, 0.0f, 0.0f, 1.0f ), Rhi::MakeClearColor( 0.0f, 0.0f, 1.0f, 0.5f ), Rhi::MakeClearColor( 0.0f, 0.0f, 0.0f, 0.0f ),
-        Rhi::MakeClearColor( 0.0f, 0.0f, 0.0f, 0.0f ), Rhi::MakeClearDepthStencil( 1.0f, 0 ),
+        Rhi::MakeClearColor( 0.0f, 0.0f, 0.0f, 0.0f ), Rhi::MakeClearColor( 0.0f, 0.0f, 0.0f, 1.0f ), Rhi::MakeClearDepthStencil( 1.0f, 0 ),
     };
 
     Rhi::RenderPassBeginInfo begin{};

@@ -62,6 +62,7 @@ void ClearNativeMirrors( Vk_GBufferState& aState ) {
     aState.myNormalRoughness         = {};
     aState.myWorldPosition           = {};
     aState.myMotionVector            = {};
+    aState.myEmissionOcclusion       = {};
     aState.myDepth                   = {};
     aState.myRenderPass              = VK_NULL_HANDLE;
     aState.myFramebuffer             = VK_NULL_HANDLE;
@@ -81,6 +82,7 @@ void SyncNativeMirrors( Vk_Renderer& aCore ) {
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myNormalRoughness, state.myNormalRoughness );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myWorldPosition, state.myWorldPosition );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myMotionVector, state.myMotionVector );
+    SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myEmissionOcclusion, state.myEmissionOcclusion );
     SyncTextureMirror( aCore.myGfxRhiDevice, state.myGfx.myDepth, state.myDepth );
     state.myRenderPass              = RhiVulkan::RenderPassGetVk( aCore.myGfxRhiDevice, state.myGfx.myRenderPass );
     state.myFramebuffer             = RhiVulkan::FramebufferGetVk( aCore.myGfxRhiDevice, state.myGfx.myFramebuffer );
@@ -144,7 +146,7 @@ void RebuildResources( Vk_Renderer& aCore ) {
         return;
     }
 
-    const Rhi_Format depthFormat = ToRhiDepthFormat( aCore.FindDepthFormat() );
+    const Rhi_Format depthFormat = ToRhiDepthFormat( aCore.Rhi().FindDepthFormat() );
     if ( depthFormat == Rhi_Format::Undefined ) {
         throw std::runtime_error( "Vk_GBufferPass: unsupported depth format" );
     }
@@ -172,9 +174,6 @@ bool IsActive( const Vk_Renderer& aCore ) {
 void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myGBufferState.myInitialized ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_GBufferPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myGBufferState.myGfx );

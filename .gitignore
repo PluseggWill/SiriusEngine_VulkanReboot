@@ -87,6 +87,9 @@ StyleCopReport.xml
 Data/Models/bistro/source/
 Data/Models/bistro/gltf/
 Data/Models/bistro/imported/
+Data/Models/bistro/batched/
+Data/Scenes/bistro*_batched.json
+Config/engine.bistro.batched.json
 Data/Models/bistro/*.txt
 Data/Scenes/bistro.json
 Data/Scenes/bistro_interior.json

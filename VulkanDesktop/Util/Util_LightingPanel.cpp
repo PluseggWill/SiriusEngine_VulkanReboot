@@ -198,15 +198,34 @@ void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingS
         ImGui::SetTooltip( "Hi-Z screen-space reflections blended over distant prefilter IBL (Frostbite reflection stack v0)." );
     }
     ImGui::SliderFloat( "SSR max roughness", &aLightingSettings.mySsrMaxRoughness, 0.05f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Hard upper roughness; fade begins earlier via roughness fade start." );
+    }
+    ImGui::SliderFloat( "SSR roughness fade start", &aLightingSettings.mySsrRoughnessFadeStart, 0.2f, 0.95f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Smoothstep start as fraction of max roughness (lower = quieter matte surfaces)." );
+    }
     ImGui::SliderFloat( "SSR max distance", &aLightingSettings.mySsrMaxDistance, 5.0f, 120.0f );
     ImGui::SliderFloat( "SSR thickness", &aLightingSettings.mySsrThickness, 0.01f, 0.2f );
     int ssrSteps = static_cast< int >( aLightingSettings.mySsrMaxSteps );
     if ( ImGui::SliderInt( "SSR max steps", &ssrSteps, 8, 64 ) ) {
         aLightingSettings.mySsrMaxSteps = static_cast< uint32_t >( ssrSteps );
     }
+    ImGui::SliderFloat( "SSR edge fade margin", &aLightingSettings.mySsrEdgeFadeMargin, 0.01f, 0.15f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Fade SSR near screen borders (source and hit UV)." );
+    }
+    ImGui::SliderFloat( "SSR dielectric scale", &aLightingSettings.mySsrDielectricScale, 0.0f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Confidence floor for low-metallic surfaces (asphalt/foliage/walls)." );
+    }
+    ImGui::SliderFloat( "SSR min confidence", &aLightingSettings.mySsrMinConfidence, 0.01f, 0.5f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Reject hits below this alpha after roughness/edge/thickness/normal gates." );
+    }
     ImGui::SliderFloat( "SSR history depth reject", &aLightingSettings.mySsrHistoryDepthReject, 0.01f, 0.5f );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Reprojection depth tolerance for temporal lit HDR SSR hits (sigma in NDC depth units)." );
+        ImGui::SetTooltip( "Reprojection depth tolerance for temporal lit HDR SSR hits (world-space sigma)." );
     }
 
     ImGui::Separator();
@@ -226,7 +245,7 @@ void UtilLightingPanel::BuildShadowIblContents( Gfx_LightingSettings& aLightingS
 void UtilLightingPanel::BuildShadowContents( Gfx_LightingSettings& aLightingSettings ) {
     ImGui::Checkbox( "Shadows enabled", &aLightingSettings.myShadowsEnabled );
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Directional cascaded shadow atlas. Auto-disabled when sun is below horizon (Z-up)." );
+        ImGui::SetTooltip( "Directional CSM (default 2 cascades @ 1024^2/layer). Auto-disabled when sun is below horizon (Z-up)." );
     }
 
     const char* recordModeLabels[] = { "directDynamicUbo", "directObjectTable", "indirectCpu", "indirectGpuShared", "indirectGpuCascade" };
@@ -236,18 +255,22 @@ void UtilLightingPanel::BuildShadowContents( Gfx_LightingSettings& aLightingSett
         aLightingSettings.myShadowRecordMode = static_cast< Gpu_ShadowRecordMode >( recordModeIndex );
     }
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "directObjectTable is the SIG-P1 object SSBO path. Indirect modes currently fall back until their prerequisites are landed." );
+        ImGui::SetTooltip( "directObjectTable uses the object SSBO. indirectCpu uses CPU-built commands. See Performance for the effective mode and fallback reason." );
     }
 
-    int cascadeCount = static_cast< int >( aLightingSettings.myShadowCascadeCount );
+    int cascadeCount = static_cast< int >( aLightingSettings.myCascadeCount );
     if ( ImGui::SliderInt( "Cascade count", &cascadeCount, 1, 4 ) ) {
-        aLightingSettings.myShadowCascadeCount = static_cast< uint32_t >( std::clamp( cascadeCount, 1, 4 ) );
+        aLightingSettings.myCascadeCount = static_cast< uint32_t >( std::clamp( cascadeCount, 1, 4 ) );
+    }
+    ImGui::SliderFloat( "CSM debug tint", &aLightingSettings.myCascadeDebugTint, 0.0f, 1.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Deferred shadow debug view: tint by cascade index." );
     }
     ImGui::SliderFloat( "Max distance", &aLightingSettings.myShadowMaxDistance, 20.0f, 400.0f );
     if ( ImGui::IsItemHovered() ) {
         ImGui::SetTooltip( "Last cascade end distance in linear camera view-depth units." );
     }
-    ImGui::SliderFloat( "Split lambda", &aLightingSettings.myShadowSplitLambda, 0.0f, 1.0f );
+    ImGui::SliderFloat( "Split lambda", &aLightingSettings.myCascadeSplitLambda, 0.0f, 1.0f );
     if ( ImGui::IsItemHovered() ) {
         ImGui::SetTooltip( "0 = uniform splits, 1 = logarithmic splits. Lower values push the first split farther from camera." );
     }
@@ -259,18 +282,31 @@ void UtilLightingPanel::BuildShadowContents( Gfx_LightingSettings& aLightingSett
 
     const float nearDistance = 0.1f;
     const float maxDistance  = std::max( nearDistance + 1.0f, aLightingSettings.myShadowMaxDistance );
-    const float splitLambda  = std::clamp( aLightingSettings.myShadowSplitLambda, 0.0f, 1.0f );
-    const float p            = 1.0f / static_cast< float >( std::max( 1u, aLightingSettings.myShadowCascadeCount ) );
+    const float splitLambda  = std::clamp( aLightingSettings.myCascadeSplitLambda, 0.0f, 1.0f );
+    const float p            = 1.0f / static_cast< float >( std::max( 1u, aLightingSettings.myCascadeCount ) );
     const float uniform      = nearDistance + ( maxDistance - nearDistance ) * p;
     const float log          = nearDistance * std::pow( maxDistance / nearDistance, p );
     const float firstSplit   = splitLambda * log + ( 1.0f - splitLambda ) * uniform;
-    ImGui::TextDisabled( "First split: %.2fm  fade band: %.2fm", firstSplit, firstSplit * aLightingSettings.myShadowCascadeFadeFraction );
+    ImGui::TextDisabled( "Estimated first split: %.2fm  fade band: %.2fm", firstSplit, firstSplit * aLightingSettings.myShadowCascadeFadeFraction );
     ImGui::TextDisabled( "Cascade selection uses linear view depth, not spherical camera distance." );
 }
 
-void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds ) {
+void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, const Gfx_RenderCamera& aCamera, bool& aShowVolumeBounds ) {
     ImGui::Checkbox( "DDGI enabled", &aLightingSettings.myDdgiEnabled );
+    ImGui::Checkbox( "Auto-fit DDGI near camera", &aLightingSettings.myDdgiAutoFitVolume );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Fit a stationary region on enable / scene load, with probe spacing <= 1.5 m.\nUse Refit after moving to another part of a large scene; disable "
+                           "auto-fit for manual bounds." );
+    }
+    if ( ImGui::Button( "Refit DDGI near camera" ) ) {
+        aLightingSettings.myDdgiRefitRequested = true;
+    }
+
+    ImGui::TextWrapped( "Traces sun, emissive surfaces and sky. Inside the volume, traced diffuse GI replaces diffuse IBL." );
     ImGui::SliderFloat( "DDGI intensity", &aLightingSettings.myDdgiIntensity, 0.0f, 2.0f );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Physical GI scale: default 1.0. Zero restores diffuse IBL for comparison.\nDDGI does not create lights for non-emissive lamp meshes." );
+    }
     ImGui::SliderFloat( "DDGI history blend", &aLightingSettings.myDdgiHistoryBlend, 0.0f, 0.99f );
     ImGui::Checkbox( "DDGI staggered update", &aLightingSettings.myDdgiStaggeredUpdate );
     int ddgiBudget = static_cast< int >( aLightingSettings.myDdgiUpdateBudget );
@@ -280,17 +316,36 @@ void UtilLightingPanel::BuildDdgiContents( Gfx_LightingSettings& aLightingSettin
     int probeX = static_cast< int >( aLightingSettings.myDdgiProbeCountX );
     int probeY = static_cast< int >( aLightingSettings.myDdgiProbeCountY );
     int probeZ = static_cast< int >( aLightingSettings.myDdgiProbeCountZ );
-    if ( ImGui::SliderInt( "DDGI probes X", &probeX, 2, 24 ) ) {
+    if ( ImGui::SliderInt( "DDGI probes X", &probeX, 2, 16 ) ) {
         aLightingSettings.myDdgiProbeCountX = static_cast< uint32_t >( probeX );
     }
     if ( ImGui::SliderInt( "DDGI probes Y", &probeY, 2, 16 ) ) {
         aLightingSettings.myDdgiProbeCountY = static_cast< uint32_t >( probeY );
     }
-    if ( ImGui::SliderInt( "DDGI probes Z", &probeZ, 2, 24 ) ) {
+    if ( ImGui::SliderInt( "DDGI probes Z", &probeZ, 2, 32 ) ) {
         aLightingSettings.myDdgiProbeCountZ = static_cast< uint32_t >( probeZ );
     }
     ImGui::DragFloat3( "DDGI volume center", &aLightingSettings.myDdgiVolumeCenter.x, 0.1f );
     ImGui::DragFloat3( "DDGI volume extents", &aLightingSettings.myDdgiVolumeExtents.x, 0.1f, 0.5f, 200.0f );
+
+    const glm::vec3 intervals = glm::max( glm::vec3( probeX, probeY, probeZ ) - 1.0f, glm::vec3( 1 ) );
+    const glm::vec3 spacing   = aLightingSettings.myDdgiVolumeExtents * 2.0f / intervals;
+    ImGui::Text( "Probe spacing: %.2f / %.2f / %.2f m", spacing.x, spacing.y, spacing.z );
+    if ( std::max( spacing.x, std::max( spacing.y, spacing.z ) ) > 2.0f ) {
+        ImGui::TextWrapped( "Sparse volume: reduce extents or add probes to resolve indoor walls and small emitters." );
+    }
+    const glm::vec3 cameraOffset = glm::abs( aCamera.myEye - aLightingSettings.myDdgiVolumeCenter );
+    if ( glm::any( glm::greaterThan( cameraOffset, aLightingSettings.myDdgiVolumeExtents ) ) ) {
+        ImGui::TextWrapped( "Camera is outside the GI volume. Refit here to inspect local GI." );
+    }
+    const uint32_t totalProbes = aLightingSettings.myDdgiProbeCountX * aLightingSettings.myDdgiProbeCountY * aLightingSettings.myDdgiProbeCountZ;
+    const uint32_t budget      = aLightingSettings.myDdgiStaggeredUpdate ? std::max( 1u, aLightingSettings.myDdgiUpdateBudget ) : std::max( 1u, totalProbes );
+    ImGui::Text( "One probe sweep: %u frames (history needs further sweeps)", ( totalProbes + budget - 1u ) / budget );
+
+    bool giOnly = aLightingSettings.myDdgiDebugOverlay > 0.999f;
+    if ( ImGui::Checkbox( "Show GI only", &giOnly ) ) {
+        aLightingSettings.myDdgiDebugOverlay = giOnly ? 1.0f : 0.0f;
+    }
     ImGui::SliderFloat( "DDGI debug overlay", &aLightingSettings.myDdgiDebugOverlay, 0.0f, 1.0f );
 
     ImGui::Separator();
@@ -360,7 +415,7 @@ void UtilLightingPanel::BuildContactSoftContents( Gfx_AoSettings& aAoSettings ) 
 
 void UtilLightingPanel::DrawViewportSunGizmo( const Gpu_EnvironmentData& anEnvironment, const Gfx_LightingSettings& aLightingSettings, const Gfx_RenderCamera& aCamera,
                                               bool aShowSunGizmo, bool aShowDdgiVolumeBounds ) {
-    if ( !aShowSunGizmo ) {
+    if ( !aShowSunGizmo && !aShowDdgiVolumeBounds ) {
         return;
     }
 
@@ -374,6 +429,10 @@ void UtilLightingPanel::DrawViewportSunGizmo( const Gpu_EnvironmentData& anEnvir
 
     if ( aShowDdgiVolumeBounds && aLightingSettings.myDdgiEnabled ) {
         DrawDdgiVolumeBounds( draw, vpPos, vpSize, aCamera, aLightingSettings );
+    }
+
+    if ( !aShowSunGizmo ) {
+        return;
     }
 
     // World-space ray from fly look target along sun direction (visible in scene).

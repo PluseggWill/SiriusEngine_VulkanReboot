@@ -34,8 +34,9 @@ struct TracePush {
     alignas( 8 ) glm::vec2 screenSize{};
     alignas( 4 ) float historyValid     = 0.0f;
     alignas( 4 ) float depthRejectSigma = 0.0f;
+    alignas( 16 ) glm::vec4 gates{};  // x=edgeFadeMargin, y=roughnessFadeStart, z=dielectricScale, w=minConfidence
 };
-static_assert( sizeof( TracePush ) == 240, "TracePush must match SsrTrace.comp" );
+static_assert( sizeof( TracePush ) == 256, "TracePush must match SsrTrace.comp" );
 
 struct TraceInput {
     uint32_t         myWidth       = 0;
@@ -62,6 +63,7 @@ struct PassState {
     Rhi_Texture                                         mySsrOutput{};
     Rhi_Texture                                         myHistory0{};
     Rhi_Texture                                         myHistory1{};
+    Rhi_Texture                                         myHistoryWorld0{}, myHistoryWorld1{};
     Rhi_ImageLayout                                     mySsrLayout = Rhi_ImageLayout::Undefined;
     std::array< Rhi_ImageLayout, 2 >                    myHistoryLayouts{ Rhi_ImageLayout::Undefined, Rhi_ImageLayout::Undefined };
     uint32_t                                            myWidth         = 0;
@@ -90,6 +92,7 @@ struct DescriptorUpdateDesc {
     Rhi_Texture myGBufferWorldPos{};
     Rhi_Texture myGBufferAlbedo{};
     Rhi_Texture myHistoryRead{};
+    Rhi_Texture myHistoryWorldRead{};
     Rhi_Texture myHiZ{};
     Rhi_Sampler myHiZSampler{};
 };

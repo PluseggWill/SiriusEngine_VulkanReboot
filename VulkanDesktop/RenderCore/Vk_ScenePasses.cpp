@@ -254,11 +254,12 @@ void Vk_ScenePasses::RecordForwardLit( Vk_Renderer& aCore, const Gfx_FrameDebugT
         else {
             Vk_ShadowMapPass::RecordDraw( aCore, aCommandBuffer, Gfx_PassDrawPacket{}, emitDebugLabels );
         }
-        Vk_ShadowMapPass::CmdBarrierForDeferredRead( aCore, aCommandBuffer );
     }
     else {
         Vk_FrameUniformUploader::UpdateLightingGlobalsFromScene( aCore, aCore.myFrameCtx.myCurrentFrame );
     }
+    // The forward descriptor still references the depth array when shadows start disabled.
+    Vk_ShadowMapPass::CmdBarrierForDeferredRead( aCore, aCommandBuffer );
 
     vkCmdBeginRenderPass( aCommandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE );
 

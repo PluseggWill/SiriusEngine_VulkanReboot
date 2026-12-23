@@ -1,4 +1,5 @@
 #include "Vk_SwapchainHost.h"
+#include "../Util/Util_EngineConfig.h"
 
 #include "../Util/Util_Logger.h"
 #include "Vk_ClusterBuildPass.h"
@@ -224,6 +225,8 @@ void Vk_SwapchainHost::Recreate( Vk_Renderer& aCore ) {
 
     const VkSwapchainKHR supersededSwapChain = aCore.mySwapchainCtx.mySwapChain;
 
+    // WSI lifetime is broader than graphics command completion: presentation
+    // may still own an image after the graphics timeline is signaled.
     vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
 
     const bool includeRenderPass = RenderPassNeedsRebuild( aCore );
@@ -276,30 +279,86 @@ bool Vk_SwapchainHost::AcquireNextImage( Vk_Renderer& aCore, const Vk_FrameData&
     return true;
 }
 
-Vk_FrameResult Vk_SwapchainHost::SubmitAndPresent( Vk_Renderer& aCore, const Vk_FrameData& aFrameData, uint32_t anImageIndex, float* aOutPresentWaitMs ) {
+Vk_FrameResult Vk_SwapchainHost::SubmitAndPresent( Vk_Renderer& aCore, Vk_FrameData& aFrameData, uint32_t anImageIndex, float* aOutPresentWaitMs ) {
     static bool sPresentPathLogged = false;
     if ( aOutPresentWaitMs != nullptr ) {
         *aOutPresentWaitMs = 0.f;
     }
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    Vk_DeviceContext&      deviceCtx   = aCore.myRhi.myDeviceCtx;
+    Vk_SubmissionTimeline& timeline    = deviceCtx.mySubmissionTimeline;
+    const uint64_t         signalValue = timeline.AcquireSignalValue();
 
-    VkSemaphore          waitSemaphore[] = { aFrameData.myPresentSemaphore };
-    VkPipelineStageFlags waitStages[]    = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
-    submitInfo.waitSemaphoreCount        = 1;
-    submitInfo.pWaitSemaphores           = waitSemaphore;
-    submitInfo.pWaitDstStageMask         = waitStages;
-    submitInfo.commandBufferCount        = 1;
-    submitInfo.pCommandBuffers           = &aFrameData.myCommandBuffer;
+    VkResult submitResult = VK_SUCCESS;
+    if ( deviceCtx.myQueueSubmit2 != nullptr ) {
+        VkSemaphoreSubmitInfoKHR waitInfo{};
+        waitInfo.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        waitInfo.semaphore = aFrameData.myPresentSemaphore;
+        waitInfo.value     = 0;  // Binary semaphore.
+        waitInfo.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR;
 
-    VkSemaphore signalSemaphores[]  = { aFrameData.myRenderSemaphore };
-    submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores    = signalSemaphores;
+        VkCommandBufferSubmitInfoKHR commandInfo{};
+        commandInfo.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR;
+        commandInfo.commandBuffer = aFrameData.myCommandBuffer;
 
-    const VkResult submitResult = vkQueueSubmit( aCore.myRhi.myDeviceCtx.myGraphicsQueue, 1, &submitInfo, aFrameData.myRenderFence );
-    if ( submitResult != VK_SUCCESS ) {
-        return ClassifyQueueResult( submitResult, "vkQueueSubmit" );
+        std::array< VkSemaphoreSubmitInfoKHR, 2 > signalInfos{};
+        signalInfos[ 0 ].sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        signalInfos[ 0 ].semaphore = aFrameData.myRenderSemaphore;
+        signalInfos[ 0 ].value     = 0;  // Binary semaphore consumed by present.
+        signalInfos[ 0 ].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        uint32_t signalCount       = 1;
+        if ( timeline.IsEnabled() ) {
+            signalInfos[ 1 ].sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+            signalInfos[ 1 ].semaphore = timeline.Semaphore();
+            signalInfos[ 1 ].value     = signalValue;
+            signalInfos[ 1 ].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+            signalCount                = 2;
+        }
+
+        VkSubmitInfo2KHR submitInfo{};
+        submitInfo.sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR;
+        submitInfo.waitSemaphoreInfoCount   = 1;
+        submitInfo.pWaitSemaphoreInfos      = &waitInfo;
+        submitInfo.commandBufferInfoCount   = 1;
+        submitInfo.pCommandBufferInfos      = &commandInfo;
+        submitInfo.signalSemaphoreInfoCount = signalCount;
+        submitInfo.pSignalSemaphoreInfos    = signalInfos.data();
+        submitResult                        = deviceCtx.myQueueSubmit2( deviceCtx.myGraphicsQueue, 1, &submitInfo, aFrameData.myRenderFence );
     }
+    else {
+        VkSubmitInfo submitInfo{};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+
+        VkSemaphore          waitSemaphore[] = { aFrameData.myPresentSemaphore };
+        VkPipelineStageFlags waitStages[]    = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+        submitInfo.waitSemaphoreCount        = 1;
+        submitInfo.pWaitSemaphores           = waitSemaphore;
+        submitInfo.pWaitDstStageMask         = waitStages;
+        submitInfo.commandBufferCount        = 1;
+        submitInfo.pCommandBuffers           = &aFrameData.myCommandBuffer;
+
+        std::array< VkSemaphore, 2 > signalSemaphores = { aFrameData.myRenderSemaphore, timeline.Semaphore() };
+        std::array< uint64_t, 2 >    signalValues     = { 0, signalValue };
+        const uint32_t               signalCount      = timeline.IsEnabled() ? 2u : 1u;
+
+        VkTimelineSemaphoreSubmitInfo timelineInfo{};
+        if ( timeline.IsEnabled() ) {
+            timelineInfo.sType                     = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+            timelineInfo.signalSemaphoreValueCount = signalCount;
+            timelineInfo.pSignalSemaphoreValues    = signalValues.data();
+            submitInfo.pNext                       = &timelineInfo;
+        }
+        submitInfo.signalSemaphoreCount = signalCount;
+        submitInfo.pSignalSemaphores    = signalSemaphores.data();
+        submitResult                    = vkQueueSubmit( deviceCtx.myGraphicsQueue, 1, &submitInfo, aFrameData.myRenderFence );
+    }
+    if ( submitResult != VK_SUCCESS ) {
+        return ClassifyQueueResult( submitResult, deviceCtx.myQueueSubmit2 != nullptr ? "vkQueueSubmit2KHR" : "vkQueueSubmit" );
+    }
+
+    timeline.NotifySubmitted( signalValue );
+    aFrameData.myGraphicsSubmitValue = signalValue;
+
+    VkSemaphore signalSemaphores[] = { aFrameData.myRenderSemaphore };
 
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -359,6 +418,12 @@ void Vk_SwapchainHost::CreateSwapChain( Vk_Renderer& aCore, VkSwapchainKHR aSupe
     createInfo.imageExtent      = extent;
     createInfo.imageArrayLayers = 1;
     createInfo.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if ( !aCore.EngineConfig().GetCapturePath().empty() ) {
+        if ( ( swapChainSupport.myCapabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) == 0 ) {
+            throw std::runtime_error( "Surface does not support --capture transfer readback" );
+        }
+        createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
     // Graphics and present queues can differ on some GPUs.
     const uint32_t queueFamilyIndices[] = { aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value(),
                                             aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value() };
@@ -393,7 +458,7 @@ void Vk_SwapchainHost::CreateSwapChain( Vk_Renderer& aCore, VkSwapchainKHR aSupe
     aCore.mySwapchainCtx.mySwapChainImageViews.resize( imageCount );
     for ( size_t i = 0; i < imageCount; ++i ) {
         aCore.mySwapchainCtx.mySwapChainImageViews[ i ] =
-            aCore.CreateImageView( aCore.mySwapchainCtx.mySwapChainImages[ i ], surfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT );
+            aCore.Resources().CreateImageView( aCore.mySwapchainCtx.mySwapChainImages[ i ], surfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT );
     }
     const VkDevice       device     = aCore.myRhi.myDeviceCtx.myDevice;
     const VkSwapchainKHR swapchain  = aCore.mySwapchainCtx.mySwapChain;
@@ -411,7 +476,7 @@ void Vk_SwapchainHost::CreateRenderPass( Vk_Renderer& aCore ) {
     UtilLogger::Info( "RENDERPASS", "Creating render pass." );
 
     VkAttachmentDescription depthAttachment{};
-    depthAttachment.format         = aCore.FindDepthFormat();
+    depthAttachment.format         = aCore.Rhi().FindDepthFormat();
     depthAttachment.samples        = aCore.mySwapchainCtx.myMSAASamples;
     depthAttachment.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depthAttachment.storeOp        = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -438,12 +503,14 @@ void Vk_SwapchainHost::CreateRenderPass( Vk_Renderer& aCore ) {
     subpass.pResolveAttachments     = nullptr;
 
     VkSubpassDependency dependency{};
-    dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
-    dependency.dstSubpass    = 0;
-    dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.srcAccessMask = 0;
-    dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    // The depth attachment is shared across swapchain images. Its discard/layout
+    // transition must still wait for the preceding frame's early/late depth writes.
+    dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependency.dstStageMask  = dependency.srcStageMask;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
     std::vector< VkAttachmentDescription > attachments;
     attachments.reserve( 3 );
@@ -549,12 +616,13 @@ void Vk_SwapchainHost::CreateFrameBuffers( Vk_Renderer& aCore ) {
 }
 
 void Vk_SwapchainHost::CreateDepthResources( Vk_Renderer& aCore ) {
-    const VkFormat depthFormat = aCore.FindDepthFormat();
-    aCore.CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, depthFormat, VK_IMAGE_TILING_OPTIMAL,
-                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1, aCore.mySwapchainCtx.myMSAASamples,
-                       aCore.mySwapchainCtx.myDepthTexture.AllocImage() );
-    aCore.mySwapchainCtx.myDepthTexture.ImageView() = aCore.CreateImageView( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT );
-    aCore.TransitionImageLayout( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1 );
+    const VkFormat depthFormat = aCore.Rhi().FindDepthFormat();
+    aCore.Resources().CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, depthFormat, VK_IMAGE_TILING_OPTIMAL,
+                                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1,
+                                   aCore.mySwapchainCtx.myMSAASamples, aCore.mySwapchainCtx.myDepthTexture.AllocImage() );
+    aCore.mySwapchainCtx.myDepthTexture.ImageView() = aCore.Resources().CreateImageView( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT );
+    aCore.Resources().TransitionImageLayout( aCore.mySwapchainCtx.myDepthTexture.Image(), depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
+                                             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1 );
 
     const VkDevice      device     = aCore.myRhi.myDeviceCtx.myDevice;
     const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
@@ -574,10 +642,10 @@ void Vk_SwapchainHost::CreateColorResources( Vk_Renderer& aCore ) {
     }
 
     const VkFormat colorFormat = aCore.mySwapchainCtx.mySwapChainImageFormat;
-    aCore.CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, colorFormat, VK_IMAGE_TILING_OPTIMAL,
-                       VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1, aCore.mySwapchainCtx.myMSAASamples,
-                       aCore.mySwapchainCtx.myColorTexture.AllocImage() );
-    aCore.mySwapchainCtx.myColorTexture.ImageView() = aCore.CreateImageView( aCore.mySwapchainCtx.myColorTexture.Image(), colorFormat, VK_IMAGE_ASPECT_COLOR_BIT );
+    aCore.Resources().CreateImage( aCore.mySwapchainCtx.mySwapChainExtent, colorFormat, VK_IMAGE_TILING_OPTIMAL,
+                                   VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VMA_MEMORY_USAGE_GPU_ONLY, 1,
+                                   aCore.mySwapchainCtx.myMSAASamples, aCore.mySwapchainCtx.myColorTexture.AllocImage() );
+    aCore.mySwapchainCtx.myColorTexture.ImageView() = aCore.Resources().CreateImageView( aCore.mySwapchainCtx.myColorTexture.Image(), colorFormat, VK_IMAGE_ASPECT_COLOR_BIT );
 
     const VkDevice      device     = aCore.myRhi.myDeviceCtx.myDevice;
     const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;

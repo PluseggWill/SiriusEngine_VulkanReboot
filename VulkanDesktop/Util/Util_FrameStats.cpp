@@ -5,6 +5,8 @@
 
 void Util_FrameStats::ResetPerFrameCounters() {
     myDrawCalls        = 0;
+    myShadowDrawCalls  = 0;
+    myShadowRecordMs   = 0.f;
     myPipelineBinds    = 0;
     myMaterialSetBinds = 0;
 
@@ -74,6 +76,21 @@ void Util_FrameStats::SetContactSoftMetrics( uint32_t aDispatches, uint32_t aPix
     myContactSoftPixelCount = aPixelCount;
 }
 
+void Util_FrameStats::SetGpuTimings( float aFrameMs, const Util_GpuPassTiming* somePassTimings, uint32_t aPassTimingCount ) {
+    myGpuFrameMs      = std::max( 0.f, aFrameMs );
+    myGpuTimingsValid = true;
+
+    myGpuPassTimings.fill( {} );
+    myGpuPassTimingCount = std::min( aPassTimingCount, static_cast< uint32_t >( myGpuPassTimings.size() ) );
+    for ( uint32_t i = 0; i < myGpuPassTimingCount; ++i ) {
+        myGpuPassTimings[ i ] = somePassTimings[ i ];
+    }
+
+    myGpuFrameHistory[ static_cast< size_t >( myGpuHistoryIndex ) ] = myGpuFrameMs;
+    myGpuHistoryIndex                                               = ( myGpuHistoryIndex + 1 ) % FRAME_HISTORY_COUNT;
+    myGpuHistoryCount                                               = std::min( myGpuHistoryCount + 1, FRAME_HISTORY_COUNT );
+}
+
 void Util_FrameStats::RecordInputLatency( float aInputToPresentMs, float aGpuFenceWaitMs, bool aVsyncFifo, float aFrameMs ) {
     myInputToPresentMs      = aInputToPresentMs;
     myGpuFenceWaitMs        = aGpuFenceWaitMs;
@@ -107,8 +124,9 @@ void Util_FrameStats::PushFrameTime( float aFrameMs ) {
     if ( aFrameMs > 0.f )
         myFps = 1000.f / aFrameMs;
 
-    myFrameWorkMs   = myPendingFrameWorkMs;
-    myPresentWaitMs = myPendingPresentWaitMs;
+    myFrameWorkMs    = myPendingFrameWorkMs;
+    myPresentWaitMs  = myPendingPresentWaitMs;
+    myGpuFenceWaitMs = myPendingGpuFenceWaitMs;
 
     // Commit wall-clock + breakdown for the frame that just finished (pending set in prior DrawFrameGpu).
     const int index                                         = myFrameHistoryIndex;

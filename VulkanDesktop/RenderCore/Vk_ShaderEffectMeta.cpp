@@ -346,10 +346,10 @@ void VerifyLitBindlessReflectionContract( const Util_EngineConfig& aConfig ) {
 
 }  // namespace VkShaderEffectMeta
 
-// Dev-only layout mismatch probe; takes narrow contexts instead of Vk_Renderer friend (phase 4).
-void VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( Vk_DeviceContext& aDevice, Vk_SceneGpuContext& aScene, Vk_Renderer& aCoreOps ) {
-    ( void )aScene;
-    if ( !aCoreOps.RenderFeatures().myValidationEnabled ) {
+// Dev-only layout mismatch probe. Its narrow inputs make the Vulkan objects used
+// by the test explicit; it does not need the renderer or scene.
+void VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( Vk_DeviceContext& aDevice, const Vk_ResourceContext& aResources, bool aValidationEnabled ) {
+    if ( !aValidationEnabled ) {
         throw std::runtime_error( "--descriptor-layout-mismatch-test requires validation layers (use --validation, not --no-validation)" );
     }
     if ( !UtilDebugMessenger::HasActiveMessenger() ) {
@@ -404,7 +404,7 @@ void VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( Vk_DeviceContex
     }
 
     Vk_AllocatedBuffer probeBuffer{};
-    aCoreOps.CreateBuffer( sizeof( Gpu_ObjectData ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, probeBuffer, true );
+    aResources.CreateBuffer( sizeof( Gpu_ObjectData ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, probeBuffer, true );
 
     VkDescriptorBufferInfo bufferInfo{};
     bufferInfo.buffer = probeBuffer.myBuffer;

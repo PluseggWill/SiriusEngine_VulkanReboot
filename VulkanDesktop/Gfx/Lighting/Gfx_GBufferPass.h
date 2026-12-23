@@ -16,6 +16,7 @@ struct PassState {
     Rhi_Texture     myNormalRoughness{};
     Rhi_Texture     myWorldPosition{};
     Rhi_Texture     myMotionVector{};
+    Rhi_Texture     myEmissionOcclusion{};
     Rhi_Texture     myDepth{};
     Rhi_RenderPass  myRenderPass{};
     Rhi_Framebuffer myFramebuffer{};

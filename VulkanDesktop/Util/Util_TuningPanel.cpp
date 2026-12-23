@@ -28,7 +28,7 @@ void BuildToolbar( const Util_EngineConfig& aConfig, Gpu_EnvironmentData& anEnvi
         try {
             const Util_TuningPrefs::Snapshot snap =
                 Util_TuningPrefs::Capture( anEnvironment, aLighting, anAo, aPost, aDebugUI.myCameraSettings, ToViewportToggles( aDebugUI.myViewportOverlays ) );
-            Util_TuningPrefs::SaveToFile( Util_TuningPrefs::DefaultPath( aConfig.GetAssetRoot() ), snap );
+            Util_TuningPrefs::SaveToFile( aConfig.GetTuningPath(), snap );
             UtilLogger::Info( "CONFIG", "Saved user tuning." );
         }
         catch ( const std::exception& e ) {
@@ -44,19 +44,19 @@ void BuildToolbar( const Util_EngineConfig& aConfig, Gpu_EnvironmentData& anEnvi
         UtilLogger::Info( "CONFIG", "Reset tuning to baseline." );
     }
     ImGui::SameLine();
-    ImGui::TextDisabled( "Config/user-tuning.json" );
+    ImGui::TextDisabled( "%s", aConfig.GetTuningPath().string().c_str() );
 }
 
-void LoadAndApplyIfPresent( const std::filesystem::path& aAssetRoot, Gpu_EnvironmentData& anEnvironment, Gfx_LightingSettings& aLighting, Gfx_AoSettings& anAo,
+void LoadAndApplyIfPresent( const Util_EngineConfig& aConfig, Gpu_EnvironmentData& anEnvironment, Gfx_LightingSettings& aLighting, Gfx_AoSettings& anAo,
                             Gfx_PostSettings& aPost, DebugUIState& aDebugUI ) {
     Util_TuningPrefs::ViewportToggles viewport = ToViewportToggles( aDebugUI.myViewportOverlays );
     Util_TuningPrefs::Snapshot        snap{};
-    if ( !Util_TuningPrefs::LoadFromFile( Util_TuningPrefs::DefaultPath( aAssetRoot ), snap ) ) {
+    if ( !Util_TuningPrefs::LoadFromFile( aConfig.GetTuningPath(), snap ) ) {
         return;
     }
     Util_TuningPrefs::Apply( snap, anEnvironment, aLighting, anAo, aPost, aDebugUI.myCameraSettings, viewport );
     FromViewportToggles( viewport, aDebugUI.myViewportOverlays );
-    UtilLogger::Info( "CONFIG", std::string( "Applied user tuning: " ) + Util_TuningPrefs::DefaultPath( aAssetRoot ).string() );
+    UtilLogger::Info( "CONFIG", std::string( "Applied user tuning: " ) + aConfig.GetTuningPath().string() );
 }
 
 }  // namespace UtilTuningPanel

@@ -3,8 +3,6 @@
 #include "../Util/Util_Logger.h"
 #include "Culling/Gfx_Bounds.h"
 
-#include <utility>
-
 void Gfx_ResetFrameDrawStreamLogState( Gfx_FrameDrawStreamLogState& aLogs ) {
     aLogs = Gfx_FrameDrawStreamLogState{};
 }
@@ -16,26 +14,18 @@ void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_Fra
 
     Gfx_ExtractDrawInstances( *aParams.myScene, aParams.myView, aParams.myMaterialTableGeneration, aOut.myExtract );
 
-    aOut.myDrawCountBeforeCull  = aOut.myExtract.myOpaque.myDrawInstances.size() + aOut.myExtract.myTransparent.myDrawInstances.size();
-    aOut.myShadowCasters        = aOut.myExtract.myOpaque;
-    aOut.myShadowCandidateDraws = static_cast< uint32_t >( aOut.myShadowCasters.myDrawInstances.size() );
+    if ( aParams.myLodEnabled ) {
+        Gfx_ApplyLodToFrameExtract( *aParams.myScene, aParams.myCameraEye, *aParams.myLodTable, *aParams.myLodState, aOut.myExtract );
+    }
 
-    // Track B guardrail: shadow casters are no longer the raw pre-LOD scene list.
-    // Use the primary camera receiver frustum as a conservative v1 bound until CSM adds per-cascade light-space culling.
-    Gfx_CullDrawInstancesInPlace( *aParams.myScene, aParams.myView, aOut.myShadowCasters );
+    // Off-camera casters can shadow visible receivers. Cull against the light frusta during shadow recording.
+    aOut.myDrawCountBeforeCull = aOut.myExtract.myOpaque.myDrawInstances.size() + aOut.myExtract.myTransparent.myDrawInstances.size();
+    aOut.myShadowCasters       = aOut.myExtract.myOpaque;
 
     if ( !aParams.myGpuCullEnabled ) {
         Gfx_CullDrawInstancesInPlace( *aParams.myScene, aParams.myView, aOut.myExtract.myOpaque );
         Gfx_CullDrawInstancesInPlace( *aParams.myScene, aParams.myView, aOut.myExtract.myTransparent );
     }
-    if ( aParams.myLodEnabled ) {
-        Gfx_ApplyLodToFrameExtract( *aParams.myScene, aParams.myCameraEye, *aParams.myLodTable, *aParams.myLodState, aOut.myExtract );
-        Gfx_FrameExtract shadowExtract{};
-        shadowExtract.myOpaque = aOut.myShadowCasters;
-        Gfx_ApplyLodToFrameExtract( *aParams.myScene, aParams.myCameraEye, *aParams.myLodTable, *aParams.myLodState, shadowExtract );
-        aOut.myShadowCasters = std::move( shadowExtract.myOpaque );
-    }
-    aOut.myShadowCulledDraws = aOut.myShadowCandidateDraws - static_cast< uint32_t >( aOut.myShadowCasters.myDrawInstances.size() );
 
     if ( aParams.myLodEnabled && !aLogs.myLodLoggedOnce ) {
         for ( const Gfx_DrawInstance& draw : aOut.myExtract.myOpaque.myDrawInstances ) {

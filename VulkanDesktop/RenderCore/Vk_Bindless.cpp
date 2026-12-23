@@ -1,5 +1,6 @@
 // Windows-only env overrides: FORCE_MATERIAL_BATCH, BINDLESS_RENDERDOC_OK (_dupenv_s; see Docs/Platform.md).
 #include "Vk_Bindless.h"
+#include "Vk_DescriptorPolicy.h"
 
 #include "../Util/Util_Logger.h"
 
@@ -109,6 +110,13 @@ Vk_BindlessCapabilities Vk_ProbeBindlessCapabilities( VkPhysicalDevice aPhysical
 
         caps.myRuntimeDescriptorArray = indexingFeatures.runtimeDescriptorArray == VK_TRUE;
         caps.myNonUniformIndexing     = indexingFeatures.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+    }
+
+    const uint32_t requiredSamplers = VkDescriptorPolicy::kMaxBindlessTextures + 8u;
+    if ( deviceProps.limits.maxPerStageDescriptorSamplers < requiredSamplers || deviceProps.limits.maxDescriptorSetSamplers < requiredSamplers
+         || deviceProps.limits.maxPerStageDescriptorSampledImages < requiredSamplers || deviceProps.limits.maxDescriptorSetSampledImages < requiredSamplers ) {
+        caps.myNonUniformIndexing = false;
+        UtilLogger::Warn( "BINDLESS", "Texture-array capacity exceeds device descriptor limits; selecting material batch fallback." );
     }
 
     UtilLogger::Info( "BINDLESS", "descriptorIndexingExt=" + std::string( caps.myDescriptorIndexingExtension ? "yes" : "no" )

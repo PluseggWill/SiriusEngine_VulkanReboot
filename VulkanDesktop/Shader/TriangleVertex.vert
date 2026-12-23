@@ -32,7 +32,7 @@ void main()
     gl_Position = cameraData.proj * cameraData.view * worldPosition;
     outColor = inColor;
     outTexCoord = inTexCoord;
-    outWorldNormal = normalize(mat3(objectData.model) * inNormal);
+    outWorldNormal = normalize(transpose(inverse(mat3(objectData.model))) * inNormal);
     outWorldPos = worldPosition.xyz;
     outMaterialIndex = objectData.materialIndex;
 }

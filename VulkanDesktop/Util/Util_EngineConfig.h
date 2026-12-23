@@ -25,11 +25,26 @@ struct Util_EngineConfig {
     // Load config file + CLI; throws std::runtime_error on invalid input.
     void LoadFromArgv( int aArgc, char** aArgv );
 
-    std::filesystem::path             GetAssetRoot() const;
-    std::string                       GetConfigPathUsed() const;
-    std::string                       GetSceneLogicalPath() const;
-    std::string                       GetLogFilePath() const;
-    std::string                       GetPerfLogPath() const;
+    std::filesystem::path GetAssetRoot() const;
+    std::string           GetConfigPathUsed() const;
+    std::string           GetSceneLogicalPath() const;
+    std::string           GetLogFilePath() const;
+    std::string           GetPerfLogPath() const;
+    std::filesystem::path GetTuningPath() const {
+        return myAssetRoot / myTuningPath;
+    }
+    const std::string& GetCapturePath() const {
+        return myCapturePath;
+    }
+    bool GetLockCamera() const {
+        return myLockCamera;
+    }
+    float GetCameraPanPerFrame() const {
+        return myCameraPanPerFrame;
+    }
+    uint32_t GetCaptureFrame() const {
+        return myCaptureFrame;
+    }
     uint32_t                          GetWindowWidth() const;
     uint32_t                          GetWindowHeight() const;
     bool                              GetVsync() const;
@@ -87,10 +102,15 @@ private:
     std::string                  mySceneLogicalPath;
     std::string                  myLogFilePath;
     std::string                  myPerfLogPath;
-    uint32_t                     myWindowWidth  = 1600;
-    uint32_t                     myWindowHeight = 1200;
-    bool                         myVsync        = false;
-    UtilLogger::LogLevel         myMinLogLevel  = UtilLogger::LogLevel::Info;
+    bool                         myLockCamera = false;
+    std::string                  myCapturePath;
+    std::string                  myTuningPath        = "Config/user-tuning.json";
+    float                        myCameraPanPerFrame = 0.0f;
+    uint32_t                     myCaptureFrame      = 60;
+    uint32_t                     myWindowWidth       = 1600;
+    uint32_t                     myWindowHeight      = 1200;
+    bool                         myVsync             = false;
+    UtilLogger::LogLevel         myMinLogLevel       = UtilLogger::LogLevel::Info;
     FeatureFlags                 myFeatures{};
     Util_AssetVerifyPolicy       myAssetVerifyPolicy            = Util_AssetVerifyPolicy::Strict;
     int                          mySmokeFrameLimit              = 0;

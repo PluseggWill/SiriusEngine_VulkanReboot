@@ -1,4 +1,4 @@
-// GfxTests: CPU-only regression tests for Gfx draw-stream (no Vulkan / GLFW).
+// GfxTests: CPU-first regression tests for Gfx plus headless RHI contracts.
 
 #include "../Gfx/Culling/Gfx_DrawCullSort.h"
 #include "../Gfx/Culling/Gfx_GpuCull.h"
@@ -12,18 +12,24 @@
 #include "../Gfx/Gfx_RenderPreset.h"
 #include "../Gfx/Gfx_ShaderPermutation.h"
 #include "../Gfx/Lighting/Gfx_ClusterLighting.h"
+#include "../Gfx/Lighting/Gfx_DdgiScene.h"
 #include "../Gfx/Lighting/Gfx_LightingGlobals.h"
 #include "../Gfx/Lighting/Gfx_LightingMath.h"
 #include "../Gfx/PostEffect/Gfx_TemporalJitter.h"
 #include "../Gfx/Scene/Gfx_SceneSoA.h"
 #include "../RenderContract/Gpu_ShadowObjectData.h"
 #include "../RenderCore/Vk_DescriptorPolicy.h"
+#include "../RenderCore/Vk_DeviceCapabilities.h"
 #include "../RenderCore/Vk_RhiBackend.h"
+#include "../RenderCore/Vk_RhiConversions.h"
 #include "../RenderCore/Vk_RhiDevice.h"
+#include "../RenderCore/Vk_StagingRing.h"
+#include "../RenderCore/Vk_SubmissionTimeline.h"
 #include "../Rhi/Rhi_CommandList.h"
 #include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_ResolvePath.h"
+#include "../Util/Util_WorkerPool.h"
 
 #include <vulkan/vulkan.h>
 
@@ -275,6 +281,11 @@ void TestDirectionalLightViewOrientation() {
 }
 
 void TestVulkanViewportClipZContract() {
+    const glm::mat4 offCenter = Gfx_LightingMath::Gfx_MakeVulkanOrthoReverseZ( -2.f, 6.f, 3.f, 9.f, 1.f, 20.f );
+    const glm::vec4 center    = offCenter * glm::vec4( 2.f, 6.f, -10.f, 1.f );
+    const glm::vec4 top       = offCenter * glm::vec4( 2.f, 9.f, -10.f, 1.f );
+    Expect( std::abs( center.x ) < 1e-5f && std::abs( center.y ) < 1e-5f, "off-center ortho midpoint stays at clip XY zero after Y flip" );
+    Expect( std::abs( top.y + 1.f ) < 1e-5f, "off-center ortho top maps to Vulkan clip Y -1" );
     // Vulkan viewport: z_fb = z_ndc * (maxDepth - minDepth) + minDepth. Default range [0,1] ⇒ identity.
     Expect( Gfx_LightingMath::Gfx_ClipZToFramebufferDepth( 0.0f ) == 0.0f, "viewport [0,1]: clip 0 -> fb 0" );
     Expect( Gfx_LightingMath::Gfx_ClipZToFramebufferDepth( 0.5f ) == 0.5f, "viewport [0,1]: clip 0.5 -> fb 0.5" );
@@ -338,15 +349,131 @@ void TestSunElevationShadowGate() {
     Gfx_LightingSettings settings{};
     settings.myShadowsEnabled         = true;
     settings.myIblEnabled             = true;
-    const Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( settings, glm::mat4( 1.0f ), 0.0f, belowSun, 2048u );
+    const Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( settings, { glm::mat4( 1.0f ) }, glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f ), 0.0f, belowSun, 2048u );
     Expect( globals.myShadowParams.z == 0.0f, "below-horizon sun clears shadow compare flag" );
-    Expect( globals.myShadowParams.w >= 1.0f, "shadow cascade count uploaded" );
-    Expect( globals.myShadowExtra.x > 0.0f, "shadow atlas texel stride uploaded" );
+    Expect( globals.myShadowParams.w > 0.0f, "shadow PCF texel stride uploaded" );
+    Expect( globals.myCascadeSplits.w == 1.0f, "default cascade count uploaded" );
+    Expect( sizeof( Gpu_LightingGlobals ) == 352u, "Gpu_LightingGlobals std140 size" );
 }
 
 void TestShadowObjectDataContract() {
     Expect( sizeof( Gpu_ShadowObjectData ) == 64, "Gpu_ShadowObjectData std430 size" );
     Expect( alignof( Gpu_ShadowObjectData ) >= 16, "Gpu_ShadowObjectData alignment" );
+}
+
+void TestCsmSetup() {
+    const glm::vec3 defaultSun = Gfx_LightingMath::Gfx_DefaultSunDirectionTowardLight();
+
+    Gfx_Bounds scene{};
+    scene.myMin = glm::vec3( -8.0f, -4.0f, 0.0f );
+    scene.myMax = glm::vec3( 8.0f, 4.0f, 6.0f );
+
+    Gfx_LightingMath::Gfx_CsmParams params{};
+    params.myCascadeCount = 4u;
+    params.mySplitLambda  = 0.65f;
+    params.myNearPlane    = 0.1f;
+    params.myFarPlane     = 80.0f;
+    params.myAspect       = 16.0f / 9.0f;
+    params.myFovDegrees   = 60.0f;
+
+    const glm::vec3 eye    = glm::vec3( 0.0f, -12.0f, 2.5f );
+    const glm::vec3 center = glm::vec3( 0.0f, 0.0f, 2.0f );
+    const glm::vec3 up     = glm::vec3( 0.0f, 0.0f, 1.0f );
+    const glm::mat4 view   = glm::lookAt( eye, center, up );
+
+    const Gfx_LightingMath::Gfx_CsmSetup setup = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, eye, view, params, 2048u );
+
+    Expect( setup.myCascadeSplits.w == 4.0f, "CSM setup reports 4 cascades" );
+    const Gpu_LightingGlobals globals = Gfx_BuildLightingGlobals( Gfx_LightingSettings{}, setup, 0.0f, defaultSun );
+    Expect( globals.myShadowExtra.x == params.myFarPlane, "CSM shadow distance uploaded" );
+    Expect( globals.myCascadeTexelSize.x > 0.0f, "CSM world texel size uploaded" );
+    Expect( setup.myCascadeSplits.x > params.myNearPlane && setup.myCascadeSplits.x < params.myFarPlane, "CSM split0 in (near,far)" );
+    Expect( setup.myCascadeSplits.y > setup.myCascadeSplits.x, "CSM splits monotonic" );
+    Expect( setup.myCascadeSplits.z > setup.myCascadeSplits.y, "CSM splits monotonic z" );
+
+    for ( uint32_t i = 0; i < 4u; ++i ) {
+        Expect( setup.myLightViewProj[ i ] != glm::mat4( 0.0f ), "CSM cascade matrix non-zero" );
+    }
+
+    params.myCascadeCount                       = 1u;
+    const Gfx_LightingMath::Gfx_CsmSetup single = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, eye, view, params, 2048u );
+    Expect( single.myCascadeSplits.w == 1.0f, "single-cascade path valid" );
+    Expect( single.myLightViewProj[ 0 ] != glm::mat4( 0.0f ), "single cascade matrix set" );
+
+    params.myCascadeCount                     = 2u;
+    const Gfx_LightingMath::Gfx_CsmSetup dual = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, eye, view, params, 1024u );
+    Expect( dual.myCascadeSplits.w == 2.0f, "dual-cascade reports count 2" );
+    Expect( dual.myCascadeSplits.x > params.myNearPlane && dual.myCascadeSplits.x < params.myFarPlane, "dual split0 in (near,far)" );
+    Expect( dual.myLightViewProj[ 0 ] != glm::mat4( 0.0f ) && dual.myLightViewProj[ 1 ] != glm::mat4( 0.0f ), "dual cascade matrices set" );
+
+    // OpenGL RH perspective lens extract (camera uses GLM perspective + Y flip only).
+    glm::mat4 proj = glm::perspective( glm::radians( 70.0f ), 16.0f / 9.0f, 0.1f, 256.0f );
+    proj[ 1 ][ 1 ] *= -1.0f;
+    float nearP  = 0.0f;
+    float farP   = 0.0f;
+    float fovD   = 0.0f;
+    float aspect = 0.0f;
+    Gfx_LightingMath::Gfx_ExtractPerspectiveLensFromProj( proj, nearP, farP, fovD, aspect );
+    Expect( std::abs( nearP - 0.1f ) < 0.02f, "lens extract near ~0.1" );
+    Expect( std::abs( farP - 256.0f ) < 2.0f, "lens extract far ~256" );
+    Expect( farP > nearP, "lens extract far > near" );
+
+    // The first cascade must agree with a frustum built directly from world-space lookAt axes.
+    const glm::vec3 obliqueEye( 7.f, -10.f, 8.f );
+    const glm::vec3 obliqueCenter( 0.f );
+    const glm::mat4 obliqueView  = glm::lookAt( obliqueEye, obliqueCenter, up );
+    const glm::vec3 worldForward = glm::normalize( obliqueCenter - obliqueEye );
+    const glm::vec3 worldRight   = glm::normalize( glm::cross( worldForward, up ) );
+    const glm::vec3 worldUp      = glm::cross( worldRight, worldForward );
+    const auto      oblique      = Gfx_LightingMath::Gfx_ComputeCsmSetup( defaultSun, scene, obliqueEye, obliqueView, params, 1024u );
+    const auto      corners =
+        Gfx_LightingMath::Gfx_ComputeCameraFrustumSliceCorners( obliqueEye, worldForward, worldRight, worldUp, params.myAspect,
+                                                                std::tan( glm::radians( params.myFovDegrees ) * 0.5f ), params.myNearPlane, oblique.myCascadeSplits.x );
+    glm::vec3 sliceCenter( 0.f );
+    for ( const auto& corner : corners )
+        sliceCenter += corner / 8.f;
+    const auto expected = Gfx_LightingMath::Gfx_ComputeCascadeShadowMatrix( defaultSun, scene, corners, sliceCenter, 1024u );
+    for ( int column = 0; column < 4; ++column ) {
+        for ( int row = 0; row < 4; ++row ) {
+            Expect( std::abs( oblique.myLightViewProj[ 0 ][ column ][ row ] - expected.myLightViewProj[ column ][ row ] ) < 0.002f,
+                    "CSM uses inverse view rotation for world-space frustum corners" );
+        }
+    }
+}
+
+void TestCsmWorldGridStability() {
+    Gfx_Bounds scene{};
+    scene.myMin = glm::vec3( -500, -500, -50 );
+    scene.myMax = glm::vec3( 500, 500, 100 );
+    Gfx_LightingMath::Gfx_CsmParams params{};
+    params.myCascadeCount = 4;
+    params.myFarPlane     = 100;
+    const glm::vec3 sun   = glm::normalize( glm::vec3( 0.3f, -0.6f, 1 ) );
+    const glm::vec3 eye( 3, -5, 2 );
+    const glm::vec3 forward = glm::normalize( glm::vec3( 1, 2, -0.1f ) );
+    const glm::vec3 worldPoint( 2, 1, 0 );
+    const auto      reference = Gfx_LightingMath::Gfx_ComputeCsmSetup( sun, scene, eye, glm::lookAt( eye, eye + forward, glm::vec3( 0, 0, 1 ) ), params, 1024 );
+
+    for ( int sample = 1; sample <= 32; ++sample ) {
+        const glm::vec3 movedEye       = eye + glm::vec3( sample * 0.003f, sample * 0.002f, 0 );
+        const glm::vec3 rotatedForward = glm::normalize( glm::vec3( 1 + sample * 0.01f, 2, -0.1f ) );
+        const auto translated = Gfx_LightingMath::Gfx_ComputeCsmSetup( sun, scene, movedEye, glm::lookAt( movedEye, movedEye + forward, glm::vec3( 0, 0, 1 ) ), params, 1024 );
+        const auto rotated    = Gfx_LightingMath::Gfx_ComputeCsmSetup( sun, scene, eye, glm::lookAt( eye, eye + rotatedForward, glm::vec3( 0, 0, 1 ) ), params, 1024 );
+
+        for ( int cascade = 0; cascade < 4; ++cascade ) {
+            const glm::vec2 before      = glm::vec2( reference.myLightViewProj[ cascade ] * glm::vec4( worldPoint, 1 ) );
+            const glm::vec2 after       = glm::vec2( translated.myLightViewProj[ cascade ] * glm::vec4( worldPoint, 1 ) );
+            const glm::vec2 texelMotion = ( after - before ) * 512.0f;
+            Expect( glm::length( texelMotion - glm::round( texelMotion ) ) < 0.005f, "CSM translation moves the world grid by whole shadow texels" );
+
+            for ( int column = 0; column < 3; ++column ) {
+                for ( int row = 0; row < 3; ++row ) {
+                    Expect( std::abs( reference.myLightViewProj[ cascade ][ column ][ row ] - rotated.myLightViewProj[ cascade ][ column ][ row ] ) < 1e-6f,
+                            "CSM rotation preserves footprint scale and light basis" );
+                }
+            }
+        }
+    }
 }
 
 void TestEntityGpuRecordSync() {
@@ -483,6 +610,14 @@ void TestGpuCullSkipsCpuFrustumCull() {
     Expect( out.myDrawCountBeforeCull == 9, "gpu cull mode: pre-cull draw count" );
     Expect( out.myExtract.myOpaque.myDrawInstances.size() + out.myExtract.myTransparent.myDrawInstances.size() == 9,
             "gpu cull mode: CPU frustum cull skipped (all extracted draws kept)" );
+
+    params.myView = BuildDemoCloseVikingView();
+    Gfx_BuildFrameDrawStream( params, out, logs );
+    const size_t opaqueCount = out.myExtract.myOpaque.myDrawInstances.size();
+    Expect( out.myShadowCasters.myDrawInstances.size() == opaqueCount, "GPU culling keeps all opaque candidates in the shadow slab" );
+    params.myGpuCullEnabled = false;
+    Gfx_BuildFrameDrawStream( params, out, logs );
+    Expect( out.myShadowCasters.myDrawInstances.size() == opaqueCount, "camera culling preserves off-screen shadow casters" );
 }
 
 void TestDemoCullAndBatch() {
@@ -690,7 +825,17 @@ void TestTemporalHaltonJitter() {
     const glm::vec2 uvJittered  = projectUv( vkJittered, viewCenter );
     const glm::vec2 jitterPx    = glm::vec2( jitter1.x * 1920.0f * 0.5f, jitter1.y * 1080.0f * 0.5f );
     const glm::vec2 screenDelta = ( uvJittered - uvBase ) * glm::vec2( 1920.0f, 1080.0f );
-    Expect( glm::length( screenDelta + jitterPx ) < 1e-4f, "projection jitter screen displacement is -jitterPx in currUv-prevUv convention" );
+    Expect( glm::length( screenDelta - jitterPx ) < 1e-4f, "projection jitter screen displacement is +jitterPx in currUv-prevUv convention" );
+
+    for ( const glm::mat4& projection : { proj, glm::ortho( -4.0f, 4.0f, -3.0f, 3.0f, 0.1f, 100.0f ) } ) {
+        for ( float depth : { -1.0f, -10.0f, -50.0f } ) {
+            const glm::vec4 point( 0.2f, -0.3f, depth, 1.0f );
+            const glm::vec4 before       = projection * point;
+            const glm::vec4 after        = Gfx_TemporalJitter::ApplyToProjection( projection, jitter1 ) * point;
+            const glm::vec2 displacement = glm::vec2( after ) / after.w - glm::vec2( before ) / before.w;
+            Expect( glm::length( displacement - jitter1 ) < 1e-6f, "raster jitter agrees with temporal pixel displacement at every depth" );
+        }
+    }
 }
 
 void TestRhiDeviceHeadlessConstruct() {
@@ -703,6 +848,100 @@ void TestRhiDeviceHeadlessConstruct() {
         rhi.myDeviceCtx.myInstance = VK_NULL_HANDLE;
         Expect( !rhi.IsInstanceCreated(), "RhiDevice instance destroyed" );
     }
+}
+
+void TestRhiVulkanConversions() {
+    const VkBufferUsageFlags bufferUsage = VkRhiConvert::ToVkBufferUsage( Rhi_BufferUsage::Storage | Rhi_BufferUsage::Indirect | Rhi_BufferUsage::TransferDst );
+    Expect( ( bufferUsage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT ) != 0, "RHI storage usage maps to Vulkan" );
+    Expect( ( bufferUsage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT ) != 0, "RHI indirect usage maps to Vulkan" );
+    Expect( ( bufferUsage & VK_BUFFER_USAGE_TRANSFER_DST_BIT ) != 0, "RHI transfer-dst usage maps to Vulkan" );
+
+    Expect( VkRhiConvert::ToVkFormat( Rhi_Format::RGBA16_Sfloat ) == VK_FORMAT_R16G16B16A16_SFLOAT, "RHI RGBA16 format maps to Vulkan" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::R8_Unorm ) == 1, "RHI R8 upload size" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::RG16_Sfloat ) == 4, "RHI RG16 upload size" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::RGBA16_Sfloat ) == 8, "RHI RGBA16 upload size" );
+    Expect( VkRhiConvert::TightTexelSizeBytes( Rhi_Format::D32_Sfloat ) == 0, "generic texture upload rejects depth formats" );
+
+    const VkPipelineStageFlags stages = VkRhiConvert::ToVkStage( Rhi_PipelineStage::ComputeShader | Rhi_PipelineStage::Transfer );
+    Expect( ( stages & VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT ) != 0, "RHI compute stage maps to Vulkan" );
+    Expect( ( stages & VK_PIPELINE_STAGE_TRANSFER_BIT ) != 0, "RHI transfer stage maps to Vulkan" );
+}
+
+void TestVulkanCapabilityTiers() {
+    Expect( VkDeviceCapabilities::ChooseInstanceApiVersion( VK_API_VERSION_1_0 ) == VK_API_VERSION_1_0, "Vulkan 1.0 loader remains compatible" );
+    Expect( VkDeviceCapabilities::ChooseInstanceApiVersion( VK_API_VERSION_1_1 ) == VK_API_VERSION_1_1, "Vulkan 1.1 loader remains compatible" );
+    Expect( VkDeviceCapabilities::ChooseInstanceApiVersion( VK_MAKE_API_VERSION( 0, 1, 4, 7 ) ) == VK_API_VERSION_1_2,
+            "instance version is capped by vendored Vulkan headers" );
+
+    Expect( VkDeviceCapabilities::ClassifyApiTier( VK_API_VERSION_1_0 ) == Vk_ApiTier::Vulkan10, "Vulkan 1.0 capability tier" );
+    Expect( VkDeviceCapabilities::ClassifyApiTier( VK_API_VERSION_1_1 ) == Vk_ApiTier::Vulkan11, "Vulkan 1.1 capability tier" );
+    Expect( VkDeviceCapabilities::ClassifyApiTier( VK_MAKE_API_VERSION( 0, 1, 3, 0 ) ) == Vk_ApiTier::Vulkan12OrNewer, "Vulkan 1.2+ capability tier" );
+    Expect( VkDeviceCapabilities::FormatApiVersion( VK_MAKE_API_VERSION( 0, 1, 2, 182 ) ) == "1.2.182", "Vulkan API version formatting" );
+}
+
+void TestDeferredDeletionQueue() {
+    Vk_DeferredDeletionQueue queue;
+    std::vector< int >       destroyed;
+
+    // Insert deliberately out of order: collection follows completion values,
+    // while callbacks with the same value keep registration order.
+    queue.Retire( 3, [ &destroyed ]() { destroyed.push_back( 30 ); } );
+    queue.Retire( 1, [ &destroyed ]() { destroyed.push_back( 1 ); } );
+    queue.Retire( 3, [ &destroyed ]() { destroyed.push_back( 31 ); } );
+    Expect( queue.PendingCount() == 3, "deferred deletion tracks pending callbacks" );
+
+    queue.Collect( 0 );
+    Expect( destroyed.empty(), "deferred deletion keeps resources before completion" );
+    queue.Collect( 1 );
+    Expect( destroyed == std::vector< int >{ 1 }, "deferred deletion collects the completed prefix" );
+    queue.Collect( 3 );
+    Expect( destroyed == std::vector< int >( { 1, 30, 31 } ), "deferred deletion preserves equal-value order" );
+    Expect( queue.PendingCount() == 0, "deferred deletion queue drains completed callbacks" );
+
+    queue.Retire( 99, [ &destroyed ]() { destroyed.push_back( 99 ); } );
+    queue.Flush();
+    Expect( destroyed.back() == 99 && queue.PendingCount() == 0, "deferred deletion flush handles shutdown" );
+}
+
+void TestStagingRingAllocator() {
+    Vk_StagingRingAllocator ring;
+    ring.Init( 32 );
+
+    Vk_StagingReservation first{};
+    Vk_StagingReservation second{};
+    Vk_StagingReservation wrapped{};
+    Expect( ring.TryReserve( 12, 4, first ) && first.myOffset == 0, "staging ring: first reservation" );
+    Expect( ring.TryReserve( 12, 4, second ) && second.myOffset == 12, "staging ring: second reservation" );
+    ring.Commit( first, 1 );
+    ring.Commit( second, 2 );
+
+    ring.Collect( 1 );
+    Expect( ring.PendingCount() == 1 && ring.UsedBytes() == 12, "staging ring: completion value reclaims oldest range" );
+    Expect( ring.TryReserve( 12, 4, wrapped ) && wrapped.myOffset == 0, "staging ring: allocation wraps without straddling buffer end" );
+    ring.Commit( wrapped, 3 );
+    Expect( ring.PeakUsedBytes() == 32, "staging ring: wrap padding contributes to capacity" );
+
+    ring.Collect( 3 );
+    Expect( ring.PendingCount() == 0 && ring.UsedBytes() == 0, "staging ring: completed ranges fully reclaimed" );
+
+    Vk_StagingReservation tooLarge{};
+    Expect( !ring.TryReserve( 33, 4, tooLarge ), "staging ring: oversized upload rejected" );
+}
+
+void TestWorkerPool() {
+    Util_WorkerPool workers( 2 );
+    auto            value   = workers.Enqueue( []() { return 42; } );
+    auto            failing = workers.Enqueue( []() -> int { throw std::runtime_error( "worker failure" ); } );
+    Expect( value.get() == 42, "worker pool: result crosses CPU queue" );
+
+    bool propagated = false;
+    try {
+        ( void )failing.get();
+    }
+    catch ( const std::runtime_error& ) {
+        propagated = true;
+    }
+    Expect( propagated, "worker pool: decode exceptions propagate to render-thread consumer" );
 }
 
 void TestRhiOpaqueDeviceAndCommandList() {
@@ -925,6 +1164,59 @@ void TestRhiStaleHandleFailsClosed() {
     Rhi::DeviceDestroy( device );
 }
 
+void TestDdgiWorldBvh() {
+    Gfx_MeshCpu mesh;
+    for ( auto p : { glm::vec3( -1, -1, 0 ), glm::vec3( 1, -1, 0 ), glm::vec3( 0, 1, 0 ) } ) {
+        Gfx_Vertex v{};
+        v.pos      = p;
+        v.texCoord = glm::vec2( .25f, .75f );
+        mesh.myVertices.push_back( v );
+    }
+    mesh.myIndices = { 0, 1, 2 };
+    Gfx_DdgiScene world;
+    float         distance = 0;
+    uint32_t      material = UINT32_MAX;
+    Expect( !world.Trace( { 0, 0, 2 }, { 0, 0, -1 }, 10, distance, material ), "Empty DDGI BVH misses" );
+    // Exercise several internal nodes, nearest-hit pruning, nonuniform/mirrored transforms.
+    for ( uint32_t i = 0; i < 40; i++ ) {
+        auto transform = glm::translate( glm::mat4( 1 ), glm::vec3( float( i % 5 ) * 4, float( i / 5 ) * 4, float( i ) * .1f ) );
+        transform      = glm::scale( transform, glm::vec3( i % 2 ? -2.f : 2.f, 1.f, 1.f ) );
+        world.AddMesh( mesh, transform, i );
+    }
+    world.AddMesh( mesh, glm::translate( glm::mat4( 1 ), glm::vec3( 0, 0, 1 ) ), 99 );
+    world.Build();
+    Expect( world.myNodes.size() > 1, "DDGI BVH contains internal nodes" );
+    Expect( world.Trace( { 0, 0, 2 }, { 0, 0, -1 }, 10, distance, material ) && material == 99 && std::abs( distance - 1 ) < 1e-5f,
+            "DDGI world BVH chooses nearest transformed surface" );
+    Expect( !world.Trace( { -4, 0, 2 }, { 0, 0, -1 }, 10, distance, material ), "DDGI parallel slab outside bounds misses" );
+    Expect( !world.Trace( { 0, 0, 2 }, { 0, 0, -1 }, .5f, distance, material ), "DDGI ray maximum distance excludes distant geometry" );
+    // Compare against independent brute-force triangle intersection over many oblique rays.
+    for ( uint32_t k = 0; k < 160; k++ ) {
+        glm::vec3 o( float( k % 20 ) - 2, float( k / 20 ) * 4, 8 );
+        glm::vec3 d        = glm::normalize( glm::vec3( .07f * float( int( k % 7 ) - 3 ), -.09f * float( int( k % 5 ) - 2 ), -1 ) );
+        float     nearest  = 50;
+        uint32_t  expected = UINT32_MAX;
+        for ( size_t i = 0; i < world.myTriangles.size(); i++ ) {
+            const auto& t = world.myTriangles[ i ];
+            glm::vec3   a = t.myPosition, b = a + glm::vec3( t.myEdge1 ), c = a + glm::vec3( t.myEdge2 );
+            glm::vec3   normal      = glm::cross( b - a, c - a );
+            float       denominator = glm::dot( normal, d );
+            if ( std::abs( denominator ) < 1e-8f )
+                continue;
+            float     z     = glm::dot( normal, a - o ) / denominator;
+            glm::vec3 point = o + d * z;
+            if ( z > 1e-4f && z < nearest && glm::dot( glm::cross( b - a, point - a ), normal ) >= -1e-6f && glm::dot( glm::cross( c - b, point - b ), normal ) >= -1e-6f
+                 && glm::dot( glm::cross( a - c, point - c ), normal ) >= -1e-6f ) {
+                nearest  = z;
+                expected = world.myMaterialIds[ i ];
+            }
+        }
+        bool hit = world.Trace( o, d, 50, distance, material );
+        Expect( hit == ( expected != UINT32_MAX ) && std::abs( nearest - distance ) < 1e-4f && ( !hit || material == expected ),
+                "DDGI BVH agrees with brute-force ray intersection" );
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -952,6 +1244,9 @@ int main() {
     TestDirectionalShadowSetupForSmallScene();
     TestSunElevationShadowGate();
     TestShadowObjectDataContract();
+    TestCsmSetup();
+    TestCsmWorldGridStability();
+    TestDdgiWorldBvh();
     TestEntityGpuRecordSync();
     TestEntityIndirectSlot();
     TestCpuGpuCullParityDemoViews();
@@ -963,6 +1258,11 @@ int main() {
     TestHybridDeferredFramePlan();
     TestResolveEnableFlagsFromBuildInput();
     TestTemporalHaltonJitter();
+    TestRhiVulkanConversions();
+    TestVulkanCapabilityTiers();
+    TestDeferredDeletionQueue();
+    TestStagingRingAllocator();
+    TestWorkerPool();
     TestRhiDeviceHeadlessConstruct();
     TestRhiOpaqueDeviceAndCommandList();
     TestRhiComputeCreateSurface();
@@ -973,7 +1273,7 @@ int main() {
     TestDemoCullAndBatch();
 
     // Gpu_MaterialTableEntry std430 layout: static_assert in Vk_Types.h (VulkanDesktop build). Shader: VK_MAX_BINDLESS_TEXTURES.
-    Expect( VkDescriptorPolicy::kMaxBindlessTextures == 256, "kMaxBindlessTextures must match TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES" );
+    Expect( VkDescriptorPolicy::kMaxBindlessTextures == 1024, "kMaxBindlessTextures must match TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES" );
 
     if ( gFailures > 0 ) {
         std::cerr << "GfxTests: " << gFailures << " failure(s)\n";

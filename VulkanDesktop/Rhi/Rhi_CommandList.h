@@ -20,14 +20,16 @@ void CommandListEndDebugLabel( Rhi_CommandList& aList );
 struct ImageBarrier {
     Rhi_Texture myTexture{};
     // Auto uses the backend-tracked layout. Use Undefined only when intentionally discarding prior contents.
-    Rhi_ImageLayout   myOldLayout = Rhi_ImageLayout::Auto;
-    Rhi_ImageLayout   myNewLayout = Rhi_ImageLayout::General;
-    Rhi_PipelineStage mySrcStage  = Rhi_PipelineStage::TopOfPipe;
-    Rhi_PipelineStage myDstStage  = Rhi_PipelineStage::BottomOfPipe;
-    Rhi_Access        mySrcAccess = Rhi_Access::None;
-    Rhi_Access        myDstAccess = Rhi_Access::None;
-    uint32_t          myBaseMip   = 0;
-    uint32_t          myMipCount  = 1;
+    Rhi_ImageLayout   myOldLayout       = Rhi_ImageLayout::Auto;
+    Rhi_ImageLayout   myNewLayout       = Rhi_ImageLayout::General;
+    Rhi_PipelineStage mySrcStage        = Rhi_PipelineStage::TopOfPipe;
+    Rhi_PipelineStage myDstStage        = Rhi_PipelineStage::BottomOfPipe;
+    Rhi_Access        mySrcAccess       = Rhi_Access::None;
+    Rhi_Access        myDstAccess       = Rhi_Access::None;
+    uint32_t          myBaseMip         = 0;
+    uint32_t          myMipCount        = 1;
+    uint32_t          myBaseArrayLayer  = 0;
+    uint32_t          myArrayLayerCount = 1;
 };
 
 void CommandListPipelineBarrier( Rhi_CommandList& aList, const ImageBarrier* aBarriers, uint32_t aBarrierCount );

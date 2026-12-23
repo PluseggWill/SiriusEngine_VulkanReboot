@@ -68,9 +68,13 @@ void App_InitScenePresentation( Vk_Renderer& aCore, Gfx_RenderCamera& aFlyCamera
     aCore.myEnvironmentData.myViewWorldPos = { aFlyCamera.myEye, 1.0f };
 
     Vk_PrimaryCameraState primary{};
-    primary.myView = aFlyCamera.myView;
-    primary.myProj = aFlyCamera.myProj;
-    primary.myEye  = aFlyCamera.GetEye();
+    primary.myView   = aFlyCamera.myView;
+    primary.myProj   = aFlyCamera.myProj;
+    primary.myEye    = aFlyCamera.GetEye();
+    primary.myNear   = aFlyCamera.myNear;
+    primary.myFar    = aFlyCamera.myFar;
+    primary.myFov    = aFlyCamera.myFov;
+    primary.myAspect = aFlyCamera.myAspect;
     aCore.SetPrimaryCameraState( primary );
 }
 

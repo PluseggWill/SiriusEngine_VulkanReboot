@@ -3,7 +3,7 @@
 // FG v0: clustered deferred resolve — Cook-Torrance direct PBR + IBL + shadow (S5).
 #include "PbrDirect.glsl"
 #include "PbrIbl.glsl"
-#include "PbrShadow.glsl"
+#include "DdgiCommon.glsl"
 
 const uint kMaxLightsPerCluster = 8u;
 const uint kSunLightIndex = 0u;
@@ -49,22 +49,20 @@ layout(set = 0, binding = 3) readonly buffer ClusterLists {
 layout(set = 0, binding = 4) uniform sampler2D gbufferDepth;
 layout(set = 0, binding = 5) uniform LightingGlobals {
     mat4 lightViewProj[4];
-    vec4 cascadeSplits;
+    vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = 1/shadowMapSize
+    vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = cascade debug tint
+    vec4 cascadeSplits; // xyz = view-space far splits; w = cascade count
     vec4 cascadeTexelSize;
-    vec4 cascadeAtlasScaleOffset[4];
-    vec4 shadowParams;  // x = SSR enabled, y = specular occlusion enabled, z = compare active (0/1), w = cascade count
-    vec4 shadowExtra;   // x = 1/atlasSize, y = normalBiasTexels, z = cascade fade fraction, w = unused
-    vec4 shadowViewWorldPos;
-    vec4 shadowViewForward;
-    vec4 iblParams;     // x = intensity, y = enabled, z = prefilter max mip, w = unused
+    vec4 shadowExtra;   // x = far, y = normal bias texels, z = fade fraction, w = near
+    vec4 shadowViewDepth;
 } lightingGlobals;
-layout(set = 0, binding = 6) uniform sampler2DShadow shadowMap;
+layout(set = 0, binding = 6) uniform sampler2DArrayShadow shadowMap;
 layout(set = 0, binding = 7) uniform samplerCube irradianceMap;
 layout(set = 0, binding = 8) uniform samplerCube prefilterMap;
 layout(set = 0, binding = 9) uniform sampler2D brdfLut;
 layout(set = 0, binding = 10) uniform samplerCube skyMap;
 // binding 11: non-compare depth read (descriptor parity; optional tooling).
-layout(set = 0, binding = 11) uniform sampler2D shadowMapDepth;
+layout(set = 0, binding = 11) uniform sampler2DArray shadowMapDepth;
 layout(set = 0, binding = 12) uniform sampler2D gbufferWorldPosition;
 layout(set = 0, binding = 13) uniform sampler2D aoMap;
 layout(set = 0, binding = 14) uniform sampler2D hiZPyramid;
@@ -75,7 +73,10 @@ layout(set = 0, binding = 18) uniform sampler2D bentNormalMap;
 layout(set = 0, binding = 19) uniform sampler2D motionVectorsMap;
 
 layout(location = 0) in vec2 vUV;
+layout(set = 0, binding = 20) uniform sampler2D gbufferEmissionOcclusion;
 layout(location = 0) out vec4 outColor;
+
+#include "PbrShadow.glsl"
 
 vec3 reconstructWorldPos(vec2 aUV, float aDepth)
 {
@@ -85,7 +86,7 @@ vec3 reconstructWorldPos(vec2 aUV, float aDepth)
     return worldH.xyz / worldH.w;
 }
 
-vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorldPos, vec2 aUV, float aAo)
+vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec2 aUV, float aAo)
 {
     const uint viewMode = uint(pc.aoAndDebug.z + 0.5);
     if (viewMode == kDebugViewDepth) {
@@ -93,15 +94,6 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorld
     }
     if (viewMode == kDebugViewWorldNormal) {
         return vec4(normalize(aWorldNormal) * 0.5 + 0.5, 1.0);
-    }
-    if (viewMode == kDebugViewShadowMap) {
-        if (aDepth >= 0.999) {
-            return vec4(0.0, 0.0, 0.0, 1.0);
-        }
-        const float visibility = Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
-                                                         lightingGlobals.cascadeAtlasScaleOffset, aWorldPos, aWorldNormal, lightingGlobals.shadowViewWorldPos.xyz,
-                                                         lightingGlobals.shadowViewForward.xyz, lightingGlobals.shadowParams, lightingGlobals.shadowExtra);
-        return vec4(vec3(visibility), 1.0);
     }
     if (viewMode == kDebugViewAo) {
         return vec4(vec3(aAo), 1.0);
@@ -122,101 +114,25 @@ vec4 applyDebugView(vec4 aLitColor, vec3 aWorldNormal, float aDepth, vec3 aWorld
         const vec2 mv = texture(motionVectorsMap, aUV).xy;
         return vec4(mv * 32.0 + 0.5, 0.5, 1.0);
     }
-    if (viewMode == kDebugViewCascade) {
-        const uint cascadeIndex = Pbr_SelectShadowCascade(aWorldPos, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowViewForward.xyz, lightingGlobals.cascadeSplits,
-                                                          lightingGlobals.shadowParams);
-        const vec3 colors[4] = vec3[](vec3(0.25, 0.75, 1.0), vec3(0.25, 1.0, 0.35), vec3(1.0, 0.85, 0.25), vec3(1.0, 0.25, 0.35));
-        return vec4(colors[min(cascadeIndex, 3u)], 1.0);
-    }
     return aLitColor;
 }
 
-uint ddgiProbeIndex(uvec3 aCoord, uvec3 aDims) {
-    return aCoord.x + aCoord.y * aDims.x + aCoord.z * aDims.x * aDims.y;
+vec4 sampleDdgiIrradiance(vec3 position, vec3 normal)
+{
+    if (pc.contactSoftParams.y < 0.5) {
+        return vec4(0);
+    }
+    vec4 probeSample = DdgiGatherWithCoverage(ddgiProbeAtlas, ddgiVisibilityAtlas, position, normal,
+                                        max(pc.ddgiProbeCounts.xyz, uvec3(1)),
+                                        pc.ddgiVolumeMin.xyz, pc.ddgiVolumeMax.xyz, pc.ddgiVolumeMax.w);
+    probeSample.rgb *= pc.contactSoftParams.z;
+    return probeSample;
 }
 
-vec2 ddgiProbeUv(uint aProbeIndex, uvec2 aAtlasSize) {
-    const uint px = aProbeIndex % aAtlasSize.x;
-    const uint py = aProbeIndex / aAtlasSize.x;
-    return (vec2(px, py) + 0.5) / vec2(aAtlasSize);
-}
-
-vec3 sampleDdgiIrradiance(vec3 aWorldPos, vec3 aNormal) {
-    const float ddgiEnabled = pc.contactSoftParams.y;
-    if (ddgiEnabled < 0.5) {
-        return vec3(0.0);
-    }
-
-    const vec3 minP = pc.ddgiVolumeMin.xyz;
-    const vec3 maxP = pc.ddgiVolumeMax.xyz;
-    const vec3 extents = maxP - minP;
-    if (extents.x <= 1e-4 || extents.y <= 1e-4 || extents.z <= 1e-4) {
-        return vec3(0.0);
-    }
-
-    const uvec3 dims = max(pc.ddgiProbeCounts.xyz, uvec3(1u));
-    const vec3 local = clamp((aWorldPos - minP) / extents, 0.0, 1.0);
-    const vec3 gridPos = local * vec3(max(dims - uvec3(1u), uvec3(1u)));
-    const ivec3 base = ivec3(floor(gridPos));
-    const vec3 fracW = fract(gridPos);
-    const uvec2 atlasSize = uvec2(textureSize(ddgiProbeAtlas, 0));
-
-    vec3 accum = vec3(0.0);
-    float accumW = 0.0;
-    for (uint dz = 0u; dz < 2u; ++dz) {
-        for (uint dy = 0u; dy < 2u; ++dy) {
-            for (uint dx = 0u; dx < 2u; ++dx) {
-                const uvec3 c = uvec3(clamp(base + ivec3(dx, dy, dz), ivec3(0), ivec3(dims) - ivec3(1)));
-                const uint idx = ddgiProbeIndex(c, dims);
-                const vec2 uv = ddgiProbeUv(idx, atlasSize);
-                const vec3 probeIrr = texture(ddgiProbeAtlas, uv).rgb;
-                const float probeVis = texture(ddgiVisibilityAtlas, uv).r;
-
-                const vec3 probePos = mix(minP, maxP, vec3(c) / vec3(max(dims - uvec3(1u), uvec3(1u))));
-                const vec3 toProbe = normalize(probePos - aWorldPos);
-                const float facing = max(0.05, dot(aNormal, toProbe) * 0.5 + 0.5);
-                const vec3 w3 = mix(vec3(1.0) - fracW, fracW, vec3(dx, dy, dz));
-                const float triW = w3.x * w3.y * w3.z;
-                const float w = triW * facing * clamp(probeVis, 0.02, 1.0);
-                accum += probeIrr * w;
-                accumW += w;
-            }
-        }
-    }
-    if (accumW <= 1e-6) {
-        return vec3(0.0);
-    }
-    return (accum / accumW);
-}
-
-vec3 sampleDdgiDebugView(vec3 aWorldPos, vec3 aNormal) {
-    const vec3 minP = pc.ddgiVolumeMin.xyz;
-    const vec3 maxP = pc.ddgiVolumeMax.xyz;
-    const vec3 extents = maxP - minP;
-    if (extents.x <= 1e-4 || extents.y <= 1e-4 || extents.z <= 1e-4) {
-        return vec3(0.0);
-    }
-
-    const vec3 local = clamp((aWorldPos - minP) / extents, 0.0, 1.0);
-    const uvec3 dims = max(pc.ddgiProbeCounts.xyz, uvec3(1u));
-    const vec3 gridPos = local * vec3(max(dims - uvec3(1u), uvec3(1u)));
-    const ivec3 nearest = ivec3(round(gridPos));
-    const uvec3 c = uvec3(clamp(nearest, ivec3(0), ivec3(dims) - ivec3(1)));
-    const uvec2 atlasSize = uvec2(textureSize(ddgiProbeAtlas, 0));
-    const uint idx = ddgiProbeIndex(c, dims);
-    const vec2 uv = ddgiProbeUv(idx, atlasSize);
-    const vec3 probeIrr = texture(ddgiProbeAtlas, uv).rgb;
-    const float probeVis = texture(ddgiVisibilityAtlas, uv).r;
-
-    // Grid line emphasis to show probe-cell structure in scene.
-    const vec3 gridFrac = abs(fract(gridPos) - 0.5);
-    const float line = 1.0 - smoothstep(0.42, 0.50, min(gridFrac.x, min(gridFrac.y, gridFrac.z)));
-    const float facing = max(0.0, dot(aNormal, normalize(mix(minP, maxP, vec3(c) / vec3(max(dims - uvec3(1u), uvec3(1u)))) - aWorldPos)));
-
-    vec3 debugColor = probeIrr * (0.4 + 0.6 * clamp(probeVis, 0.0, 1.0));
-    debugColor += vec3(0.15, 0.7, 1.0) * line * 0.35;
-    debugColor *= (0.25 + 0.75 * facing);
-    return debugColor;
+vec3 sampleDdgiDebugView(vec3 position, vec3 normal)
+{
+    const vec4 probeSample = sampleDdgiIrradiance(position, normal);
+    return probeSample.rgb * probeSample.a / 3.14159265;
 }
 
 void main()
@@ -229,12 +145,11 @@ void main()
     const float roughness = normalRoughness.w;
     const float depth = texture(gbufferDepth, vUV).r;
 
-    vec3 worldPos;
-    if (depth >= 0.999) {
-        worldPos = reconstructWorldPos(vUV, depth);
-    } else {
-        worldPos = texture(gbufferWorldPosition, vUV).rgb;
-    }
+    // The world-position target is RGBA16F: at large scene coordinates its
+    // quantization creates shadow bands and changes with camera rasterization.
+    // Reconstruct from D32 and the same jittered projection used by G-buffer.
+    const vec3 worldPos = reconstructWorldPos(vUV, depth);
+    const vec3 geometricNormal = cross(dFdx(worldPos), dFdy(worldPos));
 
     const vec3 V = normalize(pc.viewWorldPos.xyz - worldPos);
 
@@ -247,27 +162,28 @@ void main()
     const uint tileY = uint(gl_FragCoord.y) / pc.grid.z;
     const uint clusterId = tileX + tileY * pc.grid.x + pc.grid.w * pc.grid.x * pc.grid.y;
 
-    float sunShadow = Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
-                                              lightingGlobals.cascadeAtlasScaleOffset, worldPos, N, lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowViewForward.xyz,
-                                              lightingGlobals.shadowParams, lightingGlobals.shadowExtra);
-    float ao = texture(aoMap, vUV).r;
-    if (pc.contactSoftParams.x > 0.5) {
-        const vec2 contact = texture(aoMap, vUV).rg;
-        ao = contact.r;
-        sunShadow = contact.g;
+    const float viewDepth = Pbr_ShadowViewDepth(worldPos);
+    const uint viewMode = uint(pc.aoAndDebug.z + 0.5);
+    if (viewMode == kDebugViewShadowMap || viewMode == kDebugViewCascade) {
+        const float visibility = Pbr_ShadowVisibilityArray(worldPos, geometricNormal, viewDepth);
+        outColor = vec4(Pbr_ShadowDebugColor(visibility, viewDepth, viewMode == kDebugViewCascade), 1.0);
+        return;
     }
+    const vec2 contact = texture(aoMap, vUV).rg;
+    float ao = contact.r;
+    const float sunShadow = pc.contactSoftParams.x > 0.5 ? contact.g : Pbr_ShadowVisibilityArray(worldPos, geometricNormal, viewDepth);
 
     const uint iblEnabled = uint(lightingGlobals.iblParams.y + 0.5);
     const float iblIntensity = lightingGlobals.iblParams.x;
     const vec3 R = reflect(-V, N);
     const float NdotV = max(dot(N, V), 0.0);
+    const vec3 F0 = mix(vec3(PBR_DIELECTRIC_F0), albedo, metallic);
+    const vec3 F = Pbr_FresnelSchlick(NdotV, F0);
+    const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 diffuseAmbient = vec3(0.0);
     vec3 specularIbl = vec3(0.0);
     if (iblEnabled != 0u) {
         const float clampedRoughness = clamp(max(roughness, PBR_MIN_ROUGHNESS), 0.0, 1.0);
-        const vec3  F0               = mix(vec3(PBR_DIELECTRIC_F0), albedo, metallic);
-        const vec3  F                = Pbr_FresnelSchlick(NdotV, F0);
-        const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
         diffuseAmbient = Pbr_SampleIrradiance(irradianceMap, N) * kD * albedo * iblIntensity;
         const vec3  prefilteredColor = Pbr_SamplePrefilter(prefilterMap, R, clampedRoughness, lightingGlobals.iblParams.z);
         const vec2  brdf             = Pbr_BrdfLut(NdotV, clampedRoughness, brdfLut);
@@ -288,7 +204,7 @@ void main()
         const float ssrEnabled = lightingGlobals.shadowParams.x;
         if (ssrEnabled > 0.5) {
             const vec4 ssr = texture(ssrMap, vUV);
-            specularIbl = mix(specularIbl, ssr.rgb, clamp(ssr.a, 0.0, 1.0));
+            specularIbl = mix(specularIbl, ssr.rgb * (F * brdf.x + brdf.y), clamp(ssr.a, 0.0, 1.0));
         }
     } else {
         diffuseAmbient = pc.ambientColor.rgb * albedo;
@@ -302,7 +218,19 @@ void main()
         ao = 1.0;
     }
 
-    vec3 ddgi = sampleDdgiIrradiance(worldPos, N);
+    const vec4 giSample = sampleDdgiIrradiance(worldPos, N);
+    const vec3 ddgiDiffuse = giSample.rgb * kD * albedo / 3.14159265;
+    vec3 indirectDiffuse;
+    if (iblEnabled != 0u) {
+        // Traced GI already includes sky irradiance. Replace diffuse IBL within
+        // initialized coverage rather than counting the same environment twice.
+        // A zero intensity restores the fallback for convenient A/B inspection.
+        const float coverage = giSample.a * clamp(pc.contactSoftParams.z, 0.0, 1.0);
+        indirectDiffuse = mix(diffuseAmbient, ddgiDiffuse, coverage);
+    } else {
+        indirectDiffuse = diffuseAmbient + ddgiDiffuse * giSample.a;
+    }
+    const vec3 ddgi = ddgiDiffuse * giSample.a;
     // AO attenuates diffuse IBL + DDGI; specular IBL uses roughness-aware specular occlusion (Frostbite §4.10.2).
     const float specularOccEnabled = lightingGlobals.shadowParams.y;
     float specularOcc = 1.0;
@@ -319,8 +247,8 @@ void main()
             specularOcc = Pbr_SpecularOcclusion(NdotV, ao, roughness);
         }
     }
-    vec3 lit = (diffuseAmbient + ddgi) * ao + specularIbl * specularOcc;
-    lit = mix(lit, ddgi, clamp(pc.contactSoftParams.w, 0.0, 1.0));
+    vec4 emissionOcclusion = texture(gbufferEmissionOcclusion, vUV);
+    vec3 lit = indirectDiffuse * ao * emissionOcclusion.a + specularIbl * specularOcc + emissionOcclusion.rgb;
 
     const ClusterLightList cluster = lists[clusterId];
     const uint lightCount = min(cluster.lightCount, kMaxLightsPerCluster);
@@ -338,5 +266,8 @@ void main()
         outColor = vec4(sampleDdgiDebugView(worldPos, N), 1.0);
         return;
     }
-    outColor = applyDebugView(vec4(lit, 1.0), N, depth, worldPos, vUV, ao);
+    // Apply the GI inspection overlay after direct lights; otherwise 'GI only'
+    // still contains the sun and cannot reveal missing probe contributions.
+    lit = mix(lit, ddgi, clamp(pc.contactSoftParams.w, 0.0, 1.0));
+    outColor = applyDebugView(vec4(lit, 1.0), N, depth, vUV, ao);
 }

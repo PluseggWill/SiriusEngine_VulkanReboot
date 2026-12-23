@@ -14,6 +14,7 @@ param(
     [ValidateSet("x64")]
     [string] $Platform = "x64",
     [switch] $SkipShaderDrift,
+    [switch] $ShaderDriftWorkingTree,
     [switch] $SkipClangFormat
 )
 
@@ -46,6 +47,10 @@ if (-not $SkipClangFormat) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+Write-Host "=== Verify-CI: shader build file access ===" -ForegroundColor Cyan
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "Verify-ShaderBuildIO.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Shader build file-access tests failed with exit $LASTEXITCODE" }
+
 $sln = Join-Path $RepoRoot "VulkanDesktop.sln"
 Write-Host "=== Verify-CI: MSBuild $Configuration|$Platform ===" -ForegroundColor Cyan
 & $msbuild $sln /p:Configuration=$Configuration /p:Platform=$Platform /v:m /nologo
@@ -55,7 +60,7 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not $SkipShaderDrift) {
     Write-Host "=== Verify-CI: shader drift ===" -ForegroundColor Cyan
-    & (Join-Path $PSScriptRoot "Assert-ShaderDrift.ps1") -RepoRoot $RepoRoot
+    & (Join-Path $PSScriptRoot "Assert-ShaderDrift.ps1") -RepoRoot $RepoRoot -WorkingTree:$ShaderDriftWorkingTree
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

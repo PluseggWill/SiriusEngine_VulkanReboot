@@ -13,7 +13,7 @@ bool CreatePipeline( Rhi_Device& aDevice, const PipelineInitDesc& aDesc, PassSta
         return false;
     }
 
-    const std::array< Rhi::DescriptorSetLayoutBinding, 20 > bindings = { {
+    const std::array< Rhi::DescriptorSetLayoutBinding, 21 > bindings = { {
         { 0, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Fragment },   // albedo
         { 1, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Fragment },   // normalRoughness
         { 2, Rhi_DescriptorType::StorageBuffer, 1, Rhi_ShaderStage::Fragment },          // cluster lights
@@ -34,6 +34,7 @@ bool CreatePipeline( Rhi_Device& aDevice, const PipelineInitDesc& aDesc, PassSta
         { 17, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Fragment },  // ssr
         { 18, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Fragment },  // bent normal
         { 19, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Fragment },  // motion vector
+        { 20, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Fragment },
     } };
     Rhi::DescriptorSetLayoutDesc                            setLayoutDesc{};
     setLayoutDesc.myBindings     = bindings.data();
@@ -211,7 +212,7 @@ void UpdateDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& aDesc, 
     // Validation rejects null imageView on COMBINED_IMAGE_SAMPLER; fall back to albedo when a feature target is absent.
     auto orFallback = [ &aDesc ]( Rhi_Texture aTex ) { return aTex ? aTex : aDesc.myFallback; };
 
-    const std::array< Rhi::DescriptorImageWrite, 17 > imageWrites = { {
+    const std::array< Rhi::DescriptorImageWrite, 18 > imageWrites = { {
         { set, 0, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myAlbedo, Rhi_ImageLayout::ShaderReadOnly },
         { set, 1, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myNormalRoughness, Rhi_ImageLayout::ShaderReadOnly },
         { set, 4, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myDepth, Rhi_ImageLayout::DepthStencilReadOnly },
@@ -229,6 +230,7 @@ void UpdateDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& aDesc, 
         { set, 17, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, orFallback( aDesc.mySsr ), Rhi_ImageLayout::ShaderReadOnly },
         { set, 18, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, orFallback( aDesc.myBentNormal ), Rhi_ImageLayout::ShaderReadOnly },
         { set, 19, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myMotionVector, Rhi_ImageLayout::ShaderReadOnly },
+        { set, 20, Rhi_DescriptorType::CombinedImageSampler, aState.myGBufferSampler, aDesc.myEmissionOcclusion, Rhi_ImageLayout::ShaderReadOnly },
     } };
     Rhi::DeviceUpdateDescriptorImages( aDevice, imageWrites.data(), static_cast< uint32_t >( imageWrites.size() ) );
 

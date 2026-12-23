@@ -159,13 +159,13 @@ void Init( Vk_Renderer& aCore, const std::string& aEnvironmentLogicalPath ) {
 
     const EnvironmentManifest manifest = LoadManifest( aCore.EngineConfig(), aEnvironmentLogicalPath );
 
-    Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.myIrradianceDir, aCore.GetResourceContext(), kLinearCubemapFormat,
+    Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.myIrradianceDir, aCore.Resources(), kLinearCubemapFormat,
                                                     aCore.myPasses.myIblResourcesState.myIrradiance, 1 );
-    LoadPrefilterCubemap( aCore.EngineConfig(), manifest.myPrefilter, aCore.GetResourceContext(), aCore.myPasses.myIblResourcesState.myPrefilter,
+    LoadPrefilterCubemap( aCore.EngineConfig(), manifest.myPrefilter, aCore.Resources(), aCore.myPasses.myIblResourcesState.myPrefilter,
                           aCore.myPasses.myIblResourcesState.myPrefilterMaxMipLevel );
-    Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.mySkyDir, aCore.GetResourceContext(), kSkyCubemapFormat,
-                                                    aCore.myPasses.myIblResourcesState.mySky, 1 );
-    Vk_TextureLoader::LoadImage2D( aCore.EngineConfig(), manifest.myBrdfLutPath, aCore.GetResourceContext(), kBrdfLutFormat, aCore.myPasses.myIblResourcesState.myBrdfLut );
+    Vk_TextureLoader::LoadCubemapFromFaceDirectory( aCore.EngineConfig(), manifest.mySkyDir, aCore.Resources(), kSkyCubemapFormat, aCore.myPasses.myIblResourcesState.mySky,
+                                                    1 );
+    Vk_TextureLoader::LoadImage2D( aCore.EngineConfig(), manifest.myBrdfLutPath, aCore.Resources(), kBrdfLutFormat, aCore.myPasses.myIblResourcesState.myBrdfLut );
 
     RegisterTextureDeletion( aCore, aCore.myPasses.myIblResourcesState.myIrradiance );
     RegisterTextureDeletion( aCore, aCore.myPasses.myIblResourcesState.myPrefilter );

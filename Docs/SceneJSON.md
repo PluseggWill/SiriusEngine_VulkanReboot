@@ -129,6 +129,7 @@ JSON 对象内键顺序不影响解析；上表顺序便于人工阅读和对照
 |------|------|------|
 | `id` | 是 | 材质 `texture` 字段引用 |
 | `path` | 是 | 图像路径（png/jpg 等） |
+| `srgb` | 否 | `true` 指定 sRGB，`false` 指定线性采样；省略时使用旧路径推断。BC DDS 的格式也遵循此值 |
 
 **运行时 id：** 数组下标 = 纹理表 id。
 
@@ -155,6 +156,22 @@ JSON 对象内键顺序不影响解析；上表顺序便于人工阅读和对照
 | `alpha` | 否 | `1.0` | 材质 alpha（透明材质常用 &lt; 1） |
 | `alphaMode` | 否 | `opaque` | `opaque` / `mask` / `blend`；与 `transparent: true` 同时出现时未写 `alphaMode` 时默认为 `blend` |
 | `transparent` | 否 | `false` | `true` → 走透明 pass（与 `renderFlags: transparent` 一致） |
+| `normalTexture` | 否 | 无 | 法线贴图 id，线性采样；UV0 导数构造切线框架 |
+| `ormTexture` | 否 | 无 | 线性 R/G/B = occlusion/roughness/metallic；G/B 分别乘上述材质因子 |
+| `emissiveTexture` | 否 | 无 | 发光贴图 id，sRGB 采样后乘 `emissiveFactor` |
+| `occlusionTexture` | 否 | 无 | 独立线性 AO 贴图，R 通道优先于 ORM.R |
+| `emissiveFactor` | 否 | `[0,0,0]` | 线性 RGB 发光强度，支持没有贴图的发光材质 |
+| `normalScale` | 否 | `1` | 切线空间法线 XY 强度 |
+| `normalYSign` | 否 | `1` | OpenGL 法线为 `1`，DirectX 法线为 `-1` |
+| `normalTwoChannel` | 否 | `false` | BC5 等双通道法线从 XY 重建正 Z |
+| `occlusionStrength` | 否 | `1` | `mix(1, AO, strength)`；没有有效 AO 数据时显式指定 `0` |
+| `alphaCutoff` | 否 | `0.5` | MASK 片元与阴影使用相同阈值 |
+| `doubleSided` | 否 | `false` | 保留背面并翻转背面法线；阴影遵循相同约定 |
+
+材质所有可选贴图 id 都必须存在于 `textures`。普通材质和 bindless 使用同一组参数，
+不透明延迟通道保留发光与材质 AO，透明前向通道使用相同纹理/色彩空间。
+glTF 的 metallic-roughness 贴图没有声明 occlusion 时，导入器将 AO 强度设为 `0`。
+Bistro v5.2 原始 Specular 的 R 通道全部为零，专用导入预设也将其作为未填充 AO 处理。
 
 **运行时 id：** 数组下标 = 材质表 id。
 

@@ -27,6 +27,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -53,6 +54,8 @@ void PrintUsage() {
               << "  --tex-max <px>           Max texture edge (default 1024; 0 = no downscale)\n"
               << "  --texconv <exe>          DirectXTex texconv path (else TEXCONV env or .tools/DirectXTex/texconv.exe)\n"
               << "  --scene-out <json>       Write scene fragment (meshes/textures/materials/entities)\n"
+              << "  --orca-bistro           Apply documented ORCA PBR channels and DirectX normals\n"
+              << "  --batch-cell <meters>   Merge compatible static identity-transform scene meshes by spatial cell\n"
               << "  --verify <file.smesh>    Verify blob + sidecar meta\n"
               << "  --axis-y-up-to-z-up     Apply Rx(+90°) to imported geometry (glTF Y-up → engine Z-up)\n";
 }
@@ -153,18 +156,40 @@ fs::path ResolveTexconv( const fs::path& aCliOverride ) {
     return {};
 }
 
-std::string CopyOrResizeDds( const fs::path& aSrc, const fs::path& aDstDir, const std::string& aStem, int aTexMax, const fs::path& aTexconvOverride ) {
+std::string CopyOrResizeDds( const fs::path& aSrc, const fs::path& aDstDir, const std::string& aStem, int aTexMax, const fs::path& aTexconvOverride, int aSrgb = -1 ) {
     fs::create_directories( aDstDir );
     const fs::path dst = aDstDir / ( aStem + ".dds" );
 
     uint32_t      width      = 0;
     uint32_t      height     = 0;
     Util_BcFormat format     = Util_BcFormat::Bc1Unorm;
-    const bool    preferSrgb = !UtilDdsDecode::PathSuggestsLinear( aSrc.string() );
+    const bool    preferSrgb = aSrgb < 0 ? !UtilDdsDecode::PathSuggestsLinear( aSrc.string() ) : aSrgb != 0;
     if ( !UtilDdsDecode::PeekHeader( aSrc.string(), width, height, format, preferSrgb ) ) {
         throw std::runtime_error( "failed to parse DDS header: " + aSrc.string() );
     }
 
+    if ( aSrgb >= 0 ) {
+        switch ( format ) {
+        case Util_BcFormat::Bc1Unorm:
+        case Util_BcFormat::Bc1Srgb:
+            format = aSrgb ? Util_BcFormat::Bc1Srgb : Util_BcFormat::Bc1Unorm;
+            break;
+        case Util_BcFormat::Bc2Unorm:
+        case Util_BcFormat::Bc2Srgb:
+            format = aSrgb ? Util_BcFormat::Bc2Srgb : Util_BcFormat::Bc2Unorm;
+            break;
+        case Util_BcFormat::Bc3Unorm:
+        case Util_BcFormat::Bc3Srgb:
+            format = aSrgb ? Util_BcFormat::Bc3Srgb : Util_BcFormat::Bc3Unorm;
+            break;
+        case Util_BcFormat::Bc7Unorm:
+        case Util_BcFormat::Bc7Srgb:
+            format = aSrgb ? Util_BcFormat::Bc7Srgb : Util_BcFormat::Bc7Unorm;
+            break;
+        default:
+            break;
+        }
+    }
     const bool needsResize = aTexMax > 0 && ( static_cast< int >( width ) > aTexMax || static_cast< int >( height ) > aTexMax );
     if ( !needsResize ) {
         fs::copy_file( aSrc, dst, fs::copy_options::overwrite_existing );
@@ -189,7 +214,7 @@ std::string CopyOrResizeDds( const fs::path& aSrc, const fs::path& aDstDir, cons
     // Build argv-style command. On Win32, if any arg is quoted, wrap the whole line in an extra
     // pair of quotes so cmd /C (via std::system) does not mis-parse the executable path.
     std::string inner = QuoteArg( texconv ) + " -nologo -y -ft dds -f " + TexconvFormatFlag( format ) + " -w " + std::to_string( outW ) + " -h " + std::to_string( outH )
-                        + " -m 0 -o " + QuoteArg( scratchDir ) + " -- " + QuoteArg( aSrc );
+                        + ( preferSrgb ? " -srgb" : " --ignore-srgb" ) + " -m 0 -o " + QuoteArg( scratchDir ) + " -- " + QuoteArg( aSrc );
 #if defined( _WIN32 )
     const bool        needsWrap = inner.find( '"' ) != std::string::npos;
     const std::string cmd       = needsWrap ? ( "\"" + inner + "\"" ) : inner;
@@ -207,10 +232,10 @@ std::string CopyOrResizeDds( const fs::path& aSrc, const fs::path& aDstDir, cons
     return dst.generic_string();
 }
 
-std::string CopyOrResizeTexture( const fs::path& aSrc, const fs::path& aDstDir, const std::string& aStem, int aTexMax, const fs::path& aTexconvOverride ) {
+std::string CopyOrResizeTexture( const fs::path& aSrc, const fs::path& aDstDir, const std::string& aStem, int aTexMax, const fs::path& aTexconvOverride, int aSrgb = -1 ) {
     fs::create_directories( aDstDir );
     if ( ToLowerExt( aSrc ) == ".dds" ) {
-        return CopyOrResizeDds( aSrc, aDstDir, aStem, aTexMax, aTexconvOverride );
+        return CopyOrResizeDds( aSrc, aDstDir, aStem, aTexMax, aTexconvOverride, aSrgb );
     }
 
     int      w = 0, h = 0, comp = 0;
@@ -232,7 +257,10 @@ std::string CopyOrResizeTexture( const fs::path& aSrc, const fs::path& aDstDir, 
 
     std::vector< stbi_uc > outPixels( static_cast< size_t >( outW ) * static_cast< size_t >( outH ) * 4u );
     if ( outW != w || outH != h ) {
-        stbir_resize_uint8( pixels, w, h, 0, outPixels.data(), outW, outH, 0, 4 );
+        if ( aSrgb == 1 )
+            stbir_resize_uint8_srgb( pixels, w, h, 0, outPixels.data(), outW, outH, 0, 4, 3, 0 );
+        else
+            stbir_resize_uint8( pixels, w, h, 0, outPixels.data(), outW, outH, 0, 4 );
     }
     else {
         std::memcpy( outPixels.data(), pixels, outPixels.size() );
@@ -353,14 +381,14 @@ std::string WriteResizedRgba( const stbi_uc* aPixels, int aW, int aH, const fs::
 }
 
 std::string ExportGltfTexture( const cgltf_texture* aTex, const fs::path& aGltfPath, const fs::path& aDstDir, const std::string& aStem, int aTexMax,
-                               const fs::path& aTexconvOverride ) {
+                               const fs::path& aTexconvOverride, bool aSrgb ) {
     if ( aTex == nullptr || aTex->image == nullptr ) {
         return {};
     }
     const cgltf_image* image = aTex->image;
     if ( image->uri != nullptr ) {
         const fs::path src = aGltfPath.parent_path() / image->uri;
-        return CopyOrResizeTexture( src, aDstDir, aStem, aTexMax, aTexconvOverride );
+        return CopyOrResizeTexture( src, aDstDir, aStem, aTexMax, aTexconvOverride, aSrgb ? 1 : 0 );
     }
     if ( image->buffer_view != nullptr ) {
         const cgltf_buffer_view* view = image->buffer_view;
@@ -375,7 +403,7 @@ std::string ExportGltfTexture( const cgltf_texture* aTex, const fs::path& aGltfP
                     std::ofstream out( tmp, std::ios::binary );
                     out.write( reinterpret_cast< const char* >( data ), static_cast< std::streamsize >( view->size ) );
                 }
-                const std::string outPath = CopyOrResizeDds( tmp, aDstDir, aStem, aTexMax, aTexconvOverride );
+                const std::string outPath = CopyOrResizeDds( tmp, aDstDir, aStem, aTexMax, aTexconvOverride, aSrgb ? 1 : 0 );
                 std::error_code   ec;
                 fs::remove( tmp, ec );
                 return outPath;
@@ -389,7 +417,7 @@ std::string ExportGltfTexture( const cgltf_texture* aTex, const fs::path& aGltfP
     return {};
 }
 
-int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax, bool aAxisRemap, json* aSceneOut, const fs::path& aTexconvOverride ) {
+int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax, bool aAxisRemap, bool aOrcaBistro, json* aSceneOut, const fs::path& aTexconvOverride ) {
     cgltf_data* data = nullptr;
     if ( LoadGltf( aInput, &data ) != cgltf_result_success ) {
         std::cerr << "[MeshImport] failed to parse glTF: " << aInput << "\n";
@@ -409,16 +437,17 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
     scene[ "logicalMeshes" ] = json::array();
     scene[ "entities" ]      = json::array();
 
-    std::unordered_map< const cgltf_texture*, std::string >  textureIdByPtr;
+    std::unordered_map< std::string, std::string >           textureIdByPtr;
     std::unordered_map< const cgltf_material*, std::string > materialIdByPtr;
     int                                                      transparentCount = 0;
     int                                                      maskCount        = 0;
 
-    auto ensureTexture = [ & ]( const cgltf_texture* aTex ) -> std::string {
+    auto ensureTexture = [ & ]( const cgltf_texture* aTex, bool aSrgb = true ) -> std::string {
         if ( aTex == nullptr ) {
             return {};
         }
-        const auto it = textureIdByPtr.find( aTex );
+        const std::string key = std::to_string( reinterpret_cast< uintptr_t >( aTex ) ) + ( aSrgb ? "_color" : "_linear" );
+        const auto        it  = textureIdByPtr.find( key );
         if ( it != textureIdByPtr.end() ) {
             return it->second;
         }
@@ -428,13 +457,14 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
         const std::string id =
             "tex_"
             + SafeId( aTex->image->name ? aTex->image->name
-                                        : ( aTex->image->uri ? fs::path( aTex->image->uri ).stem().string() : ( "t" + std::to_string( textureIdByPtr.size() ) ) ) );
-        const std::string outPath = ExportGltfTexture( aTex, aInput, texDir, id, aTexMax, aTexconvOverride );
+                                        : ( aTex->image->uri ? fs::path( aTex->image->uri ).stem().string() : ( "t" + std::to_string( textureIdByPtr.size() ) ) ) )
+            + ( aSrgb ? "_color" : "_linear" );
+        const std::string outPath = ExportGltfTexture( aTex, aInput, texDir, id, aTexMax, aTexconvOverride, aSrgb );
         if ( outPath.empty() ) {
             return {};
         }
-        textureIdByPtr[ aTex ] = id;
-        scene[ "textures" ].push_back( json{ { "id", id }, { "path", outPath } } );
+        textureIdByPtr[ key ] = id;
+        scene[ "textures" ].push_back( json{ { "id", id }, { "path", outPath }, { "srgb", aSrgb } } );
         return id;
     };
 
@@ -470,7 +500,7 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
             roughness       = pbr.roughness_factor;
             metallic        = pbr.metallic_factor;
             texId           = ensureTexture( pbr.base_color_texture.texture );
-            alpha           = baseColor.a;
+            alpha           = 1.0f;  // baseColor.a is multiplied in the shader exactly once
         }
         if ( aMat->alpha_mode == cgltf_alpha_mode_blend ) {
             alphaMode   = "blend";
@@ -481,10 +511,27 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
             alphaMode = "mask";
             ++maskCount;
         }
-
-        if ( texId.empty() && !scene[ "textures" ].empty() ) {
-            texId = scene[ "textures" ][ 0 ][ "id" ].get< std::string >();
+        // HEURISTIC (content debt): ORCA Bistro foliage often stays glTF OPAQUE while DDS carries cutout.
+        // Prefer explicit alphaMode=mask in authored JSON when available; name match is a last-resort import aid.
+        else if ( aMat->name != nullptr ) {
+            std::string nameLower = aMat->name;
+            for ( char& c : nameLower ) {
+                c = static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) );
+            }
+            const bool exclude = nameLower.find( "trunk" ) != std::string::npos || nameLower.find( "glass" ) != std::string::npos
+                                 || nameLower.find( "metal" ) != std::string::npos || nameLower.find( "pavement" ) != std::string::npos
+                                 || nameLower.find( "cobble" ) != std::string::npos || nameLower.find( "pot" ) != std::string::npos;
+            const bool cutoutHint =
+                !exclude
+                && ( nameLower.find( "foliage" ) != std::string::npos || nameLower.find( "leaf" ) != std::string::npos || nameLower.find( "leaves" ) != std::string::npos
+                     || nameLower.find( "ivy" ) != std::string::npos || nameLower.find( "hedge" ) != std::string::npos || nameLower.find( "flower" ) != std::string::npos
+                     || ( nameLower.find( "plant" ) != std::string::npos && nameLower.find( "doublesided" ) != std::string::npos ) );
+            if ( cutoutHint ) {
+                alphaMode = "mask";
+                ++maskCount;
+            }
         }
+
         if ( texId.empty() ) {
             // Emit 1x1 white
             const fs::path whitePath  = texDir / "tex_white.png";
@@ -503,6 +550,63 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
                       { "alphaMode", alphaMode },
                       { "transparent", transparent },
                       { "baseColor", json::array( { baseColor.r, baseColor.g, baseColor.b, baseColor.a } ) } };
+        if ( aMat->normal_texture.texture && aMat->normal_texture.texture->image && aMat->normal_texture.texture->image->uri ) {
+            const fs::path normalPath = aInput.parent_path() / aMat->normal_texture.texture->image->uri;
+            uint32_t       width = 0, height = 0;
+            Util_BcFormat  format{};
+            if ( ToLowerExt( normalPath ) == ".dds" && UtilDdsDecode::PeekHeader( normalPath.string(), width, height, format, false ) ) {
+                matJson[ "normalTwoChannel" ] = format == Util_BcFormat::Bc5Unorm;
+            }
+        }
+        matJson[ "doubleSided" ] = aMat->double_sided != 0;
+        matJson[ "alphaCutoff" ] = aMat->alpha_cutoff;
+        matJson[ "normalScale" ] = aMat->normal_texture.scale;
+        // glTF's metallic-roughness R channel has no AO meaning without an occlusion binding.
+        matJson[ "occlusionStrength" ] = aMat->occlusion_texture.texture ? aMat->occlusion_texture.scale : 0.0f;
+        matJson[ "emissiveFactor" ]    = json::array( { aMat->emissive_factor[ 0 ], aMat->emissive_factor[ 1 ], aMat->emissive_factor[ 2 ] } );
+        const std::pair< const char*, const cgltf_texture_view* > channels[] = { { "normalTexture", &aMat->normal_texture },
+                                                                                 { "ormTexture", &aMat->pbr_metallic_roughness.metallic_roughness_texture },
+                                                                                 { "emissiveTexture", &aMat->emissive_texture },
+                                                                                 { "occlusionTexture", &aMat->occlusion_texture } };
+        for ( const auto& channel : channels ) {
+            if ( channel.second->texture ) {
+                if ( channel.second->texcoord != 0 || channel.second->has_transform )
+                    throw std::runtime_error( "Material requires unsupported UV set/transform: " + id );
+                matJson[ channel.first ] = ensureTexture( channel.second->texture, std::string( channel.first ) == "emissiveTexture" );
+            }
+        }
+        // ORCA README defines *_Specular as linear RGB occlusion/roughness/metalness,
+        // and its normals as DirectX. FBX2glTF's Phong-derived MR factors are not PBR data.
+        // Bistro v5.2 leaves all 201 Specular R channels at zero; retain their data,
+        // but do not interpret that unused channel as fully occluded ambient light.
+        if ( aOrcaBistro ) {
+            matJson[ "normalYSign" ]  = -1.0f;
+            matJson[ "roughness" ]    = 1.0f;
+            matJson[ "metallic" ]     = 0.0f;
+            const cgltf_texture* base = aMat->pbr_metallic_roughness.base_color_texture.texture;
+            if ( base && base->image && base->image->uri ) {
+                const fs::path source = aInput.parent_path() / base->image->uri;
+                std::string    stem   = source.stem().string();
+                const auto     suffix = stem.rfind( "_BaseColor" );
+                if ( suffix != std::string::npos ) {
+                    stem.resize( suffix );
+                    for ( const auto& channel : { std::make_pair( "_Specular", "ormTexture" ), std::make_pair( "_Emissive", "emissiveTexture" ) } ) {
+                        const fs::path path = source.parent_path() / ( stem + channel.first + ".dds" );
+                        if ( !fs::exists( path ) )
+                            continue;
+                        const std::string channelId = "tex_" + SafeId( stem + channel.first );
+                        const bool        srgb      = std::string( channel.second ) == "emissiveTexture";
+                        const std::string output    = CopyOrResizeTexture( path, texDir, channelId, aTexMax, aTexconvOverride, srgb ? 1 : 0 );
+                        scene[ "textures" ].push_back( json{ { "id", channelId }, { "path", output }, { "srgb", srgb } } );
+                        matJson[ channel.second ] = channelId;
+                        if ( !srgb ) {
+                            matJson[ "roughness" ] = 1.0;
+                            matJson[ "metallic" ]  = 1.0;
+                        }
+                    }
+                }
+            }
+        }
         scene[ "materials" ].push_back( matJson );
         materialIdByPtr[ aMat ] = id;
         return id;
@@ -552,7 +656,7 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
                 vertex.color       = { 1, 1, 1 };
                 if ( nrmAcc != nullptr ) {
                     ReadAccessorVec3( nrmAcc, vi, vertex.normal );
-                    const glm::vec3 wn = glm::mat3( world ) * vertex.normal;
+                    const glm::vec3 wn = glm::transpose( glm::inverse( glm::mat3( world ) ) ) * vertex.normal;
                     vertex.normal      = glm::length( wn ) > 0.f ? glm::normalize( wn ) : glm::vec3( 0, 0, 1 );
                 }
                 else {
@@ -569,6 +673,10 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
             }
             if ( mesh.myVertices.empty() ) {
                 continue;
+            }
+            if ( glm::determinant( glm::mat3( world ) ) < 0.0f ) {
+                for ( size_t index = 0; index + 2 < mesh.myIndices.size(); index += 3 )
+                    std::swap( mesh.myIndices[ index + 1 ], mesh.myIndices[ index + 2 ] );
             }
             if ( aAxisRemap ) {
                 ApplyYUpToZUp( mesh );
@@ -597,6 +705,13 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
         }
     }
 
+    for ( auto& entity : scene[ "entities" ] ) {
+        for ( const auto& material : scene[ "materials" ] ) {
+            if ( material[ "id" ] == entity[ "material" ] && material.value( "transparent", false ) )
+                entity[ "renderFlags" ] = "transparent";
+        }
+    }
+
     std::cout << "[MeshImport] glTF primitives=" << meshCounter << " materials=" << scene[ "materials" ].size() << " textures=" << scene[ "textures" ].size()
               << " transparent=" << transparentCount << " mask=" << maskCount << "\n";
 
@@ -606,6 +721,88 @@ int ImportGltfFile( const fs::path& aInput, const fs::path& aOutDir, int aTexMax
 
     cgltf_free( data );
     return 0;
+}
+
+// Bake compatible static primitives into bounded spatial cells. Keep reference blobs
+// and transparent/dynamic/LOD entities unchanged for visual A/B and sorting.
+void BatchStaticScene( json& scene, const fs::path& outDir, float cellSize ) {
+    if ( !std::isfinite( cellSize ) || cellSize <= 0.0f )
+        throw std::runtime_error( "batch cell must be positive" );
+    fs::create_directories( outDir );
+    const json                              identity = json::array( { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } );
+    std::unordered_map< std::string, json > meshes, logicals, materials;
+    for ( const auto& item : scene.at( "meshes" ) )
+        meshes[ item.at( "id" ).get< std::string >() ] = item;
+    for ( const auto& item : scene.at( "logicalMeshes" ) )
+        logicals[ item.at( "id" ).get< std::string >() ] = item;
+    for ( const auto& item : scene.at( "materials" ) )
+        materials[ item.at( "id" ).get< std::string >() ] = item;
+    struct Batch {
+        Gfx_MeshCpu mesh;
+        json        entity;
+    };
+    std::vector< Batch >                      batches;
+    std::unordered_map< std::string, size_t > byKey;
+    json                                      entities      = json::array();
+    const size_t                              originalCount = scene.at( "entities" ).size();
+    for ( const auto& entity : scene.at( "entities" ) ) {
+        const auto& logical  = logicals.at( entity.at( "logicalMesh" ).get< std::string >() );
+        const auto& material = materials.at( entity.at( "material" ).get< std::string >() );
+        if ( entity.at( "transform" ) != identity || logical.at( "lodMeshes" ).size() != 1 || material.value( "transparent", false )
+             || material.value( "alphaMode", std::string{} ) == "blend" || entity.value( "renderFlags", json( "opaque" ) ) != json( "opaque" ) ) {
+            entities.push_back( entity );
+            continue;
+        }
+        Gfx_MeshCpu mesh;
+        Gfx_MeshBlobLoad( meshes.at( logical.at( "lodMeshes" ).at( 0 ).get< std::string >() ).at( "path" ).get< std::string >(), mesh );
+        glm::vec3  center        = ( mesh.myLocalBounds.myMin + mesh.myLocalBounds.myMax ) * 0.5f;
+        glm::ivec3 cell          = glm::ivec3( glm::floor( center / cellSize ) );
+        json       compatibility = entity;
+        compatibility.erase( "logicalMesh" );
+        const std::string key   = compatibility.dump() + ":" + std::to_string( cell.x ) + ":" + std::to_string( cell.y ) + ":" + std::to_string( cell.z );
+        auto              found = byKey.find( key );
+        size_t            index;
+        if ( found == byKey.end() || batches[ found->second ].mesh.myVertices.size() + mesh.myVertices.size() > 262144 ) {
+            index        = batches.size();
+            byKey[ key ] = index;
+            batches.push_back( { {}, entity } );
+            batches.back().mesh.myLocalBounds = mesh.myLocalBounds;
+        }
+        else
+            index = found->second;
+        auto&    target = batches[ index ].mesh;
+        uint32_t offset = static_cast< uint32_t >( target.myVertices.size() );
+        target.myVertices.insert( target.myVertices.end(), mesh.myVertices.begin(), mesh.myVertices.end() );
+        for ( uint32_t vertex : mesh.myIndices )
+            target.myIndices.push_back( vertex + offset );
+        target.myLocalBounds.myMin = glm::min( target.myLocalBounds.myMin, mesh.myLocalBounds.myMin );
+        target.myLocalBounds.myMax = glm::max( target.myLocalBounds.myMax, mesh.myLocalBounds.myMax );
+    }
+    // Retain only resources referenced by preserved entities; merged blobs have unique ids.
+    json                                    retainedMeshes = json::array(), retainedLogical = json::array();
+    std::unordered_map< std::string, bool > retained;
+    for ( const auto& entity : entities ) {
+        std::string id = entity.at( "logicalMesh" );
+        if ( retained.emplace( id, true ).second ) {
+            retainedLogical.push_back( logicals.at( id ) );
+            for ( const auto& meshId : logicals.at( id ).at( "lodMeshes" ) )
+                retainedMeshes.push_back( meshes.at( meshId.get< std::string >() ) );
+        }
+    }
+    for ( size_t i = 0; i < batches.size(); ++i ) {
+        std::string id   = "static_batch_" + std::to_string( i );
+        fs::path    path = fs::absolute( outDir / ( id + ".smesh" ) );
+        Gfx_MeshBlobSave( path.string(), batches[ i ].mesh );
+        Gfx_MeshBlobVerifyFile( path.string() );
+        retainedMeshes.push_back( json{ { "id", id }, { "path", path.generic_string() } } );
+        retainedLogical.push_back( json{ { "id", id }, { "lodMeshes", json::array( { id } ) } } );
+        batches[ i ].entity[ "logicalMesh" ] = id;
+        entities.push_back( batches[ i ].entity );
+    }
+    scene[ "meshes" ]        = retainedMeshes;
+    scene[ "logicalMeshes" ] = retainedLogical;
+    scene[ "entities" ]      = entities;
+    std::cout << "[MeshImport] static batching: " << originalCount << " -> " << entities.size() << " entities, cell=" << cellSize << "m\n";
 }
 
 }  // namespace
@@ -618,8 +815,10 @@ int main( int argc, char** argv ) {
     std::string sceneOut;
     std::string verifyPath;
     std::string texconvPath;
-    int         texMax    = 1024;
-    bool        axisRemap = false;
+    int         texMax     = 1024;
+    bool        axisRemap  = false;
+    bool        orcaBistro = false;
+    float       batchCell  = 0.0f;
 
     for ( int i = 1; i < argc; ++i ) {
         const std::string arg  = argv[ i ];
@@ -657,6 +856,12 @@ int main( int argc, char** argv ) {
             }
             else if ( arg == "--verify" ) {
                 verifyPath = need( "--verify" );
+            }
+            else if ( arg == "--batch-cell" ) {
+                batchCell = std::stof( need( "--batch-cell" ) );
+            }
+            else if ( arg == "--orca-bistro" ) {
+                orcaBistro = true;
             }
             else if ( arg == "--axis-y-up-to-z-up" ) {
                 axisRemap = true;
@@ -717,14 +922,20 @@ int main( int argc, char** argv ) {
             const std::string id = meshId.empty() ? SafeId( inPath.stem().string() ) : SafeId( meshId );
             rc                   = ImportObjFile( inPath, outDir, id, axisRemap, &scene );
         }
+        else if ( ext == ".json" && batchCell > 0.0f ) {
+            std::ifstream source( inPath );
+            source >> scene;
+        }
         else if ( ext == ".gltf" || ext == ".glb" ) {
-            rc = ImportGltfFile( inPath, outDir, texMax, axisRemap, &scene, fs::path( texconvPath ) );
+            rc = ImportGltfFile( inPath, outDir, texMax, axisRemap, orcaBistro, &scene, fs::path( texconvPath ) );
         }
         else {
             std::cerr << "Unsupported input extension: " << ext << "\n";
             return 2;
         }
 
+        if ( rc == 0 && batchCell > 0.0f )
+            BatchStaticScene( scene, outDir, batchCell );
         if ( rc == 0 && !sceneOut.empty() ) {
             std::ofstream out( sceneOut );
             out << scene.dump( 2 );

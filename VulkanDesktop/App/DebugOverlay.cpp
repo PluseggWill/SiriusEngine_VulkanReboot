@@ -122,7 +122,7 @@ void BuildEngineDebugWindow( const Util_EngineConfig& aConfig, DebugUIState& aDe
                 ImGui::EndTabItem();
             }
             if ( ImGui::BeginTabItem( "DDGI" ) ) {
-                UtilLightingPanel::BuildDdgiContents( aLightingSettings, aDebugUI.myViewportOverlays.myDdgiVolumeBounds );
+                UtilLightingPanel::BuildDdgiContents( aLightingSettings, aFlyCamera, aDebugUI.myViewportOverlays.myDdgiVolumeBounds );
                 ImGui::EndTabItem();
             }
             if ( ImGui::BeginTabItem( "AO" ) ) {

@@ -19,7 +19,7 @@ Done → Archived-Plan stub; no `[x]` here.
 | **1** | **S10-H** | **Clear all S10 content debt** | **FND**; S10 / G3 ✓ | Clean MeshImport/DDS/scripts before S11+ |
 | **2** | **S11** | **GPU particles** | Depth + FG ✓; **S10-H** | Soft FX / emitters |
 | **3** | **S12** | **Water** | Transparent ✓, SSR ✓; S9 ✓ | Reflections / refraction |
-| **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain |
+| **4** | **S13** | Cascaded shadows | S5 ✓ | Outdoor; **S14** terrain · *also in* [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) **W3** |
 | **5** | **S14** | **Terrain** | S13 CSM preferred | Large outdoor scenes |
 | **6** | **S15** | **Hair / fur** | G-buffer ✓; S9 ✓ | Strand/card look; early aniso |
 | **7** | **S16** | Occlusion cull + compaction | S6 Hi-Z ✓, S3 cull ✓ | Dense scenes |
@@ -30,7 +30,12 @@ Done → Archived-Plan stub; no `[x]` here.
 | — | **S21** | Render lab + RHI WSI *(parallel)* | — | Measurement / WSI |
 | — | **P-Sim** | Physics / anim / AI *(parallel)* | **G2** ✓ | Slice interactivity |
 
-**Default benchmark:** `Data/Scenes/sponza_imported.json` (MeshImport blobs; `setup.ps1`). Prefer `Data/Scenes/bistro.json` + `Config/engine.bistro.json` after local ORCA import (`setup.ps1 -BistroSourceZip …` or `Scripts/Fetch-BistroOrca.ps1` + `Generate-BistroScene.ps1`). **CI smoke:** `stress.json` (unchanged).
+**Portable default:** `Data/Scenes/sponza.json` (`Config/engine.json`). **Optional Bistro:** `Config/engine.bistro.json` requires local ORCA via `setup.ps1 -BistroSourceZip …` or Fetch+Generate; `sponza_imported.json` remains available. **CI / Verify-Smoke:** `sponza.json` + `stress.json` (**unchanged** — Bistro not vendored).
+
+**WIP quality epic:** [`bistro-quality-dogfood_Plan.md`](bistro-quality-dogfood_Plan.md) — world-space DDGI
+radiance/visibility verified ([report](DdgiRefactor-2026-09-19.md)); original analytic-light import,
+faster dynamic GI updates, relocation and wider hardware coverage remain.
+Material/temporal/submission acceptance history is indexed in [`Archived-Plan.md`](Archived-Plan.md).
 
 ---
 

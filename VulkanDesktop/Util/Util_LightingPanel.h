@@ -11,7 +11,7 @@ namespace UtilLightingPanel {
 void BuildSunContents( Gpu_EnvironmentData& anEnvironment, bool& aShowSunGizmo );
 void BuildShadowContents( Gfx_LightingSettings& aLightingSettings );
 void BuildShadowIblContents( Gfx_LightingSettings& aLightingSettings );
-void BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, bool& aShowVolumeBounds );
+void BuildDdgiContents( Gfx_LightingSettings& aLightingSettings, const Gfx_RenderCamera& aCamera, bool& aShowVolumeBounds );
 void BuildAoContents( Gfx_AoSettings& aAoSettings );
 void BuildContactSoftContents( Gfx_AoSettings& aAoSettings );
 

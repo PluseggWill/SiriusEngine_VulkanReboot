@@ -72,9 +72,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myDepthPyramidState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_DepthPyramidPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myDepthPyramidState.myGfx );
     }
@@ -84,9 +81,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myDepthPyramidState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshImage( aCore ) ) {
         throw std::runtime_error( "Vk_DepthPyramidPass: recreate image failed" );

@@ -55,21 +55,27 @@ void Gfx_BuildResourceManifestFromSceneDesc( const Gfx_SceneDesc& aScene, const 
     }
 
     for ( size_t i = 0; i < aScene.myTextures.size(); ++i ) {
-        aOut.myTextures.push_back( { static_cast< uint32_t >( i ), aScene.myTextures[ i ].myPath } );
+        aOut.myTextures.push_back( { static_cast< uint32_t >( i ), aScene.myTextures[ i ].myPath, aScene.myTextures[ i ].mySrgb } );
     }
 
     for ( size_t i = 0; i < aScene.myMaterials.size(); ++i ) {
         const Gfx_SceneMaterialEntry& src = aScene.myMaterials[ i ];
         Gfx_MaterialManifestEntry     dst{};
-        dst.myId                    = static_cast< uint32_t >( i );
-        dst.myTextureId             = LookupId( aTables.myTextureIdByName, src.myTextureId, "texture" );
-        dst.myPipelinePermutationId = 0;
-        dst.myBaseColorFactor       = src.myBaseColorFactor;
-        dst.myRoughness             = src.myRoughness;
-        dst.myMetallic              = src.myMetallic;
-        dst.myAlpha                 = src.myAlpha;
-        dst.myAlphaMode             = src.myAlphaMode;
-        dst.myIsTransparent         = src.myIsTransparent;
+        dst.myId                          = static_cast< uint32_t >( i );
+        dst.myTextureId                   = LookupId( aTables.myTextureIdByName, src.myTextureId, "texture" );
+        dst.myPipelinePermutationId       = 0;
+        dst.myBaseColorFactor             = src.myBaseColorFactor;
+        dst.myRoughness                   = src.myRoughness;
+        dst.myMetallic                    = src.myMetallic;
+        dst.myAlpha                       = src.myAlpha;
+        dst.myAlphaMode                   = src.myAlphaMode;
+        dst.myIsTransparent               = src.myIsTransparent;
+        dst.myChannels                    = src.myChannels;
+        const std::string* channelNames[] = { &src.myNormalTexture, &src.myOrmTexture, &src.myEmissiveTexture, &src.myOcclusionTexture };
+        for ( int channel = 0; channel < 4; ++channel ) {
+            dst.myChannels.myTextureIndices[ channel ] =
+                channelNames[ channel ]->empty() ? UINT32_MAX : LookupId( aTables.myTextureIdByName, *channelNames[ channel ], "material channel texture" );
+        }
         aOut.myMaterials.push_back( dst );
     }
 

@@ -4,9 +4,15 @@
 
 // Module: Rhi — opaque GPU handles for Gfx (no vulkan.h).
 // Backend maps these to Vulkan in RenderCore/Vk_RhiBackend.
-// CONTRACT: Device / CommandList are move-only; Destroy nulls the moved-from handle.
-// Resource ids (created or adopted) always index backend tables — a stale or foreign id
-// resolves to null and logs once; ids are never reinterpreted as native pointers.
+//
+// There are two deliberately different handle families:
+//   1. Device and CommandList are move-only wrappers around backend objects.
+//   2. Buffer/Texture/etc. are small, copyable ids. They are not C++ ownership
+//      objects: call the matching DeviceDestroy* exactly once for an owned id.
+//      Any copied ids become stale after that destroy and fail closed.
+//
+// Created and adopted resource ids always index backend tables. A stale or
+// foreign id resolves to null and logs once; ids are never native pointers.
 
 struct Rhi_Device {
     void* myImpl = nullptr;

@@ -86,7 +86,8 @@ struct DescriptorUpdateDesc {
     Rhi_Texture myDdgiVisibility{};  // binding 16
     Rhi_Texture mySsr{};             // binding 17
     Rhi_Texture myBentNormal{};      // binding 18
-    Rhi_Texture myMotionVector{};    // binding 19
+    Rhi_Texture myEmissionOcclusion{};
+    Rhi_Texture myMotionVector{};  // binding 19
 
     Rhi_Texture myFallback{};  // albedo fallback for empty optional CIS inputs
 };

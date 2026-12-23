@@ -40,9 +40,7 @@ struct Gfx_FrameDrawStreamOutput {
     std::vector< Gfx_BatchRun > myOpaqueBatchRuns;
     std::vector< Gfx_BatchRun > myTransparentBatchRuns;
     std::vector< Gfx_BatchRun > myShadowCasterBatchRuns;
-    size_t                      myDrawCountBeforeCull  = 0;
-    uint32_t                    myShadowCandidateDraws = 0;
-    uint32_t                    myShadowCulledDraws    = 0;
+    size_t                      myDrawCountBeforeCull = 0;
 };
 
 void Gfx_BuildFrameDrawStream( const Gfx_FrameDrawStreamParams& aParams, Gfx_FrameDrawStreamOutput& aOut, Gfx_FrameDrawStreamLogState& aLogs );

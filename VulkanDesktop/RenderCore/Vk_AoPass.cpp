@@ -11,6 +11,7 @@
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 
 #include <glm/glm.hpp>
 
@@ -160,7 +161,7 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
     }
 
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
                                                      VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
     Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
@@ -209,9 +210,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myAoState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_AoPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myAoState.myGfx );
     }
@@ -223,9 +221,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myAoState.myInitialized || !aCore.myGfxRhiDevice ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_AoPass: recreate images failed" );
@@ -265,11 +260,11 @@ VkImageLayout GetRawAoLayout( Vk_Renderer& aCore ) {
 namespace {
 
     Rhi_ImageLayout AoToRhiLayout( VkImageLayout aLayout ) {
-        return Vk_FrameCmd::ImageLayoutFromVk( aLayout );
+        return VkRhiConvert::FromVkLayout( aLayout );
     }
 
     VkImageLayout AoToVkLayout( Rhi_ImageLayout aLayout ) {
-        return Vk_FrameCmd::ImageLayoutToVk( aLayout );
+        return VkRhiConvert::ToVkLayout( aLayout );
     }
 
     Gfx_AoPass::GpuResources BuildAoGpuResources( Vk_Renderer& aCore, uint32_t aFrameIndex ) {

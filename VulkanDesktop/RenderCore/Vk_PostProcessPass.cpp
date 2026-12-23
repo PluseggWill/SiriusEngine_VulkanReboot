@@ -10,6 +10,7 @@
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 
 #include "../Rhi/Rhi_Device.h"
 
@@ -23,11 +24,11 @@
 namespace {
 
 Rhi_ImageLayout TextureLayout( Vk_Renderer& aCore, Rhi_Texture aTexture ) {
-    return Vk_FrameCmd::ImageLayoutFromVk( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aTexture ) );
+    return VkRhiConvert::FromVkLayout( RhiVulkan::TextureGetVkLayout( aCore.myGfxRhiDevice, aTexture ) );
 }
 
 void NoteTextureLayout( Vk_Renderer& aCore, Rhi_Texture aTexture, Rhi_ImageLayout aLayout ) {
-    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aTexture, Vk_FrameCmd::ImageLayoutToVk( aLayout ) );
+    RhiVulkan::TextureNoteVkLayout( aCore.myGfxRhiDevice, aTexture, VkRhiConvert::ToVkLayout( aLayout ) );
 }
 
 constexpr char kTonemapVertSpv[]    = "VulkanDesktop/Shader_Generated/TonemapVert.spv";
@@ -142,7 +143,7 @@ void CreateHybridRenderPass( Vk_Renderer& aCore ) {
     }
 
     Rhi_Format depthFormat = Rhi_Format::Undefined;
-    switch ( aCore.FindDepthFormat() ) {
+    switch ( aCore.Rhi().FindDepthFormat() ) {
     case VK_FORMAT_D32_SFLOAT:
         depthFormat = Rhi_Format::D32_Sfloat;
         break;
@@ -195,7 +196,7 @@ void CreateHybridFramebuffer( Vk_Renderer& aCore ) {
     Rhi_Device& rhi      = aCore.myGfxRhiDevice;
     Rhi_Texture colorTex = aCore.myPasses.myPostProcessState.myGfx.mySceneColor;
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.mySwapchainCtx.myDepthTexture.Image(), aCore.mySwapchainCtx.myDepthTexture.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.mySwapchainCtx.myDepthTexture.Image(), aCore.mySwapchainCtx.myDepthTexture.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     const std::array< Rhi_Texture, 2 > attachments = { colorTex, depthTex };
 
     Rhi::FramebufferDesc fbDesc{};
@@ -349,7 +350,6 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     if ( !post.myBloomEnabled ) {
         return;
     }
-
     const VkExtent2D bloomExtent = BloomExtent( aCore.mySwapchainCtx.mySwapChainExtent );
 
     Gfx_PostProcessPass::BloomGpu gpu{};
@@ -364,10 +364,6 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     gpu.myBloomPing         = gfx.myBloomPing;
     gpu.myBloomPong         = gfx.myBloomPong;
 
-    if ( !post.myTaaEnabled ) {
-        UpdateComputeDescriptors( aCore, aFrameIndex );
-    }
-
     Rhi_ImageLayout sourceLayout = TextureLayout( aCore, gpu.mySourceColor );
     Rhi_ImageLayout pingLayout   = TextureLayout( aCore, gfx.myBloomPing );
     Rhi_ImageLayout pongLayout   = TextureLayout( aCore, gfx.myBloomPong );
@@ -376,6 +372,7 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     input.myWidth        = bloomExtent.width;
     input.myHeight       = bloomExtent.height;
     input.myThreshold    = post.myBloomThreshold;
+    input.mySoftKnee     = post.myBloomSoftKnee;
     input.mySourceLayout = &sourceLayout;
     input.myPingLayout   = &pingLayout;
     input.myPongLayout   = &pongLayout;
@@ -400,11 +397,9 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
         gfx.myTaaHistoryReady = false;
     }
 
-    const uint32_t writeIndex = gfx.myTaaHistoryWriteIndex;
-    const uint32_t readIndex  = 1u - writeIndex;
-    UpdateComputeDescriptors( aCore, aFrameIndex );
-
-    const VkExtent2D extent = aCore.mySwapchainCtx.mySwapChainExtent;
+    const uint32_t   writeIndex = gfx.myTaaHistoryWriteIndex;
+    const uint32_t   readIndex  = 1u - writeIndex;
+    const VkExtent2D extent     = aCore.mySwapchainCtx.mySwapChainExtent;
 
     Gfx_PostProcessPass::TaaGpu gpu{};
     gpu.myPipeline          = gfx.myTaaPipeline;
@@ -431,29 +426,30 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
     Rhi_ImageLayout depthWriteLayout    = TextureLayout( aCore, gpu.myDepthHistoryWrite );
 
     Gfx_PostProcessPass::TaaInput input{};
-    input.myWidth                   = extent.width;
-    input.myHeight                  = extent.height;
-    input.myPush.historyBlend       = post.myTaaBlend;
-    input.myPush.historyValid       = ( aCore.myTemporalState.myHistoryValid && gfx.myTaaHistoryReady ) ? 1.0f : 0.0f;
-    input.myPush.varianceGamma      = post.myTaaVarianceGamma;
-    input.myPush.debugMode          = static_cast< float >( std::clamp( post.myTaaDebugMode, 0, 8 ) );
-    const glm::vec2 jitterDeltaPx   = aCore.myTemporalState.myJitterPixel - aCore.myTemporalState.myPrevJitterPixel;
-    const glm::vec2 jitterDeltaUvPx = -jitterDeltaPx;
-    input.myPush.jitterDeltaPxX     = jitterDeltaUvPx.x;
-    input.myPush.jitterDeltaPxY     = jitterDeltaUvPx.y;
-    input.myPush.debugScale         = 1.0f;
-    const uint32_t debugHoldFrames  = static_cast< uint32_t >( std::max( post.myTaaDebugHoldFrames, 1 ) );
-    input.myPush.debugUpdate        = ( post.myTaaDebugMode <= 0 || ( aCore.myFrameCtx.myFrameNumber % debugHoldFrames ) == 0u ) ? 1.0f : 0.0f;
-    input.myPush.prevViewProj       = aCore.myTemporalState.myPrevViewProj;
-    input.mySceneLayout             = &sceneLayout;
-    input.myCurrentDepthLayout      = &currentDepthLayout;
-    input.myWorldPositionLayout     = &worldPositionLayout;
-    input.myResolvedLayout          = &resolvedLayout;
-    input.myDebugLayout             = &debugLayout;
-    input.myHistoryReadLayout       = &histReadLayout;
-    input.myHistoryWriteLayout      = &histWriteLayout;
-    input.myDepthReadLayout         = &depthReadLayout;
-    input.myDepthWriteLayout        = &depthWriteLayout;
+    input.myWidth                  = extent.width;
+    input.myHeight                 = extent.height;
+    input.myPush.historyBlend      = post.myTaaBlend;
+    input.myPush.historyValid      = ( aCore.myTemporalState.myHistoryValid && gfx.myTaaHistoryReady ) ? 1.0f : 0.0f;
+    input.myPush.varianceGamma     = post.myTaaVarianceGamma;
+    input.myPush.sharpen           = post.myTaaSharpen;
+    const glm::vec2 jitterDeltaPx  = aCore.myTemporalState.myJitterPixel - aCore.myTemporalState.myPrevJitterPixel;
+    input.myPush.jitterDeltaPxX    = jitterDeltaPx.x;
+    input.myPush.jitterDeltaPxY    = jitterDeltaPx.y;
+    input.myPush.jitterPxX         = aCore.myTemporalState.myJitterPixel.x;
+    input.myPush.jitterPxY         = aCore.myTemporalState.myJitterPixel.y;
+    input.myPush.debugMode         = static_cast< float >( std::clamp( post.myTaaDebugMode, 0, 8 ) );
+    const uint32_t debugHoldFrames = static_cast< uint32_t >( std::max( post.myTaaDebugHoldFrames, 1 ) );
+    input.myPush.debugUpdate       = ( !gfx.myTaaHistoryReady || post.myTaaDebugMode <= 0 || ( aCore.myFrameCtx.myFrameNumber % debugHoldFrames ) == 0u ) ? 1.0f : 0.0f;
+    input.myPush.prevViewProj      = aCore.myTemporalState.myPrevViewProj;
+    input.mySceneLayout            = &sceneLayout;
+    input.myCurrentDepthLayout     = &currentDepthLayout;
+    input.myWorldPositionLayout    = &worldPositionLayout;
+    input.myResolvedLayout         = &resolvedLayout;
+    input.myDebugLayout            = &debugLayout;
+    input.myHistoryReadLayout      = &histReadLayout;
+    input.myHistoryWriteLayout     = &histWriteLayout;
+    input.myDepthReadLayout        = &depthReadLayout;
+    input.myDepthWriteLayout       = &depthWriteLayout;
 
     Gfx_PostProcessPass::RecordTaa( aCmd, gpu, input );
 
@@ -486,10 +482,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myPostProcessState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
-
     Vk_PostProcessState& state = aCore.myPasses.myPostProcessState;
     state.myDeletionQueue.flush();
     DestroyHybridResolveRhi( aCore );
@@ -531,6 +523,8 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
         return;
     }
 
+    // Update once before recording; TAA advances its history index during RecordTaaResolve.
+    UpdateComputeDescriptors( aCore, aFrameIndex );
     RecordTaaResolve( aCore, frameCmd.Get(), aFrameIndex );
     RecordBloom( aCore, frameCmd.Get(), aFrameIndex );
 

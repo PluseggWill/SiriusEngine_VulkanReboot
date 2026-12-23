@@ -5,7 +5,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(push_constant) uniform PushConstants {
     float threshold;
-    float pad0;
+    float softKnee;
     float pad1;
     float pad2;
 } pc;
@@ -22,8 +22,13 @@ void main()
     }
 
     const vec2 uv = (vec2(pix) + 0.5) / vec2(size);
-    const vec3 hdr = texture(sceneHdr, uv).rgb;
+    const vec3 hdr = max(texture(sceneHdr, uv).rgb, vec3(0.0));
     const float luma = max(hdr.r, max(hdr.g, hdr.b));
-    const vec3 bright = (luma > pc.threshold) ? hdr : vec3(0.0);
+    const float threshold = max(pc.threshold, 0.0);
+    const float knee = threshold * clamp(pc.softKnee, 0.0, 1.0);
+    float soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / max(4.0 * knee, 1e-5);
+    const float contribution = max(luma - threshold, soft) / max(luma, 1e-5);
+    const vec3 bright = hdr * contribution;
     imageStore(bloomOut, pix, vec4(bright, 1.0));
 }

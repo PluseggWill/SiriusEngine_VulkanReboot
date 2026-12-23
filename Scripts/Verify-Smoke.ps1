@@ -52,8 +52,14 @@ function Invoke-SmokePass {
     )
 
     Write-Host "=== Verify-Smoke: $Label ===" -ForegroundColor Cyan
-    & $exe @commonArgs @ExtraArgs
-    $exitCode = $LASTEXITCODE
+    # PS 5.1 wraps redirected native stderr (including INFO logs) in ErrorRecords.
+    # Judge the process exit and smoke log, while preserving actual failure checks.
+    $nativePreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $exe @commonArgs @ExtraArgs
+        $exitCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $nativePreference }
     & (Join-Path $PSScriptRoot "Assert-SmokeLog.ps1") -RepoRoot $RepoRoot -ExitCode $exitCode -Profile $Profile
     if ($exitCode -ne 0) {
         throw "VulkanDesktop smoke exit $exitCode ($Label)"

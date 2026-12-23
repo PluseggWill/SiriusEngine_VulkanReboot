@@ -34,6 +34,7 @@
 #include "Vk_FrameResult.h"
 
 #include "Vk_FrameDrawPrep.h"
+#include "Vk_GpuProfiler.h"
 #include "Vk_HybridFrameExecutor.h"
 #include "Vk_PassStates.h"
 #include "Vk_TemporalState.h"
@@ -199,35 +200,9 @@ public:
 
     void SetRequiredExtension( std::vector< const char* > someDeviceExtensions );
 
-    void CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool isExclusive ) const;
-
-    void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-
-                      Vk_AllocatedImage& anImage ) const;
-
-    void CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
-
-    void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
-
-    VkShaderModule CreateShaderModule( const std::vector< char >& someShaderCode ) const;
-
-    VkShaderModule CreateShaderModule( const std::string aShaderPath ) const;
-
-    VkImageView CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel = 1 ) const;
-
-    void TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const;
-
-    void CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const;
-
-    void GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const;
-
-    void CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const;
-
-    bool HasStencilComponent( VkFormat aFormat ) const;
+    // Loads SPIR-V from the engine asset path and creates its native module.
+    // Passes that already own SPIR-V bytes should use Rhi::DeviceCreateShaderModule.
+    VkShaderModule LoadShaderModule( const std::string& aShaderPath ) const;
 
     // Exposed for Vk_RenderDevice / Vk_SwapchainHost (replaces former friend access).
 
@@ -236,9 +211,20 @@ public:
     void CreateSurface();
     void RecreateSurface();
 
-    const Vk_ResourceContext& GetResourceContext() const {
+    // The single native owner for Vulkan allocation, upload, copies, and image views.
+    // Rendering orchestration stays on Vk_Renderer; resource mechanics do not.
+    const Vk_ResourceContext& Resources() const {
         return myRhi.myResourceContext;
     }
+
+    // Replace live resources now and destroy their old handles after every
+    // already-submitted graphics command has finished using them.
+    void RetireGpuResources( Vk_DeletionQueue&& someResources );
+
+    // Blocking boundary for bulk scene teardown/rebuild. Modern devices wait
+    // for the graphics completion value only; compatibility devices fall back
+    // to a device-wide wait.
+    void WaitForSubmittedGpuWork();
 
     Vk_RhiDevice& Rhi() {
         return myRhi;
@@ -266,10 +252,6 @@ public:
 
     VkExtent2D ChooseSwapExtent( const VkSurfaceCapabilitiesKHR& aCapabilities ) const;
 
-    VkFormat FindDepthFormat() const;
-
-    size_t PadUniformBufferSize( size_t anOriginalSize ) const;
-
     void RefreshMaterialPipelinesAfterSwapchainRecreate();
 
     void SetGraphicsDynamicState( VkCommandBuffer aCommandBuffer, const VkViewport& aViewport, const VkRect2D& aScissor ) const;
@@ -286,6 +268,9 @@ public:
     Vk_SwapchainContext mySwapchainCtx;
 
     Vk_FrameContext myFrameCtx;
+
+    // Device-lifetime timestamp queries; one independent pool per in-flight frame.
+    Vk_GpuProfiler myGpuProfiler;
 
     Vk_SceneGpuContext mySceneGpuCtx;
 
@@ -332,9 +317,10 @@ public:
     Pf_PlatformHost*         myPlatformHost = nullptr;  // Non-owning; bound by Application for window/surface callbacks.
 
 private:
-    void Clear();
+    uint64_t myPerfLastLoggedFrameNumber = 0;
+    uint32_t myPerfActiveViewCount       = 1;
 
-    void SyncResourceContext();
+    void Clear();
 
     void CreateFrameData();
 
@@ -356,8 +342,6 @@ private:
 
     size_t InstanceSlabStride() const;
 
-    void CopyBufferGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const;
-
     void CheckExtensionSupport() const;
 
     bool CheckValidationLayerSupport() const;
@@ -367,10 +351,4 @@ private:
     bool CheckExtensionSupport( VkPhysicalDevice aPhysicalDevice ) const;
 
     Vk_QueueFamilyIndices FindQueueFamilies( VkPhysicalDevice aPhysicalDevice ) const;
-
-    uint32_t FindMemoryType( uint32_t aTypeFiler, VkMemoryPropertyFlags someProperties ) const;
-
-    VkFormat FindSupportedFormat( const std::vector< VkFormat >& someCandidates, VkImageTiling aTiling, VkFormatFeatureFlagBits someFeatures ) const;
-
-    VkSampleCountFlagBits GetMaxUsableSampleCount() const;
 };

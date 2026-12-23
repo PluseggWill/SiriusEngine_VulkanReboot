@@ -38,22 +38,27 @@ struct BufferDesc {
 void                     DeviceDestroyBuffer( Rhi_Device& aDevice, Rhi_Buffer& aBuffer );
 
 struct TextureDesc {
-    uint32_t        myWidth     = 1;
-    uint32_t        myHeight    = 1;
-    uint32_t        myMipLevels = 1;
-    Rhi_Format      myFormat    = Rhi_Format::RGBA8_Unorm;
-    Rhi_ImageUsage  myUsage     = Rhi_ImageUsage::Sampled;
-    Rhi_MemoryUsage myMemory    = Rhi_MemoryUsage::GpuOnly;
+    uint32_t        myWidth       = 1;
+    uint32_t        myHeight      = 1;
+    uint32_t        myMipLevels   = 1;
+    uint32_t        myArrayLayers = 1;
+    Rhi_Format      myFormat      = Rhi_Format::RGBA8_Unorm;
+    Rhi_ImageUsage  myUsage       = Rhi_ImageUsage::Sampled;
+    Rhi_MemoryUsage myMemory      = Rhi_MemoryUsage::GpuOnly;
 };
 
 [[nodiscard]] Rhi_Texture DeviceCreateTexture( Rhi_Device& aDevice, const TextureDesc& aDesc );
 void                      DeviceDestroyTexture( Rhi_Device& aDevice, Rhi_Texture& aTexture );
 
-// One-shot layout transition. Pass Rhi_ImageLayout::Auto for oldLayout to use backend-tracked state;
-// pass Undefined only when intentionally discarding prior contents.
+// Immediate whole-texture transition for initialization/setup paths (all mips/layers).
+// Pass Auto for oldLayout to use backend-tracked state; pass Undefined only when
+// intentionally discarding prior contents.
 void DeviceTransitionTextureLayout( Rhi_Device& aDevice, Rhi_Texture aTexture, Rhi_ImageLayout aOldLayout, Rhi_ImageLayout aNewLayout );
 
-// Staging upload for small 2D textures; leaves image in ShaderReadOnly.
+// Initial staging upload for a tightly packed 2D texture; leaves it in ShaderReadOnly.
+// The dimensions and byte count must exactly match a single-mip, single-layer
+// texture created with TransferDst usage. This is intentionally not a general
+// texture streaming/update API.
 [[nodiscard]] bool DeviceUploadTexture2D( Rhi_Device& aDevice, Rhi_Texture aTexture, const void* aPixels, size_t aByteCount, uint32_t aWidth, uint32_t aHeight );
 
 [[nodiscard]] Rhi_ShaderModule DeviceCreateShaderModule( Rhi_Device& aDevice, const void* aSpirvCode, size_t aSpirvBytes );
@@ -214,6 +219,9 @@ struct GraphicsPipelineDesc {
 
 // Single-mip view of an existing texture (owns the view; does not own the image).
 [[nodiscard]] Rhi_Texture DeviceCreateTextureMipView( Rhi_Device& aDevice, Rhi_Texture aParent, uint32_t aBaseMip );
+
+// Single array layer (2D) view for layered attachments (e.g. CSM cascade framebuffer).
+[[nodiscard]] Rhi_Texture DeviceCreateTextureArrayLayerView( Rhi_Device& aDevice, Rhi_Texture aParent, uint32_t aArrayLayer );
 
 struct DescriptorImageWrite {
     Rhi_DescriptorSet  mySet{};

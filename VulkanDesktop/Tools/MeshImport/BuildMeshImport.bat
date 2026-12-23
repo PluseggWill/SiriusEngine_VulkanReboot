@@ -40,7 +40,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-cl /nologo /EHsc /std:c++17 /W3 /O2 /D_CRT_SECURE_NO_WARNINGS ^
+cl /utf-8 /nologo /EHsc /std:c++17 /W3 /O2 /D_CRT_SECURE_NO_WARNINGS ^
     /I"%JSON_INC%" /I"%GLM_INC%" /I"%TINYOBJ%" /I"%~dp0..\.." ^
     "%SRC_MAIN%" "%SRC_BLOB%" "%SRC_MESH%" "%SRC_OBJ%" "%SRC_LOG%" "%SRC_DDS%" ^
     /Fe:"%EXE%" /Fo:"%OUT_DIR%\\" ^

@@ -13,6 +13,7 @@
 #include "Vk_FrameLimits.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 #include "Vk_ShadowMapPass.h"
 
 #include <algorithm>
@@ -82,7 +83,7 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
     }
 
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
                                                        VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
     Rhi_Texture aoRawTex{};
@@ -101,7 +102,7 @@ void UpdateAllDescriptorSets( Vk_Renderer& aCore ) {
     desc.myShadowDepth           = shadowDepth;
     desc.myShadowCompareSampler  = shadowCmp;
     desc.myLightingGlobals       = lightingBuf;
-    desc.myLightingGlobalsStride = aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) );
+    desc.myLightingGlobalsStride = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) );
     desc.myLightingGlobalsRange  = sizeof( Gpu_LightingGlobals );
     Gfx_ShadowAoSoftPass::UpdateDescriptors( rhi, desc, state.myGfx );
 
@@ -136,9 +137,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myShadowAoSoftState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_ShadowAoSoftPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.myShadowAoSoftState.myGfx );
     }
@@ -150,9 +148,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.myShadowAoSoftState.myInitialized ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_ShadowAoSoftPass: recreate images failed" );
@@ -221,12 +216,12 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     gpu.myGBufferWorldPos = RhiVulkan::TextureAdopt( aCore.myGfxRhiDevice, aCore.myPasses.myGBufferState.myWorldPosition.Image(),
                                                      aCore.myPasses.myGBufferState.myWorldPosition.ImageView(), VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
 
-    Rhi_ImageLayout pingLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_ShadowAoSoftPassDetail::gSoftPingLayout );
-    Rhi_ImageLayout pongLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_ShadowAoSoftPassDetail::gSoftPongLayout );
+    Rhi_ImageLayout pingLayout = VkRhiConvert::FromVkLayout( Vk_ShadowAoSoftPassDetail::gSoftPingLayout );
+    Rhi_ImageLayout pongLayout = VkRhiConvert::FromVkLayout( Vk_ShadowAoSoftPassDetail::gSoftPongLayout );
     Rhi_ImageLayout aoRawLayout{};
     if ( useAoRaw ) {
         gpu.myAoRaw = aCore.myPasses.myAoState.myGfx.myAoRaw;
-        aoRawLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_AoPass::GetRawAoLayout( aCore ) );
+        aoRawLayout = VkRhiConvert::FromVkLayout( Vk_AoPass::GetRawAoLayout( aCore ) );
     }
 
     Gfx_ShadowAoSoftPass::RecordInput input{};
@@ -240,12 +235,17 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     input.myPongLayout  = &pongLayout;
     input.myAoRawLayout = useAoRaw ? &aoRawLayout : nullptr;
 
+    const glm::mat3 viewRot = glm::transpose( glm::mat3( aCore.myPrimaryCamera.myView ) );
+    input.myCameraEye       = aCore.myPrimaryCamera.myEye;
+    input.myCameraForward   = glm::normalize( viewRot * glm::vec3( 0.0f, 0.0f, -1.0f ) );
+    input.myInvViewProj     = glm::inverse( aCore.myPrimaryCamera.myProj * aCore.myPrimaryCamera.myView );
+
     Gfx_ShadowAoSoftPass::Record( frameCmd.Get(), gpu, input );
 
-    Vk_ShadowAoSoftPassDetail::gSoftPingLayout = Vk_FrameCmd::ImageLayoutToVk( pingLayout );
-    Vk_ShadowAoSoftPassDetail::gSoftPongLayout = Vk_FrameCmd::ImageLayoutToVk( pongLayout );
+    Vk_ShadowAoSoftPassDetail::gSoftPingLayout = VkRhiConvert::ToVkLayout( pingLayout );
+    Vk_ShadowAoSoftPassDetail::gSoftPongLayout = VkRhiConvert::ToVkLayout( pongLayout );
     if ( useAoRaw ) {
-        Vk_AoPass::NoteRawAoLayout( aCore, Vk_FrameCmd::ImageLayoutToVk( aoRawLayout ) );
+        Vk_AoPass::NoteRawAoLayout( aCore, VkRhiConvert::ToVkLayout( aoRawLayout ) );
     }
 
     Rhi::DeviceDestroyTexture( aCore.myGfxRhiDevice, gpu.myGBufferWorldPos );

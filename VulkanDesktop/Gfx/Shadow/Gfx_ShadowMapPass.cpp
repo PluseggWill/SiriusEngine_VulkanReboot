@@ -1,5 +1,6 @@
 #include "Gfx_ShadowMapPass.h"
 
+#include "../../RenderContract/Gpu_DrawTemplate.h"
 #include "../Gfx_Vertex.h"
 
 #include <algorithm>
@@ -7,10 +8,8 @@
 
 namespace {
 
-struct ShadowPushConstants {
-    alignas( 16 ) glm::mat4 myLightViewProj;
-};
-static_assert( sizeof( ShadowPushConstants ) == 64, "ShadowPushConstants must match ShadowMap.vert push block" );
+constexpr uint32_t kMaterialIndexOffset = sizeof( glm::mat4 );
+static_assert( kMaterialIndexOffset == 64, "ShadowMapObjectTable.vert materialIndex follows lightViewProj" );
 
 }  // namespace
 
@@ -20,23 +19,35 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     if ( aState.myResourcesReady ) {
         return true;
     }
-    if ( !Rhi::DeviceHasLogicalDevice( aDevice ) || aDesc.myDepthFormat == Rhi_Format::Undefined || !aDesc.myObjectSetLayout || aDesc.myVertSpirv == nullptr
-         || aDesc.myVertSpirvBytes == 0 || aDesc.myObjectTableVertSpirv == nullptr || aDesc.myObjectTableVertSpirvBytes == 0 || aDesc.myFragSpirv == nullptr
-         || aDesc.myFragSpirvBytes == 0 || aDesc.myShadowObjectBuffers == nullptr || aDesc.myFramesInFlight == 0u ) {
+    if ( !Rhi::DeviceHasLogicalDevice( aDevice ) || aDesc.myDepthFormat == Rhi_Format::Undefined || !aDesc.myObjectSetLayout || !aDesc.myMaterialSetLayout
+         || aDesc.myVertSpirv == nullptr || aDesc.myVertSpirvBytes == 0 || aDesc.myObjectTableVertSpirv == nullptr || aDesc.myObjectTableVertSpirvBytes == 0
+         || aDesc.myFragSpirv == nullptr || aDesc.myFragSpirvBytes == 0 || aDesc.myShadowObjectBuffers == nullptr || aDesc.myFramesInFlight == 0u ) {
         return false;
     }
 
+    const uint32_t cascadeCount = std::max( 1u, std::min( aDesc.myCascadeCount, kMaxCascades ) );
+    const uint32_t mapSize      = aDesc.myMapSize > 0u ? aDesc.myMapSize : kMapSizePreferred;
+
     Rhi::TextureDesc texDesc{};
-    texDesc.myWidth  = kAtlasSize;
-    texDesc.myHeight = kAtlasSize;
-    texDesc.myFormat = aDesc.myDepthFormat;
-    texDesc.myUsage  = Rhi_ImageUsage::DepthStencilAttachment | Rhi_ImageUsage::Sampled;
-    texDesc.myMemory = Rhi_MemoryUsage::GpuOnly;
-    aState.myDepth   = Rhi::DeviceCreateTexture( aDevice, texDesc );
+    texDesc.myWidth       = mapSize;
+    texDesc.myHeight      = mapSize;
+    texDesc.myArrayLayers = cascadeCount;
+    texDesc.myFormat      = aDesc.myDepthFormat;
+    texDesc.myUsage       = Rhi_ImageUsage::DepthStencilAttachment | Rhi_ImageUsage::Sampled;
+    texDesc.myMemory      = Rhi_MemoryUsage::GpuOnly;
+    aState.myDepth        = Rhi::DeviceCreateTexture( aDevice, texDesc );
     if ( !aState.myDepth ) {
+        if ( mapSize > kMapSizeFallback ) {
+            ResourcesInitDesc fallbackDesc = aDesc;
+            fallbackDesc.myMapSize         = kMapSizeFallback;
+            return CreateResources( aDevice, fallbackDesc, aState );
+        }
         DestroyResources( aDevice, aState );
         return false;
     }
+
+    aState.myMapSize      = mapSize;
+    aState.myCascadeCount = cascadeCount;
 
     Rhi::AttachmentDesc depthAttachment{};
     depthAttachment.myFormat        = aDesc.myDepthFormat;
@@ -58,30 +69,39 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return false;
     }
 
-    const Rhi_Texture    fbAttachments[] = { aState.myDepth };
-    Rhi::FramebufferDesc fbDesc{};
-    fbDesc.myRenderPass      = aState.myRenderPass;
-    fbDesc.myAttachments     = fbAttachments;
-    fbDesc.myAttachmentCount = 1;
-    fbDesc.myWidth           = kAtlasSize;
-    fbDesc.myHeight          = kAtlasSize;
-    aState.myFramebuffer     = Rhi::DeviceCreateFramebuffer( aDevice, fbDesc );
-    if ( !aState.myFramebuffer ) {
-        DestroyResources( aDevice, aState );
-        return false;
+    for ( uint32_t layer = 0; layer < cascadeCount; ++layer ) {
+        aState.myCascadeLayerViews[ layer ] = Rhi::DeviceCreateTextureArrayLayerView( aDevice, aState.myDepth, layer );
+        if ( !aState.myCascadeLayerViews[ layer ] ) {
+            DestroyResources( aDevice, aState );
+            return false;
+        }
+
+        const Rhi_Texture    fbAttachments[] = { aState.myCascadeLayerViews[ layer ] };
+        Rhi::FramebufferDesc fbDesc{};
+        fbDesc.myRenderPass            = aState.myRenderPass;
+        fbDesc.myAttachments           = fbAttachments;
+        fbDesc.myAttachmentCount       = 1;
+        fbDesc.myWidth                 = mapSize;
+        fbDesc.myHeight                = mapSize;
+        aState.myFramebuffers[ layer ] = Rhi::DeviceCreateFramebuffer( aDevice, fbDesc );
+        if ( !aState.myFramebuffers[ layer ] ) {
+            DestroyResources( aDevice, aState );
+            return false;
+        }
     }
 
     Rhi::PushConstantRangeDesc push{};
     push.myStages      = Rhi_ShaderStage::Vertex;
     push.myOffsetBytes = 0;
-    push.mySizeBytes   = static_cast< uint32_t >( sizeof( ShadowPushConstants ) );
+    push.mySizeBytes   = sizeof( glm::mat4 );
 
     Rhi::PipelineLayoutDesc layoutDesc{};
-    layoutDesc.mySetLayouts     = &aDesc.myObjectSetLayout;
-    layoutDesc.mySetLayoutCount = 1;
-    layoutDesc.myPushRanges     = &push;
-    layoutDesc.myPushRangeCount = 1;
-    aState.myLayout             = Rhi::DeviceCreatePipelineLayout( aDevice, layoutDesc );
+    Rhi_DescriptorSetLayout setLayouts[] = { aDesc.myObjectSetLayout, aDesc.myMaterialSetLayout };
+    layoutDesc.mySetLayouts              = setLayouts;
+    layoutDesc.mySetLayoutCount          = 2;
+    layoutDesc.myPushRanges              = &push;
+    layoutDesc.myPushRangeCount          = 1;
+    aState.myLayout                      = Rhi::DeviceCreatePipelineLayout( aDevice, layoutDesc );
     if ( !aState.myLayout ) {
         DestroyResources( aDevice, aState );
         return false;
@@ -99,12 +119,10 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
         return false;
     }
 
-    Rhi::PipelineLayoutDesc objectTablePipelineLayoutDesc{};
-    objectTablePipelineLayoutDesc.mySetLayouts     = &aState.myObjectTableSetLayout;
-    objectTablePipelineLayoutDesc.mySetLayoutCount = 1;
-    objectTablePipelineLayoutDesc.myPushRanges     = &push;
-    objectTablePipelineLayoutDesc.myPushRangeCount = 1;
-    aState.myObjectTableLayout                     = Rhi::DeviceCreatePipelineLayout( aDevice, objectTablePipelineLayoutDesc );
+    // The table stores transforms only. Supply the material per draw or homogeneous indirect run.
+    setLayouts[ 0 ]            = aState.myObjectTableSetLayout;
+    push.mySizeBytes           = kMaterialIndexOffset + sizeof( uint32_t );
+    aState.myObjectTableLayout = Rhi::DeviceCreatePipelineLayout( aDevice, layoutDesc );
     if ( !aState.myObjectTableLayout ) {
         DestroyResources( aDevice, aState );
         return false;
@@ -126,7 +144,7 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     aState.myObjectTableSets.assign( aDesc.myFramesInFlight, Rhi_DescriptorSet{} );
     for ( uint32_t frame = 0; frame < aDesc.myFramesInFlight; ++frame ) {
         aState.myObjectTableSets[ frame ] = Rhi::DeviceAllocateDescriptorSet( aDevice, aState.myObjectTablePool, aState.myObjectTableSetLayout );
-        if ( !aState.myObjectTableSets[ frame ] ) {
+        if ( !aState.myObjectTableSets[ frame ] || !aDesc.myShadowObjectBuffers[ frame ] ) {
             DestroyResources( aDevice, aState );
             return false;
         }
@@ -183,7 +201,7 @@ bool CreateResources( Rhi_Device& aDevice, const ResourcesInitDesc& aDesc, PassS
     pipeDesc.myRenderPass             = aState.myRenderPass;
     pipeDesc.myColorAttachmentCount   = 0;
     pipeDesc.mySampleCount            = 1;
-    pipeDesc.myCullMode               = Rhi_CullMode::Back;
+    pipeDesc.myCullMode               = Rhi_CullMode::None;
     pipeDesc.myDepthTestEnable        = true;
     pipeDesc.myDepthWriteEnable       = true;
     pipeDesc.myDepthCompareOp         = Rhi_CompareOp::Greater;
@@ -241,8 +259,13 @@ void DestroyResources( Rhi_Device& aDevice, PassState& aState ) {
     if ( aState.myDepthReadSampler ) {
         Rhi::DeviceDestroySampler( aDevice, aState.myDepthReadSampler );
     }
-    if ( aState.myFramebuffer ) {
-        Rhi::DeviceDestroyFramebuffer( aDevice, aState.myFramebuffer );
+    for ( uint32_t i = 0; i < kMaxCascades; ++i ) {
+        if ( aState.myFramebuffers[ i ] ) {
+            Rhi::DeviceDestroyFramebuffer( aDevice, aState.myFramebuffers[ i ] );
+        }
+        if ( aState.myCascadeLayerViews[ i ] ) {
+            Rhi::DeviceDestroyTexture( aDevice, aState.myCascadeLayerViews[ i ] );
+        }
     }
     if ( aState.myRenderPass ) {
         Rhi::DeviceDestroyRenderPass( aDevice, aState.myRenderPass );
@@ -253,9 +276,9 @@ void DestroyResources( Rhi_Device& aDevice, PassState& aState ) {
     aState.myResourcesReady = false;
 }
 
-void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput& aInput ) {
+RecordStats Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput& aInput ) {
     if ( !Rhi::CommandListIsRecordingReady( aCmd ) ) {
-        return;
+        return {};
     }
 
     const Rhi::ClearValue clear = Rhi::MakeClearDepthStencil( 0.0f, 0 );
@@ -263,72 +286,87 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
     Rhi::RenderPassBeginInfo begin{};
     begin.myRenderPass  = aGpu.myRenderPass;
     begin.myFramebuffer = aGpu.myFramebuffer;
-    begin.myWidth       = kAtlasSize;
-    begin.myHeight      = kAtlasSize;
     begin.myClears      = &clear;
     begin.myClearCount  = 1;
 
+    const uint32_t mapSize = aInput.myMapSize > 0u ? aInput.myMapSize : kMapSizePreferred;
+    begin.myWidth          = mapSize;
+    begin.myHeight         = mapSize;
+
     if ( aInput.myDebugLabels ) {
-        Rhi::CommandListBeginDebugLabel( aCmd, "Pass=ShadowMap" );
+        if ( aInput.myCascadeDebugName != nullptr ) {
+            Rhi::CommandListBeginDebugLabel( aCmd, aInput.myCascadeDebugName );
+        }
+        else {
+            Rhi::CommandListBeginDebugLabel( aCmd, "Pass=ShadowMap" );
+        }
     }
 
     Rhi::CommandListBeginRenderPass( aCmd, begin );
     Rhi::CommandListBindPipeline( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myPipeline );
-    if ( aGpu.myRecordMode == RecordMode::DirectObjectTable || aGpu.myRecordMode == RecordMode::IndirectCpu ) {
+    const bool usesTable = aGpu.myRecordMode != RecordMode::DirectDynamicUbo;
+    if ( usesTable ) {
         Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet );
     }
-    const uint32_t cascadeCount = std::max( 1u, std::min( aInput.myCascadeCount, kCascadeCount ) );
-    for ( uint32_t cascadeIndex = 0; cascadeIndex < cascadeCount; ++cascadeIndex ) {
-        const uint32_t tileX = cascadeIndex % kAtlasGrid;
-        const uint32_t tileY = cascadeIndex / kAtlasGrid;
-        Rhi::CommandListSetViewport( aCmd, Rhi::Viewport{ static_cast< float >( tileX * kMapSize ), static_cast< float >( tileY * kMapSize ), static_cast< float >( kMapSize ),
-                                                          static_cast< float >( kMapSize ), 0.f, 1.f } );
-        Rhi::CommandListSetScissor( aCmd, Rhi::Scissor{ static_cast< int32_t >( tileX * kMapSize ), static_cast< int32_t >( tileY * kMapSize ), kMapSize, kMapSize } );
-        const float depthBiasConstant = aInput.myDepthBiasConstants != nullptr ? aInput.myDepthBiasConstants[ cascadeIndex ] : 0.0f;
-        const float depthBiasSlope    = aInput.myDepthBiasSlopes != nullptr ? aInput.myDepthBiasSlopes[ cascadeIndex ] : 0.0f;
-        Rhi::CommandListSetDepthBias( aCmd, depthBiasConstant, 0.0f, depthBiasSlope );
-        const glm::mat4 lightViewProj = aInput.myLightViewProj != nullptr ? aInput.myLightViewProj[ cascadeIndex ] : glm::mat4( 1.0f );
-        Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( lightViewProj ), &lightViewProj );
+    Rhi::CommandListSetViewport( aCmd, Rhi::Viewport{ 0.f, 0.f, static_cast< float >( mapSize ), static_cast< float >( mapSize ), 0.f, 1.f } );
+    Rhi::CommandListSetScissor( aCmd, Rhi::Scissor{ 0, 0, mapSize, mapSize } );
+    Rhi::CommandListSetDepthBias( aCmd, aInput.myDepthBiasConstant, 0.0f, aInput.myDepthBiasSlope );
+    Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, 0, sizeof( aInput.myLightViewProj ), &aInput.myLightViewProj );
 
+    RecordStats       stats{};
+    Rhi_Buffer        boundVertexBuffer{};
+    Rhi_Buffer        boundIndexBuffer{};
+    Rhi_DescriptorSet lastMaterial{};
+    uint32_t          boundDynamicOffset = UINT32_MAX;
+    uint32_t          lastMaterialIndex  = UINT32_MAX;
+    for ( uint32_t i = 0; i < aInput.myDrawCount; ) {
+        const DrawItem& draw = aInput.myDraws[ i ];
+        if ( ( draw.myCascadeMask & aInput.myCascadeBit ) == 0u ) {
+            ++i;
+            continue;
+        }
+        if ( boundVertexBuffer.myId != draw.myVertexBuffer.myId ) {
+            Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
+            boundVertexBuffer = draw.myVertexBuffer;
+        }
+        if ( boundIndexBuffer.myId != draw.myIndexBuffer.myId ) {
+            Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
+            boundIndexBuffer = draw.myIndexBuffer;
+        }
+        if ( !usesTable && boundDynamicOffset != draw.myDynamicOffset ) {
+            Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
+            boundDynamicOffset = draw.myDynamicOffset;
+        }
+        if ( lastMaterial.myId != draw.myMaterialSet.myId ) {
+            Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 1, draw.myMaterialSet );
+            lastMaterial = draw.myMaterialSet;
+        }
+        if ( usesTable && lastMaterialIndex != draw.myMaterialIndex ) {
+            Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Vertex, kMaterialIndexOffset, sizeof( draw.myMaterialIndex ), &draw.myMaterialIndex );
+            lastMaterialIndex = draw.myMaterialIndex;
+        }
+
+        uint32_t count = 1;
         if ( aGpu.myRecordMode == RecordMode::IndirectCpu ) {
-            for ( uint32_t groupIndex = 0; groupIndex < aInput.myIndirectGroupCount; ++groupIndex ) {
-                const IndirectGroup& group = aInput.myIndirectGroups[ groupIndex ];
-                if ( group.myDrawCount == 0u ) {
-                    continue;
+            // Keep command and object slots stable across layers. A culled slot breaks a run.
+            while ( count < aInput.myMaxIndirectCount && i + count < aInput.myDrawCount ) {
+                const DrawItem& next = aInput.myDraws[ i + count ];
+                if ( next.myVertexBuffer.myId != draw.myVertexBuffer.myId || next.myIndexBuffer.myId != draw.myIndexBuffer.myId || next.myMaterialIndex != draw.myMaterialIndex
+                     || ( next.myCascadeMask & aInput.myCascadeBit ) == 0u ) {
+                    break;
                 }
-                Rhi::CommandListBindVertexBuffer( aCmd, 0, group.myVertexBuffer, 0 );
-                Rhi::CommandListBindIndexBuffer( aCmd, group.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
-                if ( aInput.myDrawCallsOut != nullptr ) {
-                    ( *aInput.myDrawCallsOut )++;
-                }
-                Rhi::CommandListDrawIndexedIndirect( aCmd, aInput.myIndirectBuffer, group.myIndirectOffsetBytes, group.myDrawCount, 20u );
+                ++count;
             }
+            constexpr uint32_t stride = sizeof( Gpu_DrawIndirectCommand );
+            Rhi::CommandListDrawIndexedIndirect( aCmd, aInput.myIndirectBuffer, static_cast< uint64_t >( i ) * stride, count, stride );
         }
         else {
-            Rhi_Buffer boundVertexBuffer{};
-            Rhi_Buffer boundIndexBuffer{};
-            uint32_t   boundDynamicOffset = UINT32_MAX;
-            for ( uint32_t i = 0; i < aInput.myDrawCount; ++i ) {
-                const DrawItem& draw = aInput.myDraws[ i ];
-                if ( boundVertexBuffer.myId != draw.myVertexBuffer.myId ) {
-                    Rhi::CommandListBindVertexBuffer( aCmd, 0, draw.myVertexBuffer, 0 );
-                    boundVertexBuffer = draw.myVertexBuffer;
-                }
-                if ( boundIndexBuffer.myId != draw.myIndexBuffer.myId ) {
-                    Rhi::CommandListBindIndexBuffer( aCmd, draw.myIndexBuffer, 0, Rhi_IndexType::Uint32 );
-                    boundIndexBuffer = draw.myIndexBuffer;
-                }
-                if ( aGpu.myRecordMode == RecordMode::DirectDynamicUbo && boundDynamicOffset != draw.myDynamicOffset ) {
-                    Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Graphics, aGpu.myLayout, 0, aGpu.myObjectSet, &draw.myDynamicOffset, 1 );
-                    boundDynamicOffset = draw.myDynamicOffset;
-                }
-                if ( aInput.myDrawCallsOut != nullptr ) {
-                    ( *aInput.myDrawCallsOut )++;
-                }
-                const uint32_t firstInstance = aGpu.myRecordMode == RecordMode::DirectObjectTable ? draw.myObjectIndex : 0u;
-                Rhi::CommandListDrawIndexed( aCmd, draw.myIndexCount, 1, 0, 0, firstInstance );
-            }
+            Rhi::CommandListDrawIndexed( aCmd, draw.myIndexCount, 1, 0, 0, usesTable ? i : 0u );
         }
+        ++stats.myDrawCalls;
+        stats.myCommandCount += count;
+        stats.myIndexCount += static_cast< uint64_t >( draw.myIndexCount ) * count;
+        i += count;
     }
 
     Rhi::CommandListEndRenderPass( aCmd );
@@ -336,6 +374,7 @@ void Record( Rhi_CommandList& aCmd, const GpuResources& aGpu, const RecordInput&
     if ( aInput.myDebugLabels ) {
         Rhi::CommandListEndDebugLabel( aCmd );
     }
+    return stats;
 }
 
 }  // namespace Gfx_ShadowMapPass

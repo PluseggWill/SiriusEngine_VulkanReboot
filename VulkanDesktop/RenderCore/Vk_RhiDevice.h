@@ -10,7 +10,9 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
-// Low-level Vulkan device + resource factory (no passes, swapchain, or scene state).
+// Owns Vulkan instance/device state. Resource allocation and upload live in
+// Vk_ResourceContext; keeping that work in one place avoids chains of forwarding
+// helpers that hide the real owner from callers.
 class Vk_RhiDevice {
 public:
     Vk_DeviceContext   myDeviceCtx;
@@ -25,25 +27,8 @@ public:
     void SyncResourceContext();
     void InitAllocator();
 
-    void CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool aIsExclusive ) const;
-    void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                      Vk_AllocatedImage& anImage ) const;
-    void CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
-    void CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                      VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const;
-
     VkShaderModule CreateShaderModule( const std::vector< char >& someShaderCode ) const;
 
-    VkImageView CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel = 1 ) const;
-
-    void TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const;
-    void CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const;
-    void GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const;
-    void CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const;
-    void CopyBufferOnGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const;
-
-    bool                  HasStencilComponent( VkFormat aFormat ) const;
     VkFormat              FindDepthFormat() const;
     VkFormat              FindSupportedFormat( const std::vector< VkFormat >& someCandidates, VkImageTiling aTiling, VkFormatFeatureFlagBits someFeatures ) const;
     VkSampleCountFlagBits GetMaxUsableSampleCount() const;

@@ -6,13 +6,19 @@
 #include "../Gfx/Scene/Gfx_MeshCpu.h"
 #include "Vk_AllocatedResource.h"
 
+#include <cstdint>
 #include <glm/glm.hpp>
 
 struct Vk_ResourceContext;
 
+// Streaming state is separate from handle validity. Failed resources still own
+// a small fallback GPU object, so descriptor and draw code remain simple.
+enum class Vk_ResourceResidency : uint8_t { Loading, Resident, Failed };
+
 struct Vk_TextureResource {
-    Vk_AllocatedImage myAllocImage{};
-    VkImageView       myImageView = VK_NULL_HANDLE;
+    Vk_AllocatedImage    myAllocImage{};
+    VkImageView          myImageView = VK_NULL_HANDLE;
+    Vk_ResourceResidency myResidency = Vk_ResourceResidency::Loading;
 
     VkImage& Image() {
         return myAllocImage.myImage;
@@ -36,14 +42,15 @@ struct Vk_TextureResource {
 };
 
 struct Vk_MaterialResource {
-    VkPipeline       myPipeline       = VK_NULL_HANDLE;
-    VkPipelineLayout myPipelineLayout = VK_NULL_HANDLE;
-    glm::vec4        myBaseColorFactor{ 1.0f };
-    float            myRoughness     = 0.5f;
-    float            myMetallic      = 0.0f;
-    float            myAlpha         = 1.0f;
-    uint32_t         myAlphaMode     = Gfx_MaterialAlphaMode_Opaque;
-    bool             myIsTransparent = false;
+    VkPipeline           myPipeline       = VK_NULL_HANDLE;
+    VkPipelineLayout     myPipelineLayout = VK_NULL_HANDLE;
+    glm::vec4            myBaseColorFactor{ 1.0f };
+    float                myRoughness     = 0.5f;
+    float                myMetallic      = 0.0f;
+    float                myAlpha         = 1.0f;
+    uint32_t             myAlphaMode     = Gfx_MaterialAlphaMode_Opaque;
+    bool                 myIsTransparent = false;
+    Gpu_MaterialChannels myChannels{};
 };
 
 inline Gpu_MaterialParams Vk_MaterialResourceToGpuParams( const Vk_MaterialResource& aMaterial ) {
@@ -53,14 +60,16 @@ inline Gpu_MaterialParams Vk_MaterialResourceToGpuParams( const Vk_MaterialResou
     params.myMetallic        = aMaterial.myMetallic;
     params.myAlpha           = aMaterial.myAlpha;
     params.myAlphaMode       = aMaterial.myAlphaMode;
+    params.myChannels        = aMaterial.myChannels;
     return params;
 }
 
 struct Vk_MeshResource {
-    Gfx_MeshCpu        myCpu{};
-    uint32_t           myIndexCount = 0;
-    Vk_AllocatedBuffer myVertexBuffer{};
-    Vk_AllocatedBuffer myIndexBuffer{};
+    Gfx_MeshCpu          myCpu{};
+    uint32_t             myIndexCount = 0;
+    Vk_AllocatedBuffer   myVertexBuffer{};
+    Vk_AllocatedBuffer   myIndexBuffer{};
+    Vk_ResourceResidency myResidency = Vk_ResourceResidency::Loading;
 
     const Gfx_Bounds& myLocalBounds() const {
         return myCpu.myLocalBounds;

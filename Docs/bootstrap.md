@@ -156,6 +156,12 @@ Not required to compile (vendored SDK), but helps validation-layer troubleshooti
 | `[STARTUP] Missing required file` | Run from clone with `Data/` and `Shader_Generated/*.spv`; rebuild solution for SPIR-V |
 | Black window / immediate exit | `Logs/engine_runtime_log.txt` for `[ERROR]`; GPU/driver Vulkan support |
 | Wrong assets loaded | `[CONFIG] assetRoot=` in log; set `--asset-root` to repo root |
+| Shader output locked / read-only | Builds compile into a private `Logs/ShaderBuild/` directory, serialize publication and retry file access for up to 10 seconds. Persistent failures name the output; release the file lock or correct its permissions, then rebuild. Old outputs are preserved when replacement fails. |
 | Validation noise | `--no-validation` or Release build; see `validation-layers.md` |
 
 Roadmap: [`Active-Plan.md`](Active-Plan.md) · [`Archived-Plan.md`](Archived-Plan.md). Architecture: [`EngineArchitecture.md`](EngineArchitecture.md).
+
+Shader file-access regression: `powershell -File Scripts/Verify-ShaderBuildIO.ps1` (also part of CI).
+This covers PowerShell 5.1 replacement semantics, transient and persistent file locks, read-only
+outputs and build-lock exclusion. MSBuild tracks every generated SPIR-V output, including Bloom,
+so deleting one triggers regeneration. A failed GLSL compilation publishes no staged SPIR-V files.

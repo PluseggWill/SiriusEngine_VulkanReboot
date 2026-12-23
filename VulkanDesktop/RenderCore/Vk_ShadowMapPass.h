@@ -5,8 +5,6 @@
 
 #include "Vk_Types.h"
 
-#include <glm/glm.hpp>
-
 class Vk_Renderer;
 struct Gfx_PassDrawPacket;
 
@@ -14,10 +12,8 @@ struct Vk_ShadowMapState {
     Gfx_ShadowMapPass::PassState myGfx{};
     bool                         myInitialized = false;
 
-    glm::mat4                                 myLightViewProj{ 1.0f };
-    float                                     myDepthBiasConstant = 0.0f;
-    float                                     myDepthBiasSlope    = 0.0f;
-    Gfx_LightingMath::Gfx_CascadedShadowSetup myCascadeSetup{};
+    Gfx_LightingMath::Gfx_CsmSetup myCsmSetup{};
+    uint32_t                       myMapSizeActual = Gfx_ShadowMapPass::kMapSizePreferred;
 };
 
 namespace Vk_ShadowMapPass {

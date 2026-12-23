@@ -1,30 +1,54 @@
 #version 450
 
 // Pack raw SSAO (R) + screen-space sun shadow (G) for joint separable blur.
-#include "PbrShadow.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(push_constant) uniform PushConstants {
-    vec4 params; // x = raw AO valid (SSAO pass ran), y = unused, z = unused, w = unused
+    vec4 params;           // x = raw AO valid (SSAO pass ran)
+    vec4 cameraEye;        // xyz = world eye
+    vec4 cameraForward;    // xyz = world forward (-view Z)
+    mat4 invViewProj;      // inverse of the current jittered G-buffer camera
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D gbufferDepth;
 layout(set = 0, binding = 1) uniform sampler2D gbufferWorldPosition;
 layout(set = 0, binding = 2) uniform sampler2D rawAo;
-layout(set = 0, binding = 3) uniform sampler2DShadow shadowMap;
+layout(set = 0, binding = 3) uniform sampler2DArrayShadow shadowMap;
 layout(set = 0, binding = 4) uniform LightingGlobals {
     mat4 lightViewProj[4];
+    vec4 shadowParams;
+    vec4 iblParams;
     vec4 cascadeSplits;
     vec4 cascadeTexelSize;
-    vec4 cascadeAtlasScaleOffset[4];
-    vec4 shadowParams;
     vec4 shadowExtra;
-    vec4 shadowViewWorldPos;
-    vec4 shadowViewForward;
-    vec4 iblParams;
+    vec4 shadowViewDepth;
 } lightingGlobals;
 layout(set = 0, binding = 5, rg8) uniform writeonly image2D softOut;
+
+#include "PbrShadow.glsl"
+
+vec3 ReconstructPosition(ivec2 pixel, ivec2 size)
+{
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    const vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    const float depth = texelFetch(gbufferDepth, pixel, 0).r;
+    const vec4 world = pc.invViewProj * vec4(uv * 2.0 - 1.0, depth, 1.0);
+    return world.xyz / world.w;
+}
+
+vec3 ReceiverNormal(ivec2 pixel, ivec2 size, vec3 position)
+{
+    // Compute shaders have no screen derivatives. Pick the closest neighbor
+    // on each axis to avoid reconstructing a plane across silhouette edges.
+    const vec3 left = position - ReconstructPosition(pixel - ivec2(1, 0), size);
+    const vec3 right = ReconstructPosition(pixel + ivec2(1, 0), size) - position;
+    const vec3 up = position - ReconstructPosition(pixel - ivec2(0, 1), size);
+    const vec3 down = ReconstructPosition(pixel + ivec2(0, 1), size) - position;
+    const vec3 dx = dot(left, left) < dot(right, right) ? left : right;
+    const vec3 dy = dot(up, up) < dot(down, down) ? up : down;
+    return cross(dx, dy);
+}
 
 void main() {
     const ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
@@ -34,7 +58,10 @@ void main() {
     }
 
     const vec2 uv = (vec2(pix) + 0.5) / vec2(size);
-    const float depth = texture(gbufferDepth, uv).r;
+    // The soft target may be downscaled. Reconstruct on the full-resolution depth grid.
+    const ivec2 depthSize = textureSize(gbufferDepth, 0);
+    const ivec2 depthPix = min(ivec2(uv * vec2(depthSize)), depthSize - 1);
+    const float depth = texelFetch(gbufferDepth, depthPix, 0).r;
 
     float ao = 1.0;
     if (depth < 0.999 && pc.params.x > 0.5) {
@@ -42,11 +69,10 @@ void main() {
     }
 
     float shadow = 1.0;
-    if (depth < 0.999) {
-        const vec3 worldPos = texture(gbufferWorldPosition, uv).rgb;
-        shadow = Pbr_ShadowVisibilityCsm(shadowMap, lightingGlobals.lightViewProj, lightingGlobals.cascadeSplits, lightingGlobals.cascadeTexelSize,
-                                         lightingGlobals.cascadeAtlasScaleOffset, worldPos, vec3(0.0), lightingGlobals.shadowViewWorldPos.xyz, lightingGlobals.shadowViewForward.xyz,
-                                         lightingGlobals.shadowParams, lightingGlobals.shadowExtra);
+    if (depth < 0.999 && lightingGlobals.shadowParams.z > 0.5) {
+        const vec3 worldPos = ReconstructPosition(depthPix, depthSize);
+        const vec3 normal = ReceiverNormal(depthPix, depthSize, worldPos);
+        shadow = Pbr_ShadowVisibilityArray(worldPos, normal, Pbr_ShadowViewDepth(worldPos));
     }
 
     imageStore(softOut, pix, vec4(ao, shadow, 0.0, 0.0));

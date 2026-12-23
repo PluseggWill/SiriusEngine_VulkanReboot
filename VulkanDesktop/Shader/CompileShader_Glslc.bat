@@ -1,10 +1,16 @@
 @echo off
 setlocal
 
+if /I "%~1"=="--staged" goto :compile
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0CompileShader_Staged.ps1"
+exit /b %ERRORLEVEL%
+
+:compile
+if "%~2"=="" exit /b 1
 cd /d "%~dp0"
 call "%~dp0ShaderBuild_Common.bat" init "%~dp0"
 set "GLSLC=%SHADER_DIR%..\..\lib\VulkanSDK\1.2.182.0\Bin32\glslc.exe"
-set "GEN_DIR=%SHADER_DIR%..\Shader_Generated\"
+set "GEN_DIR=%~2\"
 if not exist "%GEN_DIR%" mkdir "%GEN_DIR%"
 set "VS_OUT=%GEN_DIR%TriangleVert.spv"
 set "PS_OUT=%GEN_DIR%TrianglePix.spv"
@@ -135,6 +141,12 @@ if errorlevel 1 (
 )
 call "%~dp0ShaderBuild_Common.bat" log INFO SHADER_GLSLC "Fragment OK: Shader_Generated\ShadowMapFrag.spv"
 
+"%GLSLC%" -I%SHADER_DIR% "%SHADER_DIR%ShadowMap.frag" -DSHADOW_BINDLESS=1 -o "%GEN_DIR%ShadowMapFrag_Bindless.spv"
+if errorlevel 1 (
+    call "%~dp0ShaderBuild_Common.bat" log ERROR SHADER_GLSLC "Fragment failed: ShadowMap.frag (bindless)"
+    exit /b 1
+)
+
 "%GLSLC%" "%SHADER_DIR%DepthPyramid.comp" -o "%GEN_DIR%DepthPyramid.spv"
 if errorlevel 1 (
     call "%~dp0ShaderBuild_Common.bat" log ERROR SHADER_GLSLC "Compute failed: DepthPyramid.comp"
@@ -191,7 +203,9 @@ if errorlevel 1 (
 )
 call "%~dp0ShaderBuild_Common.bat" log INFO SHADER_GLSLC "Compute OK: Shader_Generated\AoTemporal.spv"
 
-"%GLSLC%" "%SHADER_DIR%DdgiProbeUpdate.comp" -o "%GEN_DIR%DdgiProbeUpdate.spv"
+"%GLSLC%" "%SHADER_DIR%DdgiMaterialBake.comp" -o "%GEN_DIR%DdgiMaterialBake.spv"
+if errorlevel 1 exit /b 1
+"%GLSLC%" -I"%SHADER_DIR%." "%SHADER_DIR%DdgiProbeUpdate.comp" -o "%GEN_DIR%DdgiProbeUpdate.spv"
 if errorlevel 1 (
     call "%~dp0ShaderBuild_Common.bat" log ERROR SHADER_GLSLC "Compute failed: DdgiProbeUpdate.comp"
     exit /b 1
@@ -249,9 +263,5 @@ call "%~dp0ShaderBuild_Common.bat" log INFO SHADER_GLSLC "Compute OK: Shader_Gen
 
 call "%~dp0ShaderBuild_Common.bat" log INFO SHADER_GLSLC "glslc compile finished."
 
-REM Phase 2a (lit_batch) + 2d (lit_bindless): SPIRV-Reflect + descriptor contracts — stderr/log only; see shader-build.mdc.
-call "%~dp0ReflectShaders_Lit.bat"
-if errorlevel 1 exit /b 1
-call "%~dp0ReflectShaders_LitBindless.bat"
-if errorlevel 1 exit /b 1
+REM The staged build wrapper publishes complete outputs before running reflection under its lock.
 exit /b 0

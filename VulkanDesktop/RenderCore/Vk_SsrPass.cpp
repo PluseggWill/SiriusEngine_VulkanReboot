@@ -11,6 +11,7 @@
 #include "Vk_PostProcessPass.h"
 #include "Vk_Renderer.h"
 #include "Vk_RhiBackend.h"
+#include "Vk_RhiConversions.h"
 
 #include <glm/glm.hpp>
 
@@ -74,7 +75,7 @@ void UpdateDescriptorSetImpl( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     }
 
     Rhi_Texture depthTex =
-        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.FindDepthFormat(), 1 );
+        RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myDepth.Image(), aCore.myPasses.myGBufferState.myDepth.ImageView(), aCore.Rhi().FindDepthFormat(), 1 );
     Rhi_Texture normalTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myNormalRoughness.Image(), aCore.myPasses.myGBufferState.myNormalRoughness.ImageView(),
                                                      VK_FORMAT_R16G16B16A16_SFLOAT, 1 );
     Rhi_Texture worldPosTex = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myWorldPosition.Image(), aCore.myPasses.myGBufferState.myWorldPosition.ImageView(),
@@ -86,15 +87,16 @@ void UpdateDescriptorSetImpl( Vk_Renderer& aCore, uint32_t aFrameIndex ) {
     Rhi_Texture    historyRead = ( readIndex == 0 ) ? state.myGfx.myHistory0 : state.myGfx.myHistory1;
 
     Gfx_SsrPass::DescriptorUpdateDesc desc{};
-    desc.myFramesInFlight  = MAX_FRAMES_IN_FLIGHT;
-    desc.myFrameIndex      = aFrameIndex;
-    desc.myGBufferDepth    = depthTex;
-    desc.myGBufferNormal   = normalTex;
-    desc.myGBufferWorldPos = worldPosTex;
-    desc.myGBufferAlbedo   = albedoTex;
-    desc.myHistoryRead     = historyRead;
-    desc.myHiZ             = aCore.myPasses.myDepthPyramidState.myGfx.myPyramid;
-    desc.myHiZSampler      = aCore.myPasses.myDepthPyramidState.myGfx.myPyramidSampler;
+    desc.myFramesInFlight   = MAX_FRAMES_IN_FLIGHT;
+    desc.myFrameIndex       = aFrameIndex;
+    desc.myGBufferDepth     = depthTex;
+    desc.myGBufferNormal    = normalTex;
+    desc.myGBufferWorldPos  = worldPosTex;
+    desc.myGBufferAlbedo    = albedoTex;
+    desc.myHistoryRead      = historyRead;
+    desc.myHistoryWorldRead = ( state.myHistoryWriteIndex == 0u ) ? state.myGfx.myHistoryWorld0 : state.myGfx.myHistoryWorld1;
+    desc.myHiZ              = aCore.myPasses.myDepthPyramidState.myGfx.myPyramid;
+    desc.myHiZSampler       = aCore.myPasses.myDepthPyramidState.myGfx.myPyramidSampler;
     Gfx_SsrPass::UpdateDescriptors( rhi, desc, state.myGfx );
 
     Rhi::DeviceDestroyTexture( rhi, depthTex );
@@ -129,9 +131,6 @@ void Destroy( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.mySsrState.myInitialized ) {
         return;
     }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
-    }
     if ( aCore.myGfxRhiDevice ) {
         Gfx_SsrPass::Destroy( aCore.myGfxRhiDevice, aCore.myPasses.mySsrState.myGfx );
     }
@@ -145,9 +144,6 @@ void Destroy( Vk_Renderer& aCore ) {
 void RecreateForExtent( Vk_Renderer& aCore ) {
     if ( !aCore.myPasses.mySsrState.myInitialized ) {
         return;
-    }
-    if ( aCore.myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( aCore.myRhi.myDeviceCtx.myDevice );
     }
     if ( !CreateOrRefreshImages( aCore ) ) {
         throw std::runtime_error( "Vk_SsrPass: recreate images failed" );
@@ -204,7 +200,7 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     gpu.mySet      = gfx.mySets[ aFrameIndex ];
     gpu.myOutput   = gfx.mySsrOutput;
 
-    Rhi_ImageLayout outputLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_SsrPassDetail::gSsrLayout );
+    Rhi_ImageLayout outputLayout = VkRhiConvert::FromVkLayout( Vk_SsrPassDetail::gSsrLayout );
 
     Gfx_SsrPass::TraceInput input{};
     input.myWidth                 = extent.width;
@@ -221,14 +217,20 @@ void RecordCompute( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t
     input.myPush.screenSize       = glm::vec2( static_cast< float >( extent.width ), static_cast< float >( extent.height ) );
     input.myPush.historyValid     = ( aCore.myTemporalState.myHistoryValid && state.myHistoryReady ) ? 1.0f : 0.0f;
     input.myPush.depthRejectSigma = aCore.myLightingSettings.mySsrHistoryDepthReject;
+    input.myPush.gates            = glm::vec4( aCore.myLightingSettings.mySsrEdgeFadeMargin, aCore.myLightingSettings.mySsrRoughnessFadeStart,
+                                               aCore.myLightingSettings.mySsrDielectricScale, aCore.myLightingSettings.mySsrMinConfidence );
 
     Gfx_SsrPass::RecordTrace( frameCmd.Get(), gpu, input );
 
-    Vk_SsrPassDetail::gSsrLayout = Vk_FrameCmd::ImageLayoutToVk( outputLayout );
+    Vk_SsrPassDetail::gSsrLayout = VkRhiConvert::ToVkLayout( outputLayout );
 }
 
 void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
     Vk_SsrState& state = aCore.myPasses.mySsrState;
+    if ( !aCore.myLightingSettings.mySsrEnabled ) {
+        state.myHistoryReady = false;
+        return;
+    }
     if ( !state.myInitialized || !Vk_PostProcessPass::HasHybridResolve( aCore ) || !aCore.myGfxRhiDevice ) {
         return;
     }
@@ -255,7 +257,7 @@ void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
     gpu.myHistoryWrite = ( writeIndex == 0u ) ? state.myGfx.myHistory0 : state.myGfx.myHistory1;
 
     Rhi_ImageLayout sceneLayout   = Rhi_ImageLayout::ShaderReadOnly;
-    Rhi_ImageLayout historyLayout = Vk_FrameCmd::ImageLayoutFromVk( Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] );
+    Rhi_ImageLayout historyLayout = VkRhiConvert::FromVkLayout( Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] );
 
     Gfx_SsrPass::HistoryInput input{};
     input.myWidth         = extent.width;
@@ -264,8 +266,15 @@ void RecordHistoryUpdate( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer ) {
     input.myHistoryLayout = &historyLayout;
 
     Gfx_SsrPass::RecordHistoryUpdate( frameCmd.Get(), gpu, input );
+    // Keep geometry history paired with lit history, so moving-camera rejection
+    // compares against the previous frame rather than the current G-buffer.
+    gpu.mySceneColor   = aCore.myPasses.myGBufferState.myGfx.myWorldPosition;
+    gpu.myHistoryWrite = writeIndex == 0u ? state.myGfx.myHistoryWorld0 : state.myGfx.myHistoryWorld1;
+    sceneLayout        = Rhi_ImageLayout::ShaderReadOnly;
+    historyLayout      = Rhi_ImageLayout::ShaderReadOnly;
+    Gfx_SsrPass::RecordHistoryUpdate( frameCmd.Get(), gpu, input );
 
-    Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] = Vk_FrameCmd::ImageLayoutToVk( historyLayout );
+    Vk_SsrPassDetail::gHistoryLayouts[ writeIndex ] = VkRhiConvert::ToVkLayout( historyLayout );
     state.myHistoryWriteIndex                       = writeIndex;
     state.myHistoryReady                            = true;
 }

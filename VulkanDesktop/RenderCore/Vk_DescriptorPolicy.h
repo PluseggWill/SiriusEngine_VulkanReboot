@@ -36,11 +36,11 @@ inline constexpr uint32_t kMaxEntitySlots = kMaxInstanceSlabEntries;
 // Bindless Set 1 texture array capacity (S1 bindless v0).
 // CONTRACT: TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES + layout descriptorCount must match.
 // Raised for S10 Bistro interior+exterior albedo set; was 64. Keep in sync with *_Bindless.frag.
-inline constexpr uint32_t kMaxBindlessTextures = 256;
+inline constexpr uint32_t kMaxBindlessTextures = 1024;
 
 // Scene-load descriptor pool policy max (fail LoadScene before vkCreateDescriptorPool).
 inline constexpr uint32_t kMaxSceneMaterials = 512;
-inline constexpr uint32_t kMaxSceneTextures  = 512;
+inline constexpr uint32_t kMaxSceneTextures  = 1024;
 
 // --- Material / descriptor rebuild (S2 layout verify) ---
 // Device boot: Vk_DescriptorSystem::InitDeviceLayouts -> CreateDescriptorSetLayout (+ bindless set layout if enabled).

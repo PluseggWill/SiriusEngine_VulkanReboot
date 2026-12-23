@@ -70,8 +70,6 @@ void Vk_ImGuiLayer::Shutdown() {
     if ( !myInitialized )
         return;
 
-    vkDeviceWaitIdle( myDevice );
-
     ShutdownImGuiBackends();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -151,7 +149,8 @@ void Vk_ImGuiLayer::CreateRenderPass( VkFormat aSwapchainFormat ) {
     dependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    // LOAD reads the scene color before the overlay's blended writes.
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
     VkRenderPassCreateInfo renderPassInfo{};
     renderPassInfo.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;

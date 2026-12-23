@@ -70,9 +70,10 @@ DescriptorPoolPlan ComputeMaterialDescriptorPoolPlan( const Vk_Renderer& aCore )
     const bool     bindless      = aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless;
     const uint32_t materialSets  = bindless ? 1u : static_cast< uint32_t >( materialCount );
 
-    const uint32_t uniformStatic    = WithPoolHeadroom( bindless ? 1u : static_cast< uint32_t >( materialCount ) );
-    const uint32_t combinedSamplers = bindless ? WithPoolHeadroom( VkDescriptorPolicy::kMaxBindlessTextures ) : WithPoolHeadroom( static_cast< uint32_t >( materialCount ) );
-    const uint32_t storageBuffers   = WithPoolHeadroom( 1u );
+    const uint32_t uniformStatic = WithPoolHeadroom( bindless ? 1u : static_cast< uint32_t >( materialCount ) );
+    const uint32_t combinedSamplers =
+        bindless ? WithPoolHeadroom( VkDescriptorPolicy::kMaxBindlessTextures ) : WithPoolHeadroom( static_cast< uint32_t >( materialCount ) * 5u );
+    const uint32_t storageBuffers = WithPoolHeadroom( 1u );
 
     DescriptorPoolPlan plan{};
     plan.myPoolSizes[ 0 ].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -97,34 +98,24 @@ void Vk_DescriptorSystem::EnsureBindlessDefaultTexture( Vk_Renderer& aCore ) {
         return;
     }
 
-    Vk_ResourceContext context{};
-    context.Bind( aCore.myRhi.myDeviceCtx.myDevice, aCore.myRhi.myDeviceCtx.myAllocator, aCore.myRhi.myDeviceCtx.myPhysicalDevice, aCore.myRhi.myDeviceCtx.myGraphicsQueue,
-                  aCore.myRhi.myDeviceCtx.myTransferQueue, aCore.myRhi.myDeviceCtx.myGraphicsCommandPool, aCore.myRhi.myDeviceCtx.myTransferCommandPool,
-                  aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value_or( 0 ), aCore.myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value_or( 0 ) );
+    const Vk_ResourceContext& context = aCore.Resources();
 
     static constexpr uint8_t      kWhiteRgba[ 4 ] = { 255, 255, 255, 255 };
     static constexpr uint32_t     kWidth          = 1;
     static constexpr uint32_t     kHeight         = 1;
     static constexpr VkDeviceSize kImageSize      = 4;
 
-    Vk_AllocatedBuffer stagingBuffer{};
-    context.CreateBuffer( kImageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, true );
-
-    void* mapped = nullptr;
-    vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, stagingBuffer.myAllocation, &mapped );
-    std::memcpy( mapped, kWhiteRgba, sizeof( kWhiteRgba ) );
-    vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, stagingBuffer.myAllocation );
+    Vk_StagingSlice staging = context.StageBytes( kWhiteRgba, kImageSize );
 
     const VkExtent3D    extent{ kWidth, kHeight, 1 };
     Vk_TextureResource& texture = aCore.myRhi.myDeviceCtx.myBindlessDefaultTexture;
     context.CreateImage( extent, kBindlessDefaultTextureFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VMA_MEMORY_USAGE_GPU_ONLY, 1, VK_SAMPLE_COUNT_1_BIT, texture.AllocImage() );
     context.TransitionImageLayout( texture.Image(), kBindlessDefaultTextureFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1 );
-    context.CopyBufferToImage( stagingBuffer.myBuffer, texture.Image(), kWidth, kHeight );
+    const uint64_t completion = context.CopyBufferToImage( staging.myBuffer, texture.Image(), kWidth, kHeight, staging.myReservation.myOffset );
+    context.RetireStagingSlice( staging, completion );
     context.TransitionImageLayout( texture.Image(), kBindlessDefaultTextureFormat, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1 );
     texture.ImageView() = context.CreateImageView( texture.Image(), kBindlessDefaultTextureFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1 );
-
-    vmaDestroyBuffer( aCore.myRhi.myDeviceCtx.myAllocator, stagingBuffer.myBuffer, stagingBuffer.myAllocation );
 
     const VmaAllocator  allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
     const VkDevice      device     = aCore.myRhi.myDeviceCtx.myDevice;
@@ -183,7 +174,7 @@ void Vk_DescriptorSystem::CreateDescriptorSetLayout( Vk_Renderer& aCore ) {
     aCore.mySceneGpuCtx.myObjectSetLayout      = layouts.myObjectSetLayout;
 
     if ( aCore.RenderFeatures().myDescriptorLayoutMismatchTest ) {
-        VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( aCore.myRhi.myDeviceCtx, aCore.mySceneGpuCtx, aCore );
+        VkShaderEffectMeta_RunLitBatchLayoutMismatchValidationTest( aCore.myRhi.myDeviceCtx, aCore.Resources(), aCore.RenderFeatures().myValidationEnabled );
     }
 }
 
@@ -274,10 +265,11 @@ void Vk_DescriptorSystem::CreateBindlessDescriptorResources( Vk_Renderer& aCore 
         tableEntries[ materialId ].myAlpha           = material.myAlpha;
         tableEntries[ materialId ].myAlphaMode       = material.myAlphaMode;  // bindless frag mask discard
         tableEntries[ materialId ].myBaseColorFactor = material.myBaseColorFactor;
+        tableEntries[ materialId ].myChannels        = material.myChannels;
     }
 
     const VkDeviceSize tableSize = sizeof( Gpu_MaterialTableEntry ) * materialCount;
-    aCore.CreateBuffer( tableSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, aCore.mySceneGpuCtx.myMaterialTableBuffer, true );
+    aCore.Resources().CreateBuffer( tableSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, aCore.mySceneGpuCtx.myMaterialTableBuffer, true );
     void* mapped = nullptr;
     vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, aCore.mySceneGpuCtx.myMaterialTableBuffer.myAllocation, &mapped );
     memcpy( mapped, tableEntries.data(), static_cast< size_t >( tableSize ) );
@@ -367,8 +359,37 @@ void Vk_DescriptorSystem::DestroyMaterialDescriptorPool( Vk_Renderer& aCore ) {
     }
 }
 
-void Vk_DescriptorSystem::RecreateMaterialDescriptors( Vk_Renderer& aCore ) {
-    DestroyMaterialDescriptorPool( aCore );
+void Vk_DescriptorSystem::RecreateMaterialDescriptors( Vk_Renderer& aCore, Vk_DeletionQueue&& someRetiredResources ) {
+    // Detach the old Set 1 allocation as one lifetime unit. Destroy descriptor
+    // sets/pool before their buffers and textures when the GPU reaches the
+    // submission value captured by RetireGpuResources.
+    const VkDevice                    device     = aCore.myRhi.myDeviceCtx.myDevice;
+    const VmaAllocator                allocator  = aCore.myRhi.myDeviceCtx.myAllocator;
+    const VkDescriptorPool            oldPool    = aCore.mySceneGpuCtx.myMaterialDescriptorPool;
+    std::vector< Vk_AllocatedBuffer > oldBuffers = std::move( aCore.mySceneGpuCtx.myMaterialParamBuffers );
+    const Vk_AllocatedBuffer          oldTable   = aCore.mySceneGpuCtx.myMaterialTableBuffer;
+
+    aCore.mySceneGpuCtx.myMaterialDescriptorPool = VK_NULL_HANDLE;
+    aCore.mySceneGpuCtx.myMaterialDescriptorSets.clear();
+    aCore.mySceneGpuCtx.myBindlessDescriptorSet = VK_NULL_HANDLE;
+    aCore.mySceneGpuCtx.myMaterialParamBuffers.clear();
+    aCore.mySceneGpuCtx.myMaterialTableBuffer = {};
+
+    someRetiredResources.pushFunction( [ device, allocator, oldPool, oldBuffers = std::move( oldBuffers ), oldTable ]() mutable {
+        if ( oldPool != VK_NULL_HANDLE ) {
+            vkDestroyDescriptorPool( device, oldPool, nullptr );
+        }
+        for ( Vk_AllocatedBuffer& buffer : oldBuffers ) {
+            if ( buffer.myBuffer != VK_NULL_HANDLE ) {
+                vmaDestroyBuffer( allocator, buffer.myBuffer, buffer.myAllocation );
+            }
+        }
+        if ( oldTable.myBuffer != VK_NULL_HANDLE ) {
+            vmaDestroyBuffer( allocator, oldTable.myBuffer, oldTable.myAllocation );
+        }
+    } );
+    aCore.RetireGpuResources( std::move( someRetiredResources ) );
+
     CreateMaterialDescriptorPool( aCore );
     if ( aCore.myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Batch ) {
         CreateMaterialDescriptorSets( aCore );
@@ -440,25 +461,20 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
     VkDescriptorImageInfo aoInfo{};
     {
         Vk_TextureResource& tex = aCore.mySceneGpuCtx.myAoFallbackWhite;
-        aCore.CreateImage( VkExtent2D{ 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                           VMA_MEMORY_USAGE_GPU_ONLY, 1, VK_SAMPLE_COUNT_1_BIT, tex.AllocImage() );
-        tex.ImageView() = aCore.CreateImageView( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT );
+        aCore.Resources().CreateImage( VkExtent2D{ 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                       VMA_MEMORY_USAGE_GPU_ONLY, 1, VK_SAMPLE_COUNT_1_BIT, tex.AllocImage() );
+        tex.ImageView() = aCore.Resources().CreateImageView( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT );
 
         // Upload a single white pixel.
-        const uint8_t      white[ 4 ] = { 255, 255, 255, 255 };
-        Vk_AllocatedBuffer staging{};
-        aCore.GetResourceContext().CreateBuffer( 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, staging, true );
-        void* mapped = nullptr;
-        vmaMapMemory( aCore.myRhi.myDeviceCtx.myAllocator, staging.myAllocation, &mapped );
-        memcpy( mapped, white, 4 );
-        vmaUnmapMemory( aCore.myRhi.myDeviceCtx.myAllocator, staging.myAllocation );
+        const uint8_t white[ 4 ] = { 255, 255, 255, 255 };
 
-        const Vk_ResourceContext& rc = aCore.GetResourceContext();
+        const Vk_ResourceContext& rc      = aCore.Resources();
+        Vk_StagingSlice           staging = rc.StageBytes( white, sizeof( white ) );
         rc.TransitionImageLayout( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1 );
-        rc.CopyBufferToImage( staging.myBuffer, tex.Image(), 1, 1 );
+        const uint64_t completion = rc.CopyBufferToImage( staging.myBuffer, tex.Image(), 1, 1, staging.myReservation.myOffset );
+        rc.RetireStagingSlice( staging, completion );
         rc.TransitionImageLayout( tex.Image(), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1 );
 
-        vmaDestroyBuffer( aCore.myRhi.myDeviceCtx.myAllocator, staging.myBuffer, staging.myAllocation );
         aoInfo.sampler     = aCore.mySceneGpuCtx.myTextureSampler;
         aoInfo.imageView   = tex.ImageView();
         aoInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -480,12 +496,12 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
     for ( size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
         VkDescriptorBufferInfo envBufferInfo{};
         envBufferInfo.buffer = aCore.myEnvDataBuffer.myBuffer;
-        envBufferInfo.offset = aCore.PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) ) * i;
+        envBufferInfo.offset = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) ) * i;
         envBufferInfo.range  = sizeof( Gpu_EnvironmentData );
 
         VkDescriptorBufferInfo lightingBufferInfo{};
         lightingBufferInfo.buffer = aCore.myLightingGlobalsBuffer.myBuffer;
-        lightingBufferInfo.offset = aCore.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * i;
+        lightingBufferInfo.offset = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) ) * i;
         lightingBufferInfo.range  = sizeof( Gpu_LightingGlobals );
 
         for ( uint32_t viewIndex = 0; viewIndex < kGfxMaxRenderViews; ++viewIndex ) {
@@ -501,7 +517,7 @@ void Vk_DescriptorSystem::CreateDescriptorSets( Vk_Renderer& aCore ) {
 
             VkDescriptorBufferInfo camBufferInfo{};
             camBufferInfo.buffer = aCore.myFrameCtx.myFrameDatas[ i ].myCameraBuffer.myBuffer;
-            camBufferInfo.offset = aCore.PadUniformBufferSize( sizeof( Gpu_CameraData ) ) * viewIndex;
+            camBufferInfo.offset = aCore.Rhi().PadUniformBufferSize( sizeof( Gpu_CameraData ) ) * viewIndex;
             camBufferInfo.range  = sizeof( Gpu_CameraData );
 
             const VkDescriptorSet                                     globalSet        = aCore.myFrameCtx.myFrameDatas[ i ].myGlobalDescriptors[ viewIndex ];
@@ -558,7 +574,7 @@ void Vk_DescriptorSystem::CreateMaterialDescriptorSets( Vk_Renderer& aCore ) {
         const Vk_TextureResource&  texture     = aCore.mySceneGpuCtx.myResourceTables.GetTexture( textureId );
         const Vk_MaterialResource& material    = aCore.mySceneGpuCtx.myResourceTables.GetMaterial( static_cast< uint32_t >( materialId ) );
         Vk_AllocatedBuffer&        paramBuffer = aCore.mySceneGpuCtx.myMaterialParamBuffers[ materialId ];
-        aCore.CreateBuffer( sizeof( Gpu_MaterialParams ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, paramBuffer, true );
+        aCore.Resources().CreateBuffer( sizeof( Gpu_MaterialParams ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, paramBuffer, true );
 
         const Gpu_MaterialParams params = Vk_MaterialResourceToGpuParams( material );
         void*                    mapped = nullptr;
@@ -574,11 +590,21 @@ void Vk_DescriptorSystem::CreateMaterialDescriptorSets( Vk_Renderer& aCore ) {
         paramInfo.buffer = paramBuffer.myBuffer;
         paramInfo.offset = 0;
         paramInfo.range  = sizeof( Gpu_MaterialParams );
-        std::array< VkWriteDescriptorSet, 2 > writes{};
+        std::array< VkWriteDescriptorSet, 6 > writes{};
         writes[ 0 ] = VkInit::DescriptorSetWriteCreateInfo( aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ], VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &imageInfo,
                                                             eVk_MaterialTextureBinding, 1 );
         writes[ 1 ] = VkInit::DescriptorSetWriteCreateInfo( aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ], VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &paramInfo,
                                                             eVk_MaterialAlphaBinding, 1 );
+        std::array< VkDescriptorImageInfo, 4 > channelImages{};
+        for ( uint32_t channel = 0; channel < 4; ++channel ) {
+            uint32_t id = material.myChannels.myTextureIndices[ channel ];
+            if ( id == UINT32_MAX )
+                id = textureId;  // shader skips absent channels
+            channelImages[ channel ] = { aCore.mySceneGpuCtx.myTextureSampler, aCore.mySceneGpuCtx.myResourceTables.GetTexture( id ).ImageView(),
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+            writes[ channel + 2 ]    = VkInit::DescriptorSetWriteCreateInfo( aCore.mySceneGpuCtx.myMaterialDescriptorSets[ materialId ],
+                                                                             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &channelImages[ channel ], channel + 2, 1 );
+        }
         vkUpdateDescriptorSets( aCore.myRhi.myDeviceCtx.myDevice, static_cast< uint32_t >( writes.size() ), writes.data(), 0, nullptr );
     }
 

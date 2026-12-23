@@ -1,7 +1,7 @@
 #version 450
 
-// TAA v0.6: Catmull-Rom history, YCoCg variance clip, depth-aware reprojection, velocity dilation.
-// Motion vectors: UV offsets mv = currUv - prevUv.
+// G-buffer motion is currUv - prevUv, including raster jitter. Color history is resolved
+// on a fixed pixel grid; depth history retains the previous raster's jitter.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -16,15 +16,19 @@ layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D outDebug;
 layout(set = 0, binding = 8) uniform sampler2D worldPosition;
 
 layout(push_constant) uniform Push {
-    float historyBlend;    // base history weight (e.g. 0.875)
+    float historyBlend;    // base history weight (e.g. 0.93)
     float historyValid;    // 0/1
     float varianceGamma;   // AABB = mu +/- gamma * sigma
+    float sharpen;         // unsharp amount on resolve
+    vec2  jitterDeltaPx;   // curr - prev Halton jitter (pixels)
+    vec2  jitterPx;        // actual current raster displacement
     float debugMode;       // 0 resolved, 1 raw MV, 2 jitter delta, 3 real motion, 4 depth reject, 5 history weight, 6 clip amount, 7 split, 8 real motion x16
-    vec2 jitterDeltaPx;    // screen-space current jitter px - previous jitter px; removed from blend velocity only
     float debugScale;
     float debugUpdate;     // 0 = preserve previous outDebug contents
     mat4 prevViewProj;
 } pc;
+
+const float kJitterDeadzonePx = 2.0;
 
 vec3 Tonemap(vec3 c) {
     return c / (vec3(1.0) + max(c, vec3(0.0)));
@@ -96,25 +100,33 @@ vec3 SampleHistoryCatmullRom(vec2 uv, vec2 texSize) {
     return max(result, vec3(0.0));
 }
 
-vec2 SelectClosestDepthMotion(ivec2 pix, ivec2 size) {
-    float closestDepth = texelFetch(currentDepth, pix, 0).r;
-    ivec2 closestPix = pix;
+// Dilate foreground motion, preferring the largest real velocity at equal depth.
+vec2 SampleMotionDilated(ivec2 pix, ivec2 size, float closestDepth) {
+    vec2 bestMv = vec2(0.0);
+    float bestSpeedSq = -1.0;
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
             ivec2 p = clamp(pix + ivec2(dx, dy), ivec2(0), size - ivec2(1));
             float d = texelFetch(currentDepth, p, 0).r;
-            if (d < closestDepth) {
+            if (d > closestDepth) {
+                continue;
+            }
+            vec2 mv = texelFetch(motionVectors, p, 0).xy;
+            vec2 motionPx = mv * vec2(size) - pc.jitterDeltaPx;
+            float speedSq = dot(motionPx, motionPx);
+            if (d < closestDepth || speedSq > bestSpeedSq) {
                 closestDepth = d;
-                closestPix = p;
+                bestSpeedSq = speedSq;
+                bestMv = mv;
             }
         }
     }
-    return texelFetch(motionVectors, closestPix, 0).xy;
+    return bestMv;
 }
 
 bool AcceptHistoryDepth(vec3 currWorldPos, vec2 prevUv) {
     vec4 expectedPrevClip = pc.prevViewProj * vec4(currWorldPos, 1.0);
-    if (abs(expectedPrevClip.w) <= 1e-6) {
+    if (expectedPrevClip.w <= 1e-6) {
         return false;
     }
     float expectedPrevDepth = expectedPrevClip.z / expectedPrevClip.w;
@@ -125,12 +137,50 @@ bool AcceptHistoryDepth(vec3 currWorldPos, vec2 prevUv) {
 }
 
 vec3 SignedVecToDebug(vec2 v, float scale) {
-    return vec3(clamp(vec2(0.5) + v / max(scale, 1e-4), vec2(0.0), vec2(1.0)), 0.5);
+    return vec3(clamp(vec2(0.5) + v * pc.debugScale / max(scale, 1e-4), vec2(0.0), vec2(1.0)), 0.5);
 }
 
 vec3 Heat(float x, float scale) {
     float v = clamp(x / max(scale, 1e-4), 0.0, 1.0);
     return vec3(v, v * v, 1.0 - v);
+}
+
+// Karis-weighted current + YCoCg neighborhood stats in one 3x3 pass.
+void NeighborhoodCurrentAndClip(ivec2 pix, ivec2 size, float motionPx, out vec3 currFiltered, out vec3 clipCenter, out vec3 clipExtent) {
+    vec3 m1 = vec3(0.0);
+    vec3 m2 = vec3(0.0);
+    vec3 currSum = vec3(0.0);
+    float currWSum = 0.0;
+
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 p = clamp(pix + ivec2(dx, dy), ivec2(0), size - ivec2(1));
+            vec3 hdr = texelFetch(sceneHdr, p, 0).rgb;
+            vec2 sampleOffset = vec2(dx, dy) - pc.jitterPx;
+            float karisW = exp(-2.0 * dot(sampleOffset, sampleOffset)) /
+                (1.0 + max(max(hdr.r, hdr.g), hdr.b));
+            currSum += hdr * karisW;
+            currWSum += karisW;
+
+            vec3 ycc = RgbToYCoCg(Tonemap(hdr));
+            m1 += ycc;
+            m2 += ycc * ycc;
+        }
+    }
+
+    const float n = 9.0;
+    vec3 mu = m1 / n;
+    vec3 sigma = sqrt(max(m2 / n - mu * mu, vec3(0.0)));
+    float gamma = clamp(pc.varianceGamma, 0.5, 2.5);
+    // Widen AABB when only residual (post-unjitter) motion remains — avoids clip thrash at rest.
+    float staticRelax = 1.0 - smoothstep(0.0, kJitterDeadzonePx, motionPx);
+    gamma = mix(gamma, gamma * 2.5, staticRelax);
+
+    vec3 aabbMin = mu - gamma * sigma;
+    vec3 aabbMax = mu + gamma * sigma;
+    clipCenter = 0.5 * (aabbMin + aabbMax);
+    clipExtent = 0.5 * (aabbMax - aabbMin);
+    currFiltered = currSum / max(currWSum, 1e-5);
 }
 
 void main() {
@@ -142,12 +192,8 @@ void main() {
 
     const vec2 texSize = vec2(size);
     const vec2 uv = (vec2(pix) + 0.5) / texSize;
-    const vec3 currHdr = texelFetch(sceneHdr, pix, 0).rgb;
+    const vec3 currHdr = textureLod(sceneHdr, uv + pc.jitterPx / texSize, 0.0).rgb;
     const float currDepth = texelFetch(currentDepth, pix, 0).r;
-    const vec3 currWorldPos = texelFetch(worldPosition, pix, 0).xyz;
-
-    // Velocity threshold for raising current-frame weight after depth-aware reprojection.
-    const float kJitterDeadzonePx = 1.5;
 
     vec3 outHdr = currHdr;
     float motionPx = 0.0;
@@ -158,51 +204,58 @@ void main() {
     vec2 mvDebug = vec2(0.0);
     vec2 realMotionPxDebug = vec2(0.0);
     if (pc.historyValid > 0.5) {
-        const vec2 mv = SelectClosestDepthMotion(pix, size);
-        const vec2 reprojectionMotionPx = mv * texSize;
-        const vec2 realMotionPx = reprojectionMotionPx - pc.jitterDeltaPx;
-        mvDebug = reprojectionMotionPx;
+        const vec2 mv = SampleMotionDilated(pix, size, currDepth);
+        const vec2 realMotionPx = mv * texSize - pc.jitterDeltaPx;
+        mvDebug = mv * texSize;
         realMotionPxDebug = realMotionPx;
         motionPx = length(realMotionPx);
-        const vec2 prevUv = uv - mv;
-        prevUvInBoundsDebug = prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0;
-        depthAcceptedDebug = prevUvInBoundsDebug && AcceptHistoryDepth(currWorldPos, prevUv);
+        const vec2 prevUv = uv - realMotionPx / texSize;
+        const vec2 prevDepthUv = uv - mv;
+        // Catmull-Rom needs ±2 texels; reject near-border reprojections instead of sampling off-edge.
+        const vec2 histMargin = 2.0 / texSize;
+        prevUvInBoundsDebug = prevUv.x >= histMargin.x && prevUv.x <= 1.0 - histMargin.x &&
+                              prevUv.y >= histMargin.y && prevUv.y <= 1.0 - histMargin.y;
+        depthAcceptedDebug = prevUvInBoundsDebug && AcceptHistoryDepth(texelFetch(worldPosition, pix, 0).xyz, prevDepthUv);
 
         if (depthAcceptedDebug) {
-            // Neighborhood stats in tonemapped YCoCg (tighter AABB, fewer hue shifts).
-            vec3 m1 = vec3(0.0);
-            vec3 m2 = vec3(0.0);
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    ivec2 p = clamp(pix + ivec2(dx, dy), ivec2(0), size - ivec2(1));
-                    vec3 c = RgbToYCoCg(Tonemap(texelFetch(sceneHdr, p, 0).rgb));
-                    m1 += c;
-                    m2 += c * c;
-                }
-            }
-            const float n = 9.0;
-            vec3 mu = m1 / n;
-            vec3 sigma = sqrt(max(m2 / n - mu * mu, vec3(0.0)));
-            float gamma = clamp(pc.varianceGamma, 0.5, 2.5);
-            vec3 aabbMin = mu - gamma * sigma;
-            vec3 aabbMax = mu + gamma * sigma;
-            vec3 center = 0.5 * (aabbMin + aabbMax);
-            vec3 extent = 0.5 * (aabbMax - aabbMin);
+            vec3 clipCenter;
+            vec3 clipExtent;
+            vec3 currFiltered;
+            NeighborhoodCurrentAndClip(pix, size, motionPx, currFiltered, clipCenter, clipExtent);
 
             vec3 histHdr = SampleHistoryCatmullRom(prevUv, texSize);
             vec3 histTm = RgbToYCoCg(Tonemap(histHdr));
             vec3 histTmBeforeClip = histTm;
-            histTm = ClipAabb(histTm, center, extent);
+            histTm = ClipAabb(histTm, clipCenter, clipExtent);
             clipAmountDebug = length(histTm - histTmBeforeClip);
             histHdr = TonemapInvert(YCoCgToRgb(histTm));
 
             float historyW = clamp(pc.historyBlend, 0.0, 0.98);
             float currW = 1.0 - historyW;
+            // At rest: trust history harder (foliage MASK edges otherwise reintroduce Halton flicker).
+            float staticRelax = 1.0 - smoothstep(0.0, kJitterDeadzonePx, motionPx);
+            currW *= mix(1.0, 0.35, staticRelax);
             float motionBoost = max(0.0, motionPx - kJitterDeadzonePx) * 0.2;
-            currW = clamp(currW + motionBoost, currW, 0.45);
+            // min — not clamp(lo=currW, hi=0.45): when blend is low, currW can exceed 0.45 (GLSL undefined).
+            currW = min(currW + motionBoost, 0.45);
             currWDebug = currW;
-            outHdr = mix(histHdr, currHdr, currW);
+            outHdr = mix(histHdr, currFiltered, currW);
         }
+    }
+
+    // Unsharp: fully off when static so residual high-frequency Halton isn't re-amplified.
+    float sharpen = clamp(pc.sharpen, 0.0, 1.5);
+    if (pc.historyValid > 0.5) {
+        sharpen *= smoothstep(kJitterDeadzonePx, 6.0, motionPx);
+    }
+    if (sharpen > 1e-4) {
+        vec3 c = currHdr;
+        vec3 n = texelFetch(sceneHdr, clamp(pix + ivec2(0, -1), ivec2(0), size - ivec2(1)), 0).rgb;
+        vec3 s = texelFetch(sceneHdr, clamp(pix + ivec2(0, 1), ivec2(0), size - ivec2(1)), 0).rgb;
+        vec3 e = texelFetch(sceneHdr, clamp(pix + ivec2(1, 0), ivec2(0), size - ivec2(1)), 0).rgb;
+        vec3 w = texelFetch(sceneHdr, clamp(pix + ivec2(-1, 0), ivec2(0), size - ivec2(1)), 0).rgb;
+        vec3 detail = c - 0.25 * (n + s + e + w);
+        outHdr = max(outHdr + detail * sharpen, vec3(0.0));
     }
 
     imageStore(outResolved, pix, vec4(outHdr, 1.0));

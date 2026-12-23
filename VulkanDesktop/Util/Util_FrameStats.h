@@ -5,7 +5,13 @@
 
 #include "../RenderContract/Gpu_LightingGlobals.h"
 
-constexpr int FRAME_HISTORY_COUNT = 120;
+constexpr int FRAME_HISTORY_COUNT      = 120;
+constexpr int GPU_PASS_TIMING_CAPACITY = 16;
+
+struct Util_GpuPassTiming {
+    const char* myName         = nullptr;
+    float       myMilliseconds = 0.f;
+};
 
 // Rolling frame metrics for ImGui Performance overlay and optional --perf-log.
 // CONTRACT: DrawFrameGpu calls SetPendingFrameBreakdown; next PushFrameTime (BeginPlatformFrame) commits
@@ -19,10 +25,12 @@ struct Util_FrameStats {
     float    myPresentWaitMs    = 0.f;  // vkQueuePresentKHR wall time (last committed frame).
     bool     myVsyncFifo        = false;
     uint32_t myDrawCalls        = 0;
+    uint32_t myShadowDrawCalls  = 0;
+    float    myShadowRecordMs   = 0.f;  // CPU command recording, not GPU execution.
     uint32_t myPipelineBinds    = 0;
     uint32_t myMaterialSetBinds = 0;
 
-    // Shadow baseline metrics (SHD-A1). CPU-visible counters only; GPU timestamps land later.
+    // CPU-visible shadow counters.
     bool                                          myShadowPassActive          = false;
     uint32_t                                      myShadowMapSize             = 0;
     uint32_t                                      myShadowCascadeCount        = 0;
@@ -44,6 +52,13 @@ struct Util_FrameStats {
     uint32_t                                      myContactSoftDispatches = 0;
     uint32_t                                      myContactSoftPixelCount = 0;
 
+    // Timestamp-query results. They arrive when an in-flight frame slot's fence
+    // signals, so these are the most recently completed GPU frame, not a CPU estimate.
+    float                                                      myGpuFrameMs         = 0.f;
+    bool                                                       myGpuTimingsValid    = false;
+    uint32_t                                                   myGpuPassTimingCount = 0;
+    std::array< Util_GpuPassTiming, GPU_PASS_TIMING_CAPACITY > myGpuPassTimings{};
+
     // Post-cull draw stream (set each frame before record; not cleared by ResetPerFrameCounters).
     uint32_t myActiveEntities          = 0;
     uint32_t myVisibleOpaqueDraws      = 0;
@@ -63,8 +78,11 @@ struct Util_FrameStats {
     std::array< float, FRAME_HISTORY_COUNT > myPresentWaitHistory{};
     std::array< float, FRAME_HISTORY_COUNT > myGpuFenceWaitHistory{};
     std::array< float, FRAME_HISTORY_COUNT > myInputLagHistory{};
+    std::array< float, FRAME_HISTORY_COUNT > myGpuFrameHistory{};
     int                                      myFrameHistoryIndex  = 0;
     int                                      myHistorySampleCount = 0;
+    int                                      myGpuHistoryIndex    = 0;
+    int                                      myGpuHistoryCount    = 0;
 
     void ResetPerFrameCounters();
     void PushFrameTime( float aFrameMs );
@@ -79,6 +97,7 @@ struct Util_FrameStats {
                                  const std::array< uint32_t, kGpuMaxShadowCascades >& aCommandsPerCascade );
     void SetShadowCasterCullMetrics( uint32_t aCandidateDraws, uint32_t aCulledDraws );
     void SetContactSoftMetrics( uint32_t aDispatches, uint32_t aPixelCount );
+    void SetGpuTimings( float aFrameMs, const Util_GpuPassTiming* somePassTimings, uint32_t aPassTimingCount );
     void RecordInputLatency( float aInputToPresentMs, float aGpuFenceWaitMs, bool aVsyncFifo, float aFrameMs );
 
 private:

@@ -20,8 +20,10 @@
 #include "../Util/Util_ValidationLayers.h"
 #include "../Util/Util_VulkanResult.h"
 #include "Vk_Bindless.h"
+#include "Vk_DeferredLightingPass.h"
 #include "Vk_DescriptorSystem.h"
 #include "Vk_DevicePipelineCache.h"
+#include "Vk_FrameCapture.h"
 #include "Vk_FrameUniformUploader.h"
 #include "Vk_GBufferPass.h"
 #include "Vk_GfxPipelineCache.h"
@@ -138,6 +140,12 @@ void Vk_Renderer::Clear() {
 
     ShutdownImGui();
 
+    myGpuProfiler.Shutdown();
+
+    // Shutdown() waited for the device, so every pending retirement callback
+    // is safe before pass/RHI owners and the allocator are destroyed.
+    myRhi.myDeviceCtx.mySubmissionTimeline.Shutdown();
+
     // Device-lifetime Gfx resources (ShadowMap Init in InitRenderDevice) must free VMA
     // allocations before the allocator is destroyed via myDeletionQueue.
     Vk_ShadowMapPass::Destroy( *this );
@@ -167,6 +175,39 @@ void Vk_Renderer::Clear() {
     UtilLogger::Info( "CORE", "Resource cleanup completed." );
 }
 
+void Vk_Renderer::RetireGpuResources( Vk_DeletionQueue&& someResources ) {
+    if ( someResources.myDeletors.empty() ) {
+        return;
+    }
+
+    if ( myRhi.myDeviceCtx.mySubmissionTimeline.IsEnabled() ) {
+        myRhi.myDeviceCtx.mySubmissionTimeline.RetireAfterLastSubmit( [ resources = std::move( someResources ) ]() mutable { resources.flush(); } );
+        return;
+    }
+
+    // Compatibility devices have no cross-frame completion counter. Preserve
+    // correctness with the old coarse wait, isolated to this fallback path.
+    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
+        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
+    }
+    someResources.flush();
+}
+
+void Vk_Renderer::WaitForSubmittedGpuWork() {
+    Vk_SubmissionTimeline& timeline = myRhi.myDeviceCtx.mySubmissionTimeline;
+    if ( timeline.IsEnabled() ) {
+        if ( !timeline.WaitFor( timeline.LastSubmittedValue() ) ) {
+            throw std::runtime_error( "WaitForSubmittedGpuWork: timeline wait failed" );
+        }
+        timeline.CollectRetired();
+        return;
+    }
+
+    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE && vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice ) != VK_SUCCESS ) {
+        throw std::runtime_error( "WaitForSubmittedGpuWork: compatibility device wait failed" );
+    }
+}
+
 // Render device bootstrap entry point (instance/device/queues/swapchain host orchestration).
 void Vk_Renderer::InitRenderDevice() {
     UtilLogger::Info( "VULKAN", "InitRenderDevice: instance, device, swapchain (no scene resources)." );
@@ -190,6 +231,7 @@ void Vk_Renderer::InitRenderDevice() {
     Vk_SwapchainHost::Init( *this );
 
     CreateFrameData();
+    myGpuProfiler.Init( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myCapabilities, MAX_FRAMES_IN_FLIGHT );
     CreateInstanceSlabs();
     CreateShadowObjectBuffers();
     CreateDrawTemplateBuffers();
@@ -197,7 +239,7 @@ void Vk_Renderer::InitRenderDevice() {
     Vk_GpuCull::Init( *this );
     Vk_GpuCull::CreateFrameBuffers( *this );
     CreateUniformBuffers();
-    SyncResourceContext();
+    myRhi.SyncResourceContext();
     Vk_DescriptorSystem::InitDeviceLayouts( *this );
     myLightingSettings = EngineConfig().GetLightingSettings();
     Vk_IblResources::Init( *this, EngineConfig().GetEnvironmentPath() );
@@ -248,9 +290,9 @@ void Vk_Renderer::LoadSceneGpuResources( const Gfx_SceneGpuLoadParams& aLoadPara
             myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myTransparentPipelineBindless : mySceneGpuCtx.myTransparentPipeline;
         const VkPipelineLayout layout =
             myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBindlessPipelineLayout : mySceneGpuCtx.myPipelineLayout;
-        SyncResourceContext();
-        mySceneGpuCtx.myResourceTables.LoadFromManifest( EngineConfig(), manifest, myRhi.myResourceContext, mySceneGpuCtx.mySceneDeletionQueue,
-                                                         mySceneGpuCtx.myTextureImageMipLevels, opaquePipe, transPipe, layout );
+        myRhi.SyncResourceContext();
+        mySceneGpuCtx.myResourceTables.LoadFromManifest( EngineConfig(), manifest, Resources(), mySceneGpuCtx.mySceneDeletionQueue, mySceneGpuCtx.myTextureImageMipLevels,
+                                                         opaquePipe, transPipe, layout );
         Gfx_ApplyMeshLocalBoundsToSceneSoA( *aLoadParams.mySceneDesc, *aLoadParams.mySceneIdTables, mySceneGpuCtx.myResourceTables.CollectMeshLocalBounds(),
                                             *aLoadParams.mySceneSoA );
     }
@@ -270,10 +312,10 @@ void Vk_Renderer::UnloadSceneGpuResources() {
 
     UtilLogger::Info( "SCENE", "UnloadSceneGpuResources: releasing GPU scene resources." );
     Vk_Temporal::NotifySceneSwap( *this );
-    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
-    }
+    WaitForSubmittedGpuWork();
 
+    // One completion boundary covers the whole scene. Individual pass Destroy
+    // functions only release ownership; they must not each stall the device.
     ShutdownImGui();
     Vk_DeferredLightingPass::Destroy( *this );
     Vk_PostProcessPass::Destroy( *this );
@@ -319,10 +361,6 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     if ( !mySceneGpuLoaded ) {
         throw std::runtime_error( "ReloadMaterialGpuResources: no scene loaded" );
     }
-    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
-    }
-
     UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources: textures + Set 1 only (meshes unchanged)." );
 
     Gfx_ResourceManifest manifest{};
@@ -334,12 +372,13 @@ void Vk_Renderer::ReloadMaterialGpuResources( const Gfx_SceneDesc& aSceneDesc, c
     const VkPipelineLayout layout =
         myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ? mySceneGpuCtx.myBindlessPipelineLayout : mySceneGpuCtx.myPipelineLayout;
 
-    mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, GetResourceContext(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe,
-                                                               transparentPipe, layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+    Vk_DeletionQueue retiredTextures =
+        mySceneGpuCtx.myResourceTables.ReloadTexturesAndMaterials( EngineConfig(), manifest, Resources(), mySceneGpuCtx.myTextureImageMipLevels, opaquePipe, transparentPipe,
+                                                                   layout, myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
 
     // Sampler maxLod is created once at scene load; mip growth after hot reload is uncommon for DDS packs.
 
-    Vk_DescriptorSystem::RecreateMaterialDescriptors( *this );
+    Vk_DescriptorSystem::RecreateMaterialDescriptors( *this, std::move( retiredTextures ) );
 
     UtilLogger::Info( "SCENE", "ReloadMaterialGpuResources completed." );
 }
@@ -374,12 +413,14 @@ void Vk_Renderer::CreateInstance() {
     }
 
     VkApplicationInfo appInfo{};
-    appInfo.sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName   = "Hello Vulkan";
-    appInfo.applicationVersion = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.pEngineName        = "Sirius Engine";
-    appInfo.engineVersion      = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.apiVersion         = VK_API_VERSION_1_0;
+    appInfo.sType                                                  = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName                                       = "Hello Vulkan";
+    appInfo.applicationVersion                                     = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    appInfo.pEngineName                                            = "Sirius Engine";
+    appInfo.engineVersion                                          = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
+    myRhi.myDeviceCtx.myCapabilities.myLoaderApiVersion            = VkDeviceCapabilities::QueryLoaderApiVersion();
+    myRhi.myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion = VkDeviceCapabilities::ChooseInstanceApiVersion( myRhi.myDeviceCtx.myCapabilities.myLoaderApiVersion );
+    appInfo.apiVersion                                             = myRhi.myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion;
 
     uint32_t     glfwExtensionCount = 0;
     const char** glfwExtensions     = glfwGetRequiredInstanceExtensions( &glfwExtensionCount );
@@ -470,11 +511,16 @@ void Vk_Renderer::CreateLogicalDevice() {
         queueCreateInfos.push_back( queueCreateInfo );
     }
 
+    const auto&              supportedFeatures = myRhi.myDeviceCtx.myPhysicalDeviceFeatures;
     VkPhysicalDeviceFeatures deviceFeatures{};
-    deviceFeatures.samplerAnisotropy    = VK_TRUE;
-    deviceFeatures.sampleRateShading    = VK_TRUE;
-    deviceFeatures.fillModeNonSolid     = VK_TRUE;
-    deviceFeatures.textureCompressionBC = VK_TRUE;
+    deviceFeatures.drawIndirectFirstInstance      = supportedFeatures.drawIndirectFirstInstance;
+    deviceFeatures.multiDrawIndirect              = supportedFeatures.multiDrawIndirect;
+    myRhi.myDeviceCtx.myDrawIndirectFirstInstance = deviceFeatures.drawIndirectFirstInstance == VK_TRUE;
+    myRhi.myDeviceCtx.myMultiDrawIndirect         = deviceFeatures.multiDrawIndirect == VK_TRUE;
+    deviceFeatures.samplerAnisotropy              = VK_TRUE;
+    deviceFeatures.sampleRateShading              = VK_TRUE;
+    deviceFeatures.fillModeNonSolid               = VK_TRUE;
+    deviceFeatures.textureCompressionBC           = VK_TRUE;
 
     VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures{};
     indexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
@@ -485,27 +531,45 @@ void Vk_Renderer::CreateLogicalDevice() {
         indexingFeatures.descriptorBindingPartiallyBound = VK_TRUE;
     }
 
+    VkPhysicalDeviceTimelineSemaphoreFeatures timelineFeatures{};
+    timelineFeatures.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+    timelineFeatures.timelineSemaphore = myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ? VK_TRUE : VK_FALSE;
+
+    VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2Features{};
+    synchronization2Features.sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+    synchronization2Features.synchronization2 = myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ? VK_TRUE : VK_FALSE;
+
+    // Build the optional feature chain back-to-front. VkPhysicalDeviceFeatures2
+    // remains the single device-create root, which keeps feature ownership easy
+    // to audit as new capability tiers are added.
+    void* featureChain = nullptr;
+    if ( myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ) {
+        indexingFeatures.pNext = featureChain;
+        featureChain           = &indexingFeatures;
+    }
+    if ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
+        synchronization2Features.pNext = featureChain;
+        featureChain                   = &synchronization2Features;
+    }
+    if ( myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ) {
+        timelineFeatures.pNext = featureChain;
+        featureChain           = &timelineFeatures;
+    }
+
     VkPhysicalDeviceFeatures2 features2{};
     features2.sType    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     features2.features = deviceFeatures;
-    features2.pNext    = myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ? static_cast< void* >( &indexingFeatures ) : nullptr;
+    features2.pNext    = featureChain;
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    createInfo.pNext = myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ? static_cast< void* >( &features2 ) : nullptr;
+    createInfo.pNext = featureChain != nullptr ? static_cast< void* >( &features2 ) : nullptr;
 
     createInfo.pQueueCreateInfos       = queueCreateInfos.data();
     createInfo.queueCreateInfoCount    = static_cast< uint32_t >( queueCreateInfos.size() );
-    createInfo.pEnabledFeatures        = myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ? nullptr : &deviceFeatures;
+    createInfo.pEnabledFeatures        = featureChain != nullptr ? nullptr : &deviceFeatures;
     createInfo.enabledExtensionCount   = static_cast< uint32_t >( myRhi.myDeviceCtx.myDeviceExtensions.size() );
     createInfo.ppEnabledExtensionNames = myRhi.myDeviceCtx.myDeviceExtensions.data();
-
-    if ( myRhi.myDeviceCtx.myEnableValidationLayers ) {
-        createInfo.enabledLayerCount   = static_cast< uint32_t >( myRhi.myDeviceCtx.myValidationLayers.size() );
-        createInfo.ppEnabledLayerNames = myRhi.myDeviceCtx.myValidationLayers.data();
-    }
-    else
-        createInfo.enabledLayerCount = 0;
 
     if ( vkCreateDevice( myRhi.myDeviceCtx.myPhysicalDevice, &createInfo, nullptr, &myRhi.myDeviceCtx.myDevice ) != VK_SUCCESS ) {
         UtilLogger::Error( "VULKAN", "vkCreateDevice failed." );
@@ -518,10 +582,24 @@ void Vk_Renderer::CreateLogicalDevice() {
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value(), 0, &myRhi.myDeviceCtx.myPresentQueue );
     vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value(), 0, &myRhi.myDeviceCtx.myTransferQueue );
 
-    myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount =
-        reinterpret_cast< PFN_vkCmdDrawIndexedIndirectCount >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdDrawIndexedIndirectCount" ) );
+    myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount = reinterpret_cast< PFN_vkCmdDrawIndexedIndirectCount >(
+        vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myCapabilities.myDeviceApiVersion >= VK_API_VERSION_1_2 ? "vkCmdDrawIndexedIndirectCount"
+                                                                                                                                   : "vkCmdDrawIndexedIndirectCountKHR" ) );
     myRhi.myDeviceCtx.myDrawIndirectCountSupported = myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount != nullptr;
     UtilLogger::Info( "VULKAN", std::string( "drawIndexedIndirectCount=" ) + ( myRhi.myDeviceCtx.myDrawIndirectCountSupported ? "yes" : "no" ) );
+
+    if ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
+        myRhi.myDeviceCtx.myQueueSubmit2 = reinterpret_cast< PFN_vkQueueSubmit2KHR >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkQueueSubmit2KHR" ) );
+        myRhi.myDeviceCtx.myCmdPipelineBarrier2 =
+            reinterpret_cast< PFN_vkCmdPipelineBarrier2KHR >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdPipelineBarrier2KHR" ) );
+        if ( myRhi.myDeviceCtx.myQueueSubmit2 == nullptr || myRhi.myDeviceCtx.myCmdPipelineBarrier2 == nullptr ) {
+            myRhi.myDeviceCtx.myQueueSubmit2                    = nullptr;
+            myRhi.myDeviceCtx.myCmdPipelineBarrier2             = nullptr;
+            myRhi.myDeviceCtx.myCapabilities.mySynchronization2 = false;
+        }
+    }
+    UtilLogger::Info( "SYNC", std::string( "submit/barrier=" ) + ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ? "Synchronization2" : "Vulkan 1.0 compatibility" )
+                                  + " timeline=" + ( myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ? "enabled" : "compatibility" ) );
 }
 
 void Vk_Renderer::CreateSurface() {
@@ -536,10 +614,6 @@ void Vk_Renderer::RecreateSurface() {
         throw std::runtime_error( "Vk_Renderer::RecreateSurface requires bound Pf_PlatformHost" );
     }
     myPlatformHost->RecreateSurface( myRhi );
-}
-
-void Vk_Renderer::SyncResourceContext() {
-    myRhi.SyncResourceContext();
 }
 
 void Vk_Renderer::InitAllocator() {
@@ -558,9 +632,9 @@ void Vk_Renderer::CreateFrameData() {
         }
 
         // Per-frame camera UBO slab (one slot per render view).
-        VkDeviceSize bufferSize = static_cast< VkDeviceSize >( kGfxMaxRenderViews ) * static_cast< VkDeviceSize >( PadUniformBufferSize( sizeof( Gpu_CameraData ) ) );
+        VkDeviceSize bufferSize = static_cast< VkDeviceSize >( kGfxMaxRenderViews ) * static_cast< VkDeviceSize >( myRhi.PadUniformBufferSize( sizeof( Gpu_CameraData ) ) );
 
-        CreateBuffer( bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myCameraBuffer, true );
+        Resources().CreateBuffer( bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myCameraBuffer, true );
 
         // Per-frame sync primitives (fence starts signaled for first frame).
         VkSemaphoreCreateInfo semaphoreInfo{};
@@ -590,7 +664,7 @@ void Vk_Renderer::CreateInstanceSlabs() {
     const VkDeviceSize slabSize = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxInstanceSlabEntries ) * static_cast< VkDeviceSize >( InstanceSlabStride() );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( slabSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myObjectBuffer, true );
+        Resources().CreateBuffer( slabSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myObjectBuffer, true );
 
         void* mapped = nullptr;
         vmaMapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myObjectBuffer.myAllocation, &mapped );
@@ -614,8 +688,10 @@ void Vk_Renderer::CreateShadowObjectBuffers() {
     const VkDeviceSize shadowIndirectBytes = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxInstanceSlabEntries ) * sizeof( Gpu_DrawIndirectCommand );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( shadowObjectBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer, true );
-        CreateBuffer( shadowIndirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer, true );
+        Resources().CreateBuffer( shadowObjectBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myFrameCtx.myFrameDatas[ i ].myShadowObjectBuffer,
+                                  true );
+        Resources().CreateBuffer( shadowIndirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myFrameCtx.myFrameDatas[ i ].myShadowIndirectBuffer,
+                                  true );
 
         void* mapped         = nullptr;
         void* indirectMapped = nullptr;
@@ -652,8 +728,8 @@ void Vk_Renderer::CreateDrawTemplateBuffers() {
     const VkDeviceSize templateBytes = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxDrawTemplateEntries ) * sizeof( Gpu_DrawTemplate );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( indirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawIndirectBuffer, true );
-        CreateBuffer( templateBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawTemplateBuffer, true );
+        Resources().CreateBuffer( indirectBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawIndirectBuffer, true );
+        Resources().CreateBuffer( templateBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myDrawTemplateBuffer, true );
 
         void* indirectMapped = nullptr;
         void* templateMapped = nullptr;
@@ -687,7 +763,7 @@ void Vk_Renderer::CreateEntityRecordBuffers() {
     const VkDeviceSize recordBytes = static_cast< VkDeviceSize >( VkDescriptorPolicy::kMaxEntitySlots ) * sizeof( Gpu_EntityRecord );
 
     for ( int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ ) {
-        CreateBuffer( recordBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myEntityRecordBuffer, true );
+        Resources().CreateBuffer( recordBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myEntityRecordBuffer, true );
 
         void* recordMapped = nullptr;
         vmaMapMemory( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myEntityRecordBuffer.myAllocation, &recordMapped );
@@ -709,13 +785,13 @@ void Vk_Renderer::CreateEntityRecordBuffers() {
 void Vk_Renderer::CreateUniformBuffers() {
     // Device-scoped env UBO slab (CPU defaults at scene load; App_InitScenePresentation).
     // Each in-flight frame uses a static slice offset (not UNIFORM_BUFFER_DYNAMIC).
-    const size_t envDataBufferSize = MAX_FRAMES_IN_FLIGHT * PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) );
-    CreateBuffer( envDataBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myEnvDataBuffer, true );
+    const size_t envDataBufferSize = MAX_FRAMES_IN_FLIGHT * myRhi.PadUniformBufferSize( sizeof( Gpu_EnvironmentData ) );
+    Resources().CreateBuffer( envDataBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myEnvDataBuffer, true );
 
     myRhi.myDeviceCtx.myDeletionQueue.pushFunction( [ = ]() { vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myEnvDataBuffer.myBuffer, myEnvDataBuffer.myAllocation ); } );
 
-    const size_t lightingGlobalsSize = MAX_FRAMES_IN_FLIGHT * PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) );
-    CreateBuffer( lightingGlobalsSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myLightingGlobalsBuffer, true );
+    const size_t lightingGlobalsSize = MAX_FRAMES_IN_FLIGHT * myRhi.PadUniformBufferSize( sizeof( Gpu_LightingGlobals ) );
+    Resources().CreateBuffer( lightingGlobalsSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, myLightingGlobalsBuffer, true );
     myRhi.myDeviceCtx.myDeletionQueue.pushFunction(
         [ = ]() { vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myLightingGlobalsBuffer.myBuffer, myLightingGlobalsBuffer.myAllocation ); } );
 }
@@ -760,21 +836,22 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     const auto fenceWaitStart = std::chrono::high_resolution_clock::now();
     vkWaitForFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence, VK_TRUE, UINT64_MAX );
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
+    myRhi.myDeviceCtx.mySubmissionTimeline.CollectRetired();
+    myGpuProfiler.ResolveFrame( myFrameCtx.myCurrentFrame, myFrameStats );
 
     myFrameStats.ResetPerFrameCounters();
+    Vk_DeferredLightingPass::PrepareDdgiScene( *this, *aInput.myScene, *aInput.myLodTable );
 
     const uint32_t activeViewCount = std::min( aViewCount, kGfxMaxRenderViews );
     aOut.myActiveViewCount         = activeViewCount;
 
-    uint32_t       totalOpaqueDraws      = 0;
-    uint32_t       totalTransDraws       = 0;
-    uint32_t       totalOpaqueRuns       = 0;
-    uint32_t       totalTransRuns        = 0;
-    uint32_t       totalShadowCandidates = 0;
-    uint32_t       totalShadowCulled     = 0;
-    const uint32_t slabPartitionCount    = std::max( 1u, activeViewCount );
-    const uint32_t perViewMaxEntries     = std::max( 1u, VkDescriptorPolicy::kMaxInstanceSlabEntries / slabPartitionCount );
-    const uint32_t perViewEntitySlots    = std::max( 1u, VkDescriptorPolicy::kMaxEntitySlots / slabPartitionCount );
+    uint32_t       totalOpaqueDraws   = 0;
+    uint32_t       totalTransDraws    = 0;
+    uint32_t       totalOpaqueRuns    = 0;
+    uint32_t       totalTransRuns     = 0;
+    const uint32_t slabPartitionCount = std::max( 1u, activeViewCount );
+    const uint32_t perViewMaxEntries  = std::max( 1u, VkDescriptorPolicy::kMaxInstanceSlabEntries / slabPartitionCount );
+    const uint32_t perViewEntitySlots = std::max( 1u, VkDescriptorPolicy::kMaxEntitySlots / slabPartitionCount );
 
     aOut.mySceneSlotCount = static_cast< uint32_t >( aInput.myScene->GetSlotCount() );
     for ( uint32_t viewIndex = 0; viewIndex < activeViewCount; ++viewIndex ) {
@@ -843,19 +920,12 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
         totalTransDraws += static_cast< uint32_t >( mySceneGpuCtx.myDrawPrep.myFramePacket.myTransparentPass.myDraws.size() );
         totalOpaqueRuns += static_cast< uint32_t >( mySceneGpuCtx.myDrawPrep.myFramePacket.myOpaquePass.myBatchRuns.size() );
         totalTransRuns += static_cast< uint32_t >( mySceneGpuCtx.myDrawPrep.myFramePacket.myTransparentPass.myBatchRuns.size() );
-        totalShadowCandidates += mySceneGpuCtx.myDrawPrep.myFramePacket.myShadowCandidateDraws;
-        totalShadowCulled += mySceneGpuCtx.myDrawPrep.myFramePacket.myShadowCulledDraws;
         Vk_FrameUniformUploader::UpdateForView( *this, myFrameCtx.myCurrentFrame, viewIndex, aViews[ viewIndex ] );
     }
 
     aOut.myTotalOpaqueDraws      = totalOpaqueDraws;
     aOut.myTotalTransparentDraws = totalTransDraws;
     myFrameStats.SetDrawStreamMetrics( static_cast< uint32_t >( aInput.myScene->GetActiveCount() ), totalOpaqueDraws, totalTransDraws, totalOpaqueRuns, totalTransRuns );
-    myFrameStats.SetShadowCasterCullMetrics( totalShadowCandidates, totalShadowCulled );
-
-    const uint32_t visibleDrawsForPerf = totalOpaqueDraws + totalTransDraws;
-    UtilPerfLog::AppendFrame( EngineConfig(), static_cast< uint64_t >( myFrameCtx.myFrameNumber ), myFrameStats.myFrameMs, myFrameStats.myDrawCalls, visibleDrawsForPerf,
-                              aOut.myActiveViewCount, Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath ) );
 
     if ( !myMaterialBindLoggedOnce ) {
         if ( myRhi.myDeviceCtx.myMaterialPath == Vk_RenderMaterialPath::Bindless ) {
@@ -900,6 +970,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     if ( vkBeginCommandBuffer( frameData.myCommandBuffer, &beginInfo ) != VK_SUCCESS ) {
         throw std::runtime_error( "failed to begin recording command buffer!" );
     }
+    myGpuProfiler.BeginFrame( frameData.myCommandBuffer, myFrameCtx.myCurrentFrame );
 
     Vk_GpuCull::RecordDispatches( *this, frameData.myCommandBuffer, aPrep, aToggles.myGpuCullEnabled );
 
@@ -907,8 +978,15 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     Vk_ScenePasses::RecordScene( contexts, aToggles, frameData.myCommandBuffer, aPrep.myImageIndex, aPrep.myViewports, aPrep.myScissors, aPrep.myFrameDescriptors,
                                  aPrep.myActiveViewCount, aPrep.myViewPackets );
 
+    Vk_FrameCapture capture( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+    const bool      captureFrame = !EngineConfig().GetCapturePath().empty() && myFrameCtx.myFrameNumber + 1 == EngineConfig().GetCaptureFrame();
+    if ( captureFrame ) {
+        capture.Record( frameData.myCommandBuffer, mySwapchainCtx.mySwapChainImages[ aPrep.myImageIndex ], mySwapchainCtx.mySwapChainImageFormat,
+                        mySwapchainCtx.mySwapChainExtent );
+    }
     ImGui::Render();
     Vk_ScenePasses::RecordImGui( contexts, frameData.myCommandBuffer, aPrep.myImageIndex );
+    myGpuProfiler.EndFrame( frameData.myCommandBuffer, myFrameCtx.myCurrentFrame );
 
     if ( vkEndCommandBuffer( frameData.myCommandBuffer ) != VK_SUCCESS ) {
         throw std::runtime_error( "failed to record command buffer!" );
@@ -919,7 +997,11 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     const auto           workEnd       = std::chrono::high_resolution_clock::now();
     float                presentWaitMs = 0.f;
     const Vk_FrameResult frameResult   = Vk_SwapchainHost::SubmitAndPresent( *this, frameData, aPrep.myImageIndex, &presentWaitMs );
-    const float          workMs        = ElapsedMs( myPlatformCtx.myLastFrameTime, workEnd );
+    if ( captureFrame && frameResult == Vk_FrameResult::Ok ) {
+        const auto path = EngineConfig().GetAssetRoot() / std::filesystem::path( EngineConfig().GetCapturePath() );
+        capture.Save( path );
+    }
+    const float workMs = ElapsedMs( myPlatformCtx.myLastFrameTime, workEnd );
     myFrameStats.SetPendingFrameBreakdown( workMs, presentWaitMs, aPrep.myGpuFenceWaitMs, myVsync );
 
     if ( myPlatformCtx.myHasFrameInputSampleTime ) {
@@ -939,6 +1021,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
         myTemporalState.myHistoryValid    = true;
     }
 
+    myPerfActiveViewCount = aPrep.myActiveViewCount;
     myFrameCtx.myFrameNumber++;
     myFrameCtx.myCurrentFrame = myFrameCtx.myFrameNumber % MAX_FRAMES_IN_FLIGHT;
     return frameResult;
@@ -968,7 +1051,19 @@ void Vk_Renderer::LogM1PerfSnapshot() const {
                                   + " batchRuns=" + std::to_string( batchRuns ) + " (opaque=" + std::to_string( myFrameStats.myOpaqueBatchRuns ) + " transparent="
                                   + std::to_string( myFrameStats.myTransparentBatchRuns ) + ")" + " materialSetBinds=" + std::to_string( myFrameStats.myMaterialSetBinds )
                                   + " pipelineBinds=" + std::to_string( myFrameStats.myPipelineBinds ) + " drawCalls=" + std::to_string( myFrameStats.myDrawCalls )
-                                  + " materialPath=" + Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath ) );
+                                  + " materialPath=" + Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath )
+                                  + ( myFrameStats.myGpuTimingsValid ? " gpuFrameMs=" + std::to_string( myFrameStats.myGpuFrameMs ) : " gpuFrameMs=unavailable" ) );
+
+    if ( myFrameStats.myGpuTimingsValid ) {
+        std::string passSummary = "completed-pass-ms";
+        for ( uint32_t i = 0; i < myFrameStats.myGpuPassTimingCount; ++i ) {
+            const Util_GpuPassTiming& timing = myFrameStats.myGpuPassTimings[ i ];
+            passSummary += " ";
+            passSummary += timing.myName != nullptr ? timing.myName : "Unknown";
+            passSummary += "=" + std::to_string( timing.myMilliseconds );
+        }
+        UtilLogger::Info( "GPU-PROF", passSummary );
+    }
 }
 
 void Vk_Renderer::RefreshMaterialPipelinesAfterSwapchainRecreate() {
@@ -1201,11 +1296,7 @@ VkExtent2D Vk_Renderer::ChooseSwapExtent( const VkSurfaceCapabilitiesKHR& aCapab
     }
 }
 
-VkShaderModule Vk_Renderer::CreateShaderModule( const std::vector< char >& someShaderCode ) const {
-    return myRhi.CreateShaderModule( someShaderCode );
-}
-
-VkShaderModule Vk_Renderer::CreateShaderModule( const std::string aShaderPath ) const {
+VkShaderModule Vk_Renderer::LoadShaderModule( const std::string& aShaderPath ) const {
     UtilLogger::Debug( "SHADER", "Loading shader module: " + aShaderPath );
     const auto shaderCode = UtilLoader::ReadFile( EngineConfig(), aShaderPath );
 
@@ -1234,81 +1325,8 @@ void Vk_Renderer::SetGraphicsDynamicState( VkCommandBuffer aCommandBuffer, const
     vkCmdSetLineWidth( aCommandBuffer, 1.0f );
 }
 
-uint32_t Vk_Renderer::FindMemoryType( uint32_t aTypeFiler, VkMemoryPropertyFlags someProperties ) const {
-    VkPhysicalDeviceMemoryProperties memProperties;
-    vkGetPhysicalDeviceMemoryProperties( myRhi.myDeviceCtx.myPhysicalDevice, &memProperties );
-
-    for ( uint32_t i = 0; i < memProperties.memoryTypeCount; i++ ) {
-        if ( ( aTypeFiler & ( 1 << i ) ) && ( memProperties.memoryTypes[ i ].propertyFlags & someProperties ) == someProperties ) {
-            return i;
-        }
-    }
-
-    throw std::runtime_error( "failed to find suitable memory type!" );
-}
-
-void Vk_Renderer::CreateBuffer( VkDeviceSize aSize, VkBufferUsageFlags aBufferUsage, VmaMemoryUsage aMemoryUsage, Vk_AllocatedBuffer& aBuffer, bool isExclusive ) const {
-    myRhi.CreateBuffer( aSize, aBufferUsage, aMemoryUsage, aBuffer, isExclusive );
-}
-
-void Vk_Renderer::CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    myRhi.CopyBuffer( aSrcBuffer, aDstBuffer, aSize );
-}
-
-void Vk_Renderer::CopyBufferGraphicsQueue( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize ) const {
-    myRhi.CopyBufferOnGraphicsQueue( aSrcBuffer, aDstBuffer, aSize );
-}
-
 size_t Vk_Renderer::InstanceSlabStride() const {
-    return PadUniformBufferSize( sizeof( Gpu_ObjectData ) );
-}
-
-// Per-frame UBO upload is delegated to Vk_FrameUniformUploader.
-void Vk_Renderer::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage,
-                               Vk_AllocatedImage& anImage ) const {
-    myRhi.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, anImage );
-}
-
-void Vk_Renderer::CreateImage( VkExtent2D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                               VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myRhi.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
-}
-
-void Vk_Renderer::CreateImage( VkExtent3D anExtent, VkFormat aFormat, VkImageTiling aTiling, VkImageUsageFlags anImageUsage, VmaMemoryUsage aMemoryUsage, uint32_t aMipLevel,
-                               VkSampleCountFlagBits aNumSamples, Vk_AllocatedImage& anImage ) const {
-    myRhi.CreateImage( anExtent, aFormat, aTiling, anImageUsage, aMemoryUsage, aMipLevel, aNumSamples, anImage );
-}
-
-void Vk_Renderer::TransitionImageLayout( VkImage aImage, VkFormat aFormat, VkImageLayout anOldLayout, VkImageLayout aNewLayout, uint32_t aMipLevel ) const {
-    myRhi.TransitionImageLayout( aImage, aFormat, anOldLayout, aNewLayout, aMipLevel );
-}
-
-void Vk_Renderer::CopyBufferToImage( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight ) const {
-    myRhi.CopyBufferToImage( aBuffer, aImage, aWidth, aHeight );
-}
-
-void Vk_Renderer::GenerateMipmaps( VkImage aImage, VkFormat aImageFormat, int32_t aTexWidth, int32_t aTexHeight, uint32_t aMipLevel ) const {
-    myRhi.GenerateMipmaps( aImage, aImageFormat, aTexWidth, aTexHeight, aMipLevel );
-}
-
-VkImageView Vk_Renderer::CreateImageView( VkImage anImage, VkFormat aFormat, VkImageAspectFlags anAspect, uint32_t aMipLevel ) const {
-    return myRhi.CreateImageView( anImage, aFormat, anAspect, aMipLevel );
-}
-
-VkFormat Vk_Renderer::FindSupportedFormat( const std::vector< VkFormat >& someCandidates, VkImageTiling aTiling, VkFormatFeatureFlagBits someFeatures ) const {
-    return myRhi.FindSupportedFormat( someCandidates, aTiling, someFeatures );
-}
-
-VkFormat Vk_Renderer::FindDepthFormat() const {
-    return myRhi.FindDepthFormat();
-}
-
-bool Vk_Renderer::HasStencilComponent( VkFormat aFormat ) const {
-    return myRhi.HasStencilComponent( aFormat );
-}
-
-VkSampleCountFlagBits Vk_Renderer::GetMaxUsableSampleCount() const {
-    return myRhi.GetMaxUsableSampleCount();
+    return myRhi.PadUniformBufferSize( sizeof( Gpu_ObjectData ) );
 }
 
 void Vk_Renderer::BeginImGuiFrame() {
@@ -1318,6 +1336,14 @@ void Vk_Renderer::BeginImGuiFrame() {
 void Vk_Renderer::OnPlatformFrameStart( std::chrono::high_resolution_clock::time_point aFrameStart, float aDeltaSeconds ) {
     if ( myPlatformCtx.myHasLastFrameTime ) {
         myFrameStats.PushFrameTime( aDeltaSeconds * 1000.f );
+        // Export the completed frame before PrepareFrameCpu resets its draw counters.
+        if ( myFrameCtx.myFrameNumber > myPerfLastLoggedFrameNumber ) {
+            UtilPerfLog::AppendFrame( EngineConfig(), static_cast< uint64_t >( myFrameCtx.myFrameNumber - 1 ), myFrameStats.myFrameMs, myFrameStats.myDrawCalls,
+                                      myFrameStats.myVisibleOpaqueDraws + myFrameStats.myVisibleTransparentDraws, myPerfActiveViewCount,
+                                      Vk_RenderMaterialPathName( myRhi.myDeviceCtx.myMaterialPath ), myFrameStats.myFrameWorkMs, myFrameStats.myPresentWaitMs,
+                                      myFrameStats.myGpuFenceWaitMs, myFrameStats.myShadowDrawCalls, myFrameStats.myShadowRecordMs );
+            myPerfLastLoggedFrameNumber = myFrameCtx.myFrameNumber;
+        }
     }
     myPlatformCtx.myLastFrameTime    = aFrameStart;
     myPlatformCtx.myHasLastFrameTime = true;
@@ -1326,10 +1352,6 @@ void Vk_Renderer::OnPlatformFrameStart( std::chrono::high_resolution_clock::time
 void Vk_Renderer::SetFrameInputSampleTime( std::chrono::high_resolution_clock::time_point aSampleTime ) {
     myPlatformCtx.myFrameInputSampleTime    = aSampleTime;
     myPlatformCtx.myHasFrameInputSampleTime = true;
-}
-
-size_t Vk_Renderer::PadUniformBufferSize( size_t anOriginalSize ) const {
-    return myRhi.PadUniformBufferSize( anOriginalSize );
 }
 
 void Vk_Renderer::SetPlatformWindow( GLFWwindow* aWindow ) {

@@ -105,10 +105,10 @@ This epic replaces the earlier stopgap-oriented TAA hardening plan. The goal is 
 
 ## Immediate Active Slice
 
-- **Implemented:** `TAA-M1` stopgap removal and post source contract.
+- **S10 integration:** Bloom and tonemap use resolved HDR when TAA is enabled. S10 retains optional motion-dependent sharpening; the separate sharpening pass remains a follow-up.
 - **Implemented:** `TAA-M2` depth history plus world-position/projection-based previous-depth rejection.
 - **Implemented:** shader-side `TAA-M3` closest-depth velocity selection.
 - **Implemented:** core `TAA-M4` debug views for raw MV, jitter delta, de-jittered motion, depth rejection, history weight, clip amount, same-frame MV/jitter split, and amplified real-motion error. Debug output writes to a separate `TaaDebug` texture and does not poison TAA history.
 - **Next:** validate debug views manually on a static camera. Raw MV should match jitter delta, de-jittered motion should be near zero, and depth rejection should be green on stable surfaces after history warms up.
-- **Convention note:** TAA push constants pass jitter delta in screen/UV pixel convention, matching `motionVector = currUv - prevUv`. Because projection jitter is applied to `proj[2][0/1]` and camera-space visible geometry has `w = -z`, the screen-space jitter motion is `-(currJitterPx - prevJitterPx)`.
+- **Convention note:** S10 applies jitter proportional to clip `w`, so screen displacement is `+jitterPx`. With `motionVector = currUv - prevUv`, subtract `currJitterPx - prevJitterPx` from pixel motion for fixed-grid color history. Raster depth history uses the raw motion vector.
 - Do not continue tuning blend constants until the debug views prove the jitter/MV contract.

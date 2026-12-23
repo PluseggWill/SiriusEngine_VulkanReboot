@@ -9,6 +9,7 @@
 | What to build next (`[ ]` tasks, gates) | [`Active-Plan.md`](Active-Plan.md) |
 | What's done (sprint history) | [`Archived-Plan.md`](Archived-Plan.md) |
 | Stage 1 baseline / golden / handoff | [`forward-stage1.md`](forward-stage1.md) |
+| Vulkan / RHI 新手导读 | [`VulkanRhiGuide.md`](VulkanRhiGuide.md) |
 | Descriptor / UBO field layout (code) | `VulkanDesktop/RenderCore/Vk_DescriptorPolicy.h`, `Vk_Types.h` |
 | Lighting epics (closed Stage 1–3) | [`Archived/plans/`](Archived/plans/) — `forward-rendering-epic`, `hybrid-deferred-epic`, `ddgi-lighting-epic` |
 
@@ -51,7 +52,7 @@ flowchart TB
   subgraph RC [RenderCore/ — Vulkan backend]
     CORE[Vk_Renderer frame shell]
     BACKEND[Vk_RhiBackend · Vk_RhiDevice]
-  PEEL[Vk_FrameGraph · Vk_*_Record facades · Init still RC]
+    PEEL[Vk_HybridFrameExecutor · Vk_* adapter facades]
     TABLES[Vk_ResourceTables]
   end
 
@@ -87,7 +88,7 @@ On disk, `Gfx/` is subdivided into `Lighting/`, `PostEffect/`, `Shadow/`, `VFX/`
 
 **Migration note (locked 2026-07-24):** HybridDeferred **Record + Init** for AO / Hi-Z / Cluster / Soft / SSR / DDGI / Deferred draw / Post (images+compute+tonemap) / ShadowMap live in `Gfx_*Pass` via Rhi. **GBuffer/hybrid Begin/End** live in `Gfx_HybridDeferredPass`. FG Records bind `myGfx` handles; DescriptorSystem samples shadow via `myShadowMapState.myGfx`. Remaining RenderCore `Vk_*Pass` TUs are orchestration only: SPIR-V file load, WSI hybrid RP/FB + swapchain tonemap FB adopt, cross-pass GBuffer/IBL/shadow adopt for descriptor updates, CPU layout/history trackers (TAA/SSR/AO/DDGI/shadow depth). GBuffer/IBL image ownership and Forward path remain RenderCore. Closed epic: [`Archived/plans/gfx-rhi-ownership-completion_Plan.md`](Archived/plans/gfx-rhi-ownership-completion_Plan.md).
 
-**Gfx ↔ Rhi (locked):** Gfx obtains GPU effects only through `Rhi_*` opaque handles / command lists. Gfx must not include `RenderCore` or Vulkan headers. `Vk_RhiDevice` is an internal RenderCore factory that **implements** Rhi — not the public dialogue surface for Gfx.
+**Gfx ↔ Rhi (locked):** Gfx obtains GPU effects only through `Rhi_*` opaque handles / command lists. Gfx must not include `RenderCore` or Vulkan headers. `Vk_RhiBackend` implements the public Rhi surface; `Vk_RhiDevice` stores native instance/device state. Neither is a Gfx-facing API.
 
 **App ↔ RenderCore (locked):** `WorldState` + debug UI + **fly camera (`Gfx_RenderCamera`)** in **App**; **`Util_EngineConfig`** owned by `Application`. Per frame App builds `Gfx_FramePrepInput` + `Gfx_FrameDebugToggles` (incl. gpuCull / legacyDirectDraw / hybridDeferred policy), syncs `Vk_PrimaryCameraState`, runs CPU prep inputs, then `PrepareFrameCpu` / `DrawFrameGpu`. Init policy (`Vk_RenderFeatures`) is snapshotted at `BindEngineConfig`. Scene CPU bootstrap: `App_LoadSceneCpuState`; GPU load: `Vk_Renderer::LoadSceneGpuResources(const Gfx_SceneGpuLoadParams&)`. Recoverable swapchain/submit/present errors return `Vk_FrameResult` (skip frame or request shutdown) — no `throw` on those paths.
 
@@ -265,7 +266,7 @@ flowchart TB
   NEXT --> LATER
 ```
 
-**Policy:** CPU extract remains **source of truth** until **automated parity** proves GPU cull equivalent (fixed camera). Details: [`render-m2-prep_Plan.md`](render-m2-prep_Plan.md), Active-Plan **P2–P3**.
+**Policy:** CPU extract remains **source of truth** until **automated parity** proves GPU cull equivalent (fixed camera). Details: [`render-m2-prep_Plan.md`](Archived/plans/render-m2-prep_Plan.md), Active-Plan **P2–P3**.
 
 ### 5.2 Opaque vs transparent
 
@@ -383,7 +384,7 @@ flowchart TB
 | Stage | Opaque | Transparent | Shading note |
 |-------|--------|-------------|--------------|
 | **1** | Forward lit | Forward sorted | Blinn-Phong baseline; PBR fields uploaded not yet consumed — [`forward-stage1.md`](forward-stage1.md) |
-| **2** | G-buffer + clustered deferred | Forward over imported depth | Full PBR; indirect specular stack = prefilter mips + Lagarde/cone specular occlusion + optional local box probe + Hi-Z SSR (temporal lit HDR history). FG: `Shadow → GBuffer → ClusterBuild → DepthPyramid → SSR → AO → DDGI → ShadowAoSoft → Deferred → Transparent → Post`. SSR history updated after hybrid deferred resolve (`Vk_SsrPass::RecordHistoryUpdate`). **Temporal:** shared `Vk_TemporalState` (jitter + history reset); G-buffer MV (`RG16F`, `currUv−prevUv`) feeds TAA + AO temporal; SSR hit radiance uses shared `prevViewProj` (not surface MV). |
+| **2** | G-buffer + clustered deferred | Forward over imported depth | Full PBR; indirect specular stack = prefilter mips + Lagarde/cone specular occlusion + optional local box probe + screen-space SSR (base-depth-confirmed intersections, paired world-position / lit HDR history). FG: `Shadow → GBuffer → ClusterBuild → DepthPyramid → SSR → AO → DDGI → ShadowAoSoft → Deferred → Transparent → Post`. SSR history updated after hybrid deferred resolve (`Vk_SsrPass::RecordHistoryUpdate`). **Temporal:** shared `Vk_TemporalState` (jitter + history reset); G-buffer MV (`RG16F`, `currUv−prevUv`) feeds TAA + AO temporal; SSR hit radiance uses shared `prevViewProj` (not surface MV). |
 | **3** | Hybrid + optional DDGI | Unchanged policy | Preset-gated GI |
 
 **Compatibility:** geometry milestones (indirect, meshlets, mesh shader) change **submission**; lighting changes **pass topology** — do not couple sim code to renderer internals.
@@ -391,6 +392,13 @@ flowchart TB
 **When to implement:** Active-Plan gates (**G1** → FG v0 / Stage 2). Epic checklists stay in hybrid/deferred docs, not here.
 
 ---
+
+**DDGI policy (2026-09-19):** optional diffuse GI uses world-space LOD0 software BVH rays,
+GPU-baked diffuse/emissive material atlases, octahedral irradiance and distance-moment visibility.
+Previous probe atlases are immutable snapshots during compute feedback. Reset respects the
+staggered ray budget; camera motion does not reset GI. Geometry/material/grid changes refresh
+resources and descriptors before recording at a GPU-safe point. Auto-fit is optional and manual
+volumes persist when disabled. Limitations and acceptance: [DDGI refactor](DdgiRefactor-2026-09-19.md).
 
 ## 8. Long-term raster target
 
@@ -445,7 +453,7 @@ Not via scattered `if (feature)` in per-entity virtual calls. Target ownership: 
 | Risk | Guard |
 |------|-------|
 | Fake data-oriented (maps, smart pointers in hot loop) | Profile extract/sort/record |
-| Monolith orchestrator growth (`Vk_Renderer`) | Keep pass work in modules + `Vk_FrameGraph` nodes; preserve DTO boundaries |
+| Monolith orchestrator growth (`Vk_Renderer`) | Keep pass work in modules + `Vk_HybridFrameExecutor` plan nodes; preserve DTO boundaries |
 | GPU path without parity | Automated CPU vs GPU compare before drop fallback |
 | Permutation explosion | Preset maps to small offline subset |
 | Sim ↔ render coupling | Sim writes SoA only |

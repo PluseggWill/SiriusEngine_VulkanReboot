@@ -5,7 +5,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string] $RepoRoot = ""
+    [string] $RepoRoot = "",
+    [switch] $WorkingTree
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,10 +22,29 @@ if (-not (Test-Path $bat)) {
     throw "Shader compile script not found: $bat"
 }
 
+function Get-ArtifactHashes {
+    $result = @{}
+    $artifacts = @(Get-ChildItem (Join-Path $RepoRoot "VulkanDesktop/Shader_Generated") -File | Where-Object { $_.Extension -eq '.spv' -or $_.Name -like 'reflection_*.json' })
+    $artifacts += Get-ChildItem (Join-Path $RepoRoot "VulkanDesktop/Shader") -Filter 'DescriptorContract_*.json' -File
+    foreach ($artifact in $artifacts) { $result[$artifact.FullName] = (Get-FileHash $artifact.FullName -Algorithm SHA256).Hash }
+    return $result
+}
+
+if ($WorkingTree) { $before = Get-ArtifactHashes }
 Write-Host "Running CompileShader_Glslc.bat ..."
 cmd /c "call `"$bat`""
 if ($LASTEXITCODE -ne 0) {
     throw "CompileShader_Glslc.bat failed with exit $LASTEXITCODE"
+}
+
+if ($WorkingTree) {
+    $after = Get-ArtifactHashes
+    $different = @(@($before.Keys) + @($after.Keys) | Select-Object -Unique | Where-Object { $before[$_] -ne $after[$_] })
+    if ($different.Count -gt 0) {
+        throw "Working-tree shader outputs changed during regeneration: $($different -join ', ')"
+    }
+    Write-Host "Shader regeneration matches the working-tree snapshot." -ForegroundColor Green
+    exit 0
 }
 
 $gen = Join-Path $RepoRoot "VulkanDesktop\Shader_Generated"

@@ -6,6 +6,7 @@
 #include "../../Rhi/Rhi_Handles.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include <glm/glm.hpp>
@@ -25,17 +26,21 @@ struct TonemapPush {
 static_assert( sizeof( TonemapPush ) == 20, "TonemapPush must match Tonemap.frag" );
 
 struct TaaPush {
-    float historyBlend   = 0.0f;
-    float historyValid   = 0.0f;
-    float varianceGamma  = 0.0f;
-    float debugMode      = 0.0f;
+    float historyBlend  = 0.0f;
+    float historyValid  = 0.0f;
+    float varianceGamma = 0.0f;
+    float sharpen       = 0.0f;
+    // Current minus previous raster displacement, in pixels.
     float jitterDeltaPxX = 0.0f;
     float jitterDeltaPxY = 0.0f;
+    float jitterPxX      = 0.0f;
+    float jitterPxY      = 0.0f;
+    float debugMode      = 0.0f;
     float debugScale     = 1.0f;
     float debugUpdate    = 1.0f;
     alignas( 16 ) glm::mat4 prevViewProj{ 1.0f };
 };
-static_assert( sizeof( TaaPush ) == 96, "TaaPush must match TaaResolve.comp" );
+static_assert( offsetof( TaaPush, prevViewProj ) == 48 && sizeof( TaaPush ) == 112, "TaaPush must match TaaResolve.comp" );
 
 struct BloomGpu {
     Rhi_Pipeline       myThresholdPipeline{};
@@ -54,6 +59,7 @@ struct BloomInput {
     uint32_t         myWidth        = 0;
     uint32_t         myHeight       = 0;
     float            myThreshold    = 0.0f;
+    float            mySoftKnee     = 0.5f;
     Rhi_ImageLayout* mySourceLayout = nullptr;
     Rhi_ImageLayout* myPingLayout   = nullptr;
     Rhi_ImageLayout* myPongLayout   = nullptr;
@@ -125,6 +131,7 @@ struct PassState {
     Rhi_Texture myBloomPong{};
 
     Rhi_Sampler             mySceneSampler{};
+    Rhi_Sampler             myDepthSampler{};
     Rhi_DescriptorSetLayout myThresholdSetLayout{};
     Rhi_DescriptorSetLayout myBlurSetLayout{};
     Rhi_DescriptorSetLayout myTaaSetLayout{};
