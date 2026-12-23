@@ -288,7 +288,8 @@ namespace {
                                { "taaEnabled", aPost.myTaaEnabled },
                                { "taaBlend", aPost.myTaaBlend },
                                { "taaVarianceGamma", aPost.myTaaVarianceGamma },
-                               { "taaSharpen", aPost.myTaaSharpen },
+                               { "taaDebugMode", aPost.myTaaDebugMode },
+                               { "taaDebugHoldFrames", aPost.myTaaDebugHoldFrames },
                                { "tonemapEnabled", aPost.myTonemapEnabled },
                                { "bloomEnabled", aPost.myBloomEnabled },
                                { "bloomThreshold", aPost.myBloomThreshold },
@@ -309,8 +310,11 @@ namespace {
         if ( aJson.contains( "taaVarianceGamma" ) ) {
             aOut.myTaaVarianceGamma = aJson[ "taaVarianceGamma" ].get< float >();
         }
-        if ( aJson.contains( "taaSharpen" ) ) {
-            aOut.myTaaSharpen = aJson[ "taaSharpen" ].get< float >();
+        if ( aJson.contains( "taaDebugMode" ) ) {
+            aOut.myTaaDebugMode = aJson[ "taaDebugMode" ].get< int >();
+        }
+        if ( aJson.contains( "taaDebugHoldFrames" ) ) {
+            aOut.myTaaDebugHoldFrames = aJson[ "taaDebugHoldFrames" ].get< int >();
         }
         if ( aJson.contains( "tonemapEnabled" ) ) {
             aOut.myTonemapEnabled = aJson[ "tonemapEnabled" ].get< bool >();

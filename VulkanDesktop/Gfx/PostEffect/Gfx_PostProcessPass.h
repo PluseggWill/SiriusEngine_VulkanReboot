@@ -8,6 +8,8 @@
 #include <array>
 #include <cstdint>
 
+#include <glm/glm.hpp>
+
 // Module: Gfx_PostProcessPass — TAA / bloom / tonemap Init+Record via Rhi (no vulkan.h).
 namespace Gfx_PostProcessPass {
 
@@ -23,12 +25,17 @@ struct TonemapPush {
 static_assert( sizeof( TonemapPush ) == 20, "TonemapPush must match Tonemap.frag" );
 
 struct TaaPush {
-    float historyBlend  = 0.0f;
-    float historyValid  = 0.0f;
-    float varianceGamma = 0.0f;
-    float sharpen       = 0.0f;
+    float historyBlend   = 0.0f;
+    float historyValid   = 0.0f;
+    float varianceGamma  = 0.0f;
+    float debugMode      = 0.0f;
+    float jitterDeltaPxX = 0.0f;
+    float jitterDeltaPxY = 0.0f;
+    float debugScale     = 1.0f;
+    float debugUpdate    = 1.0f;
+    alignas( 16 ) glm::mat4 prevViewProj{ 1.0f };
 };
-static_assert( sizeof( TaaPush ) == 16, "TaaPush must match TaaResolve.comp" );
+static_assert( sizeof( TaaPush ) == 96, "TaaPush must match TaaResolve.comp" );
 
 struct BloomGpu {
     Rhi_Pipeline       myThresholdPipeline{};
@@ -38,18 +45,18 @@ struct BloomGpu {
     Rhi_PipelineLayout myBlurLayout{};
     Rhi_DescriptorSet  myBlurHorizSet{};
     Rhi_DescriptorSet  myBlurVertSet{};
-    Rhi_Texture        mySceneColor{};
+    Rhi_Texture        mySourceColor{};
     Rhi_Texture        myBloomPing{};
     Rhi_Texture        myBloomPong{};
 };
 
 struct BloomInput {
-    uint32_t         myWidth       = 0;
-    uint32_t         myHeight      = 0;
-    float            myThreshold   = 0.0f;
-    Rhi_ImageLayout* mySceneLayout = nullptr;
-    Rhi_ImageLayout* myPingLayout  = nullptr;
-    Rhi_ImageLayout* myPongLayout  = nullptr;
+    uint32_t         myWidth        = 0;
+    uint32_t         myHeight       = 0;
+    float            myThreshold    = 0.0f;
+    Rhi_ImageLayout* mySourceLayout = nullptr;
+    Rhi_ImageLayout* myPingLayout   = nullptr;
+    Rhi_ImageLayout* myPongLayout   = nullptr;
 };
 
 struct TaaGpu {
@@ -57,19 +64,29 @@ struct TaaGpu {
     Rhi_PipelineLayout myLayout{};
     Rhi_DescriptorSet  mySet{};
     Rhi_Texture        mySceneColor{};
+    Rhi_Texture        myCurrentDepth{};
+    Rhi_Texture        myWorldPosition{};
     Rhi_Texture        myResolved{};
+    Rhi_Texture        myDebug{};
     Rhi_Texture        myHistoryRead{};
     Rhi_Texture        myHistoryWrite{};
+    Rhi_Texture        myDepthHistoryRead{};
+    Rhi_Texture        myDepthHistoryWrite{};
 };
 
 struct TaaInput {
     uint32_t         myWidth  = 0;
     uint32_t         myHeight = 0;
     TaaPush          myPush{};
-    Rhi_ImageLayout* mySceneLayout        = nullptr;
-    Rhi_ImageLayout* myResolvedLayout     = nullptr;
-    Rhi_ImageLayout* myHistoryReadLayout  = nullptr;
-    Rhi_ImageLayout* myHistoryWriteLayout = nullptr;
+    Rhi_ImageLayout* mySceneLayout         = nullptr;
+    Rhi_ImageLayout* myCurrentDepthLayout  = nullptr;
+    Rhi_ImageLayout* myWorldPositionLayout = nullptr;
+    Rhi_ImageLayout* myResolvedLayout      = nullptr;
+    Rhi_ImageLayout* myDebugLayout         = nullptr;
+    Rhi_ImageLayout* myHistoryReadLayout   = nullptr;
+    Rhi_ImageLayout* myHistoryWriteLayout  = nullptr;
+    Rhi_ImageLayout* myDepthReadLayout     = nullptr;
+    Rhi_ImageLayout* myDepthWriteLayout    = nullptr;
 };
 
 struct TonemapGpu {
@@ -78,7 +95,7 @@ struct TonemapGpu {
     Rhi_DescriptorSet  mySet{};
     Rhi_RenderPass     myRenderPass{};
     Rhi_Framebuffer    myFramebuffer{};
-    Rhi_Texture        mySceneColor{};
+    Rhi_Texture        mySourceColor{};
     Rhi_Texture        myBloomPing{};
 };
 
@@ -88,7 +105,7 @@ struct TonemapInput {
     TonemapPush      myPush{};
     bool             myDebugLabels  = false;
     bool             myBloomEnabled = false;
-    Rhi_ImageLayout* mySceneLayout  = nullptr;
+    Rhi_ImageLayout* mySourceLayout = nullptr;
     Rhi_ImageLayout* myPingLayout   = nullptr;
 };
 
@@ -99,8 +116,11 @@ void RecordTonemap( Rhi_CommandList& aCmd, const TonemapGpu& aGpu, TonemapInput&
 struct PassState {
     Rhi_Texture mySceneColor{};
     Rhi_Texture myTaaResolved{};
+    Rhi_Texture myTaaDebug{};
     Rhi_Texture myTaaHistory0{};
     Rhi_Texture myTaaHistory1{};
+    Rhi_Texture myTaaDepthHistory0{};
+    Rhi_Texture myTaaDepthHistory1{};
     Rhi_Texture myBloomPing{};
     Rhi_Texture myBloomPong{};
 
@@ -161,6 +181,9 @@ struct DescriptorUpdateDesc {
     uint32_t    myTaaHistoryReadIndex = 0;            // history buffer to sample
     uint32_t    myFrameIndex          = 0xffffffffu;  // 0xffffffff = all frames; else only that slot
     Rhi_Texture myMotionVector{};                     // optional for TAA; skip TAA writes if empty
+    Rhi_Texture myCurrentDepth{};                     // optional for TAA; skip TAA writes if empty
+    Rhi_Texture myWorldPosition{};                    // optional for TAA; skip TAA writes if empty
+    Rhi_Texture myBloomSource{};                      // optional; defaults to scene color
 };
 
 struct TonemapInitDesc {
@@ -174,9 +197,10 @@ struct TonemapInitDesc {
 };
 
 struct TonemapDescriptorUpdateDesc {
-    uint32_t myFramesInFlight = kMaxFramesInFlight;
-    uint32_t myFrameIndex     = 0xffffffffu;  // 0xffffffff = all frames; else only that slot
-    bool     myUseTaaResolved = false;
+    uint32_t    myFramesInFlight = kMaxFramesInFlight;
+    uint32_t    myFrameIndex     = 0xffffffffu;  // 0xffffffff = all frames; else only that slot
+    bool        myUseTaaResolved = false;
+    Rhi_Texture mySourceOverride{};
 };
 
 [[nodiscard]] bool CreateOrRecreateImages( Rhi_Device& aDevice, const ImageInitDesc& aDesc, PassState& aState );

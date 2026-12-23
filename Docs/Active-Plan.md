@@ -106,6 +106,7 @@ Pass topology: [`EngineArchitecture.md`](EngineArchitecture.md) §7.
 | # | Landing | Where | Plan |
 |---|---------|-------|------|
 | — | **FND** render-foundation hardening | **#0 — before S10-H** | [`render-foundation-hardening_Plan.md`](render-foundation-hardening_Plan.md) |
+| — | **PBR** lighting realism hardening | S19/S20 reference epic | [`pbr-lighting-realism-epic_Plan.md`](pbr-lighting-realism-epic_Plan.md) |
 | — | **S10-H** clear **all** S10 content debt | **#1 — after FND** | [`Wishlist.md`](Wishlist.md) §S10-H |
 | 18 | Bindless layout codegen | S21 | shader-bindless-policy maint |
 | 41 | WSI maintenance1 | **S21** | vulkan-rhi-hardening §RHI-D |

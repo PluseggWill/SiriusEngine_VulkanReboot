@@ -40,6 +40,24 @@ VkExtent2D BloomExtent( const VkExtent2D& aFullExtent ) {
     return { std::max( 1u, aFullExtent.width / 2 ), std::max( 1u, aFullExtent.height / 2 ) };
 }
 
+bool UseTaaResolvedPostSource( const Vk_Renderer& aCore ) {
+    const auto& gfx = aCore.myPasses.myPostProcessState.myGfx;
+    return aCore.myPostSettings.myTaaEnabled && static_cast< bool >( gfx.myTaaResolved );
+}
+
+Rhi_Texture PostSourceTexture( const Vk_Renderer& aCore ) {
+    const auto& gfx = aCore.myPasses.myPostProcessState.myGfx;
+    return UseTaaResolvedPostSource( aCore ) ? gfx.myTaaResolved : gfx.mySceneColor;
+}
+
+Rhi_Texture TonemapSourceTexture( const Vk_Renderer& aCore ) {
+    const auto& gfx = aCore.myPasses.myPostProcessState.myGfx;
+    if ( aCore.myPostSettings.myTaaEnabled && aCore.myPostSettings.myTaaDebugMode > 0 && gfx.myTaaDebug ) {
+        return gfx.myTaaDebug;
+    }
+    return PostSourceTexture( aCore );
+}
+
 bool CreateOrRefreshImages( Vk_Renderer& aCore ) {
     if ( !aCore.myGfxRhiDevice ) {
         return false;
@@ -62,16 +80,15 @@ void UpdateComputeDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffff
         return;
     }
 
-    Rhi_Texture motion = RhiVulkan::TextureAdopt( rhi, aCore.myPasses.myGBufferState.myMotionVector.Image(), aCore.myPasses.myGBufferState.myMotionVector.ImageView(),
-                                                  VK_FORMAT_R16G16_SFLOAT, 1 );
-
     Gfx_PostProcessPass::DescriptorUpdateDesc desc{};
     desc.myFramesInFlight      = MAX_FRAMES_IN_FLIGHT;
     desc.myTaaHistoryReadIndex = 1u - state.myGfx.myTaaHistoryWriteIndex;
     desc.myFrameIndex          = aFrameIndex;
-    desc.myMotionVector        = motion;
+    desc.myMotionVector        = aCore.myPasses.myGBufferState.myGfx.myMotionVector;
+    desc.myCurrentDepth        = aCore.myPasses.myGBufferState.myGfx.myDepth;
+    desc.myWorldPosition       = aCore.myPasses.myGBufferState.myGfx.myWorldPosition;
+    desc.myBloomSource         = PostSourceTexture( aCore );
     Gfx_PostProcessPass::UpdateComputeDescriptors( rhi, desc, state.myGfx );
-    Rhi::DeviceDestroyTexture( rhi, motion );
 }
 
 void UpdateTonemapDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffffffffu ) {
@@ -85,6 +102,7 @@ void UpdateTonemapDescriptors( Vk_Renderer& aCore, uint32_t aFrameIndex = 0xffff
     desc.myFramesInFlight = MAX_FRAMES_IN_FLIGHT;
     desc.myFrameIndex     = aFrameIndex;
     desc.myUseTaaResolved = aCore.myPostSettings.myTaaEnabled && static_cast< bool >( state.myGfx.myTaaResolved );
+    desc.mySourceOverride = TonemapSourceTexture( aCore );
     Gfx_PostProcessPass::UpdateTonemapDescriptors( rhi, desc, state.myGfx );
 }
 
@@ -342,25 +360,29 @@ void RecordBloom( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFrameInde
     gpu.myBlurLayout        = gfx.myBlurLayout;
     gpu.myBlurHorizSet      = gfx.myBlurHorizSets[ aFrameIndex ];
     gpu.myBlurVertSet       = gfx.myBlurVertSets[ aFrameIndex ];
-    gpu.mySceneColor        = gfx.mySceneColor;
+    gpu.mySourceColor       = PostSourceTexture( aCore );
     gpu.myBloomPing         = gfx.myBloomPing;
     gpu.myBloomPong         = gfx.myBloomPong;
 
-    Rhi_ImageLayout sceneLayout = TextureLayout( aCore, gfx.mySceneColor );
-    Rhi_ImageLayout pingLayout  = TextureLayout( aCore, gfx.myBloomPing );
-    Rhi_ImageLayout pongLayout  = TextureLayout( aCore, gfx.myBloomPong );
+    if ( !post.myTaaEnabled ) {
+        UpdateComputeDescriptors( aCore, aFrameIndex );
+    }
+
+    Rhi_ImageLayout sourceLayout = TextureLayout( aCore, gpu.mySourceColor );
+    Rhi_ImageLayout pingLayout   = TextureLayout( aCore, gfx.myBloomPing );
+    Rhi_ImageLayout pongLayout   = TextureLayout( aCore, gfx.myBloomPong );
 
     Gfx_PostProcessPass::BloomInput input{};
-    input.myWidth       = bloomExtent.width;
-    input.myHeight      = bloomExtent.height;
-    input.myThreshold   = post.myBloomThreshold;
-    input.mySceneLayout = &sceneLayout;
-    input.myPingLayout  = &pingLayout;
-    input.myPongLayout  = &pongLayout;
+    input.myWidth        = bloomExtent.width;
+    input.myHeight       = bloomExtent.height;
+    input.myThreshold    = post.myBloomThreshold;
+    input.mySourceLayout = &sourceLayout;
+    input.myPingLayout   = &pingLayout;
+    input.myPongLayout   = &pongLayout;
 
     Gfx_PostProcessPass::RecordBloom( aCmd, gpu, input );
 
-    NoteTextureLayout( aCore, gfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, gpu.mySourceColor, sourceLayout );
     NoteTextureLayout( aCore, gfx.myBloomPing, pingLayout );
     NoteTextureLayout( aCore, gfx.myBloomPong, pongLayout );
 }
@@ -385,37 +407,65 @@ void RecordTaaResolve( Vk_Renderer& aCore, Rhi_CommandList& aCmd, uint32_t aFram
     const VkExtent2D extent = aCore.mySwapchainCtx.mySwapChainExtent;
 
     Gfx_PostProcessPass::TaaGpu gpu{};
-    gpu.myPipeline     = gfx.myTaaPipeline;
-    gpu.myLayout       = gfx.myTaaLayout;
-    gpu.mySet          = gfx.myTaaSets[ aFrameIndex ];
-    gpu.mySceneColor   = gfx.mySceneColor;
-    gpu.myResolved     = gfx.myTaaResolved;
-    gpu.myHistoryRead  = ( readIndex == 0u ) ? gfx.myTaaHistory0 : gfx.myTaaHistory1;
-    gpu.myHistoryWrite = ( writeIndex == 0u ) ? gfx.myTaaHistory0 : gfx.myTaaHistory1;
+    gpu.myPipeline          = gfx.myTaaPipeline;
+    gpu.myLayout            = gfx.myTaaLayout;
+    gpu.mySet               = gfx.myTaaSets[ aFrameIndex ];
+    gpu.mySceneColor        = gfx.mySceneColor;
+    gpu.myCurrentDepth      = aCore.myPasses.myGBufferState.myGfx.myDepth;
+    gpu.myWorldPosition     = aCore.myPasses.myGBufferState.myGfx.myWorldPosition;
+    gpu.myResolved          = gfx.myTaaResolved;
+    gpu.myDebug             = gfx.myTaaDebug;
+    gpu.myHistoryRead       = ( readIndex == 0u ) ? gfx.myTaaHistory0 : gfx.myTaaHistory1;
+    gpu.myHistoryWrite      = ( writeIndex == 0u ) ? gfx.myTaaHistory0 : gfx.myTaaHistory1;
+    gpu.myDepthHistoryRead  = ( readIndex == 0u ) ? gfx.myTaaDepthHistory0 : gfx.myTaaDepthHistory1;
+    gpu.myDepthHistoryWrite = ( writeIndex == 0u ) ? gfx.myTaaDepthHistory0 : gfx.myTaaDepthHistory1;
 
-    Rhi_ImageLayout sceneLayout     = TextureLayout( aCore, gfx.mySceneColor );
-    Rhi_ImageLayout resolvedLayout  = TextureLayout( aCore, gfx.myTaaResolved );
-    Rhi_ImageLayout histReadLayout  = TextureLayout( aCore, gpu.myHistoryRead );
-    Rhi_ImageLayout histWriteLayout = TextureLayout( aCore, gpu.myHistoryWrite );
+    Rhi_ImageLayout sceneLayout         = TextureLayout( aCore, gfx.mySceneColor );
+    Rhi_ImageLayout currentDepthLayout  = TextureLayout( aCore, gpu.myCurrentDepth );
+    Rhi_ImageLayout worldPositionLayout = TextureLayout( aCore, gpu.myWorldPosition );
+    Rhi_ImageLayout resolvedLayout      = TextureLayout( aCore, gfx.myTaaResolved );
+    Rhi_ImageLayout debugLayout         = TextureLayout( aCore, gfx.myTaaDebug );
+    Rhi_ImageLayout histReadLayout      = TextureLayout( aCore, gpu.myHistoryRead );
+    Rhi_ImageLayout histWriteLayout     = TextureLayout( aCore, gpu.myHistoryWrite );
+    Rhi_ImageLayout depthReadLayout     = TextureLayout( aCore, gpu.myDepthHistoryRead );
+    Rhi_ImageLayout depthWriteLayout    = TextureLayout( aCore, gpu.myDepthHistoryWrite );
 
     Gfx_PostProcessPass::TaaInput input{};
-    input.myWidth              = extent.width;
-    input.myHeight             = extent.height;
-    input.myPush.historyBlend  = post.myTaaBlend;
-    input.myPush.historyValid  = ( aCore.myTemporalState.myHistoryValid && gfx.myTaaHistoryReady ) ? 1.0f : 0.0f;
-    input.myPush.varianceGamma = post.myTaaVarianceGamma;
-    input.myPush.sharpen       = post.myTaaSharpen;
-    input.mySceneLayout        = &sceneLayout;
-    input.myResolvedLayout     = &resolvedLayout;
-    input.myHistoryReadLayout  = &histReadLayout;
-    input.myHistoryWriteLayout = &histWriteLayout;
+    input.myWidth                   = extent.width;
+    input.myHeight                  = extent.height;
+    input.myPush.historyBlend       = post.myTaaBlend;
+    input.myPush.historyValid       = ( aCore.myTemporalState.myHistoryValid && gfx.myTaaHistoryReady ) ? 1.0f : 0.0f;
+    input.myPush.varianceGamma      = post.myTaaVarianceGamma;
+    input.myPush.debugMode          = static_cast< float >( std::clamp( post.myTaaDebugMode, 0, 8 ) );
+    const glm::vec2 jitterDeltaPx   = aCore.myTemporalState.myJitterPixel - aCore.myTemporalState.myPrevJitterPixel;
+    const glm::vec2 jitterDeltaUvPx = -jitterDeltaPx;
+    input.myPush.jitterDeltaPxX     = jitterDeltaUvPx.x;
+    input.myPush.jitterDeltaPxY     = jitterDeltaUvPx.y;
+    input.myPush.debugScale         = 1.0f;
+    const uint32_t debugHoldFrames  = static_cast< uint32_t >( std::max( post.myTaaDebugHoldFrames, 1 ) );
+    input.myPush.debugUpdate        = ( post.myTaaDebugMode <= 0 || ( aCore.myFrameCtx.myFrameNumber % debugHoldFrames ) == 0u ) ? 1.0f : 0.0f;
+    input.myPush.prevViewProj       = aCore.myTemporalState.myPrevViewProj;
+    input.mySceneLayout             = &sceneLayout;
+    input.myCurrentDepthLayout      = &currentDepthLayout;
+    input.myWorldPositionLayout     = &worldPositionLayout;
+    input.myResolvedLayout          = &resolvedLayout;
+    input.myDebugLayout             = &debugLayout;
+    input.myHistoryReadLayout       = &histReadLayout;
+    input.myHistoryWriteLayout      = &histWriteLayout;
+    input.myDepthReadLayout         = &depthReadLayout;
+    input.myDepthWriteLayout        = &depthWriteLayout;
 
     Gfx_PostProcessPass::RecordTaa( aCmd, gpu, input );
 
     NoteTextureLayout( aCore, gfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, gpu.myCurrentDepth, currentDepthLayout );
+    NoteTextureLayout( aCore, gpu.myWorldPosition, worldPositionLayout );
     NoteTextureLayout( aCore, gfx.myTaaResolved, resolvedLayout );
+    NoteTextureLayout( aCore, gfx.myTaaDebug, debugLayout );
     NoteTextureLayout( aCore, gpu.myHistoryRead, histReadLayout );
     NoteTextureLayout( aCore, gpu.myHistoryWrite, histWriteLayout );
+    NoteTextureLayout( aCore, gpu.myDepthHistoryRead, depthReadLayout );
+    NoteTextureLayout( aCore, gpu.myDepthHistoryWrite, depthWriteLayout );
     gfx.myTaaHistoryWriteIndex = 1u - gfx.myTaaHistoryWriteIndex;
     gfx.myTaaHistoryReady      = true;
 }
@@ -496,18 +546,18 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
     // Per-frame borrow of swapchain WSI objects; released right after RecordTonemap.
     gpu.myRenderPass  = RhiVulkan::RenderPassAdopt( aCore.myGfxRhiDevice, aCore.mySwapchainCtx.myRenderPass );
     gpu.myFramebuffer = RhiVulkan::FramebufferAdopt( aCore.myGfxRhiDevice, aCore.mySwapchainCtx.mySwapChainFrameBuffers[ aImageIndex ] );
-    gpu.mySceneColor  = state.myGfx.mySceneColor;
+    gpu.mySourceColor = TonemapSourceTexture( aCore );
     gpu.myBloomPing   = state.myGfx.myBloomPing;
 
-    Rhi_ImageLayout sceneLayout = TextureLayout( aCore, state.myGfx.mySceneColor );
-    Rhi_ImageLayout pingLayout  = TextureLayout( aCore, state.myGfx.myBloomPing );
+    Rhi_ImageLayout sourceLayout = TextureLayout( aCore, gpu.mySourceColor );
+    Rhi_ImageLayout pingLayout   = TextureLayout( aCore, state.myGfx.myBloomPing );
 
     Gfx_PostProcessPass::TonemapInput input{};
     input.myWidth               = extent.width;
     input.myHeight              = extent.height;
     input.myDebugLabels         = aCore.AreCommandDebugLabelsEnabled();
     input.myBloomEnabled        = post.myBloomEnabled;
-    input.mySceneLayout         = &sceneLayout;
+    input.mySourceLayout        = &sourceLayout;
     input.myPingLayout          = &pingLayout;
     input.myPush.exposure       = post.myExposure;
     input.myPush.bloomIntensity = post.myBloomIntensity;
@@ -520,7 +570,7 @@ void RecordPost( Vk_Renderer& aCore, VkCommandBuffer aCommandBuffer, uint32_t aI
     Rhi::DeviceDestroyRenderPass( aCore.myGfxRhiDevice, gpu.myRenderPass );
     Rhi::DeviceDestroyFramebuffer( aCore.myGfxRhiDevice, gpu.myFramebuffer );
 
-    NoteTextureLayout( aCore, state.myGfx.mySceneColor, sceneLayout );
+    NoteTextureLayout( aCore, gpu.mySourceColor, sourceLayout );
     NoteTextureLayout( aCore, state.myGfx.myBloomPing, pingLayout );
 }
 

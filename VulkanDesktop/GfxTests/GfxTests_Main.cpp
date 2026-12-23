@@ -677,6 +677,20 @@ void TestTemporalHaltonJitter() {
     const glm::mat4 jittered = Gfx_TemporalJitter::ApplyToProjection( proj, jitter1 );
     Expect( jittered[ 2 ][ 0 ] != proj[ 2 ][ 0 ], "projection jitter modifies clip X" );
     Expect( jittered[ 2 ][ 1 ] != proj[ 2 ][ 1 ], "projection jitter modifies clip Y" );
+
+    glm::mat4 vkProj = proj;
+    vkProj[ 1 ][ 1 ] *= -1.0f;
+    const glm::mat4 vkJittered = Gfx_TemporalJitter::ApplyToProjection( vkProj, jitter1 );
+    const glm::vec4 viewCenter = glm::vec4( 0.0f, 0.0f, -5.0f, 1.0f );
+    const auto      projectUv  = []( const glm::mat4& aProj, const glm::vec4& aViewPos ) {
+        const glm::vec4 clip = aProj * aViewPos;
+        return glm::vec2( clip ) / clip.w * 0.5f + glm::vec2( 0.5f );
+    };
+    const glm::vec2 uvBase      = projectUv( vkProj, viewCenter );
+    const glm::vec2 uvJittered  = projectUv( vkJittered, viewCenter );
+    const glm::vec2 jitterPx    = glm::vec2( jitter1.x * 1920.0f * 0.5f, jitter1.y * 1080.0f * 0.5f );
+    const glm::vec2 screenDelta = ( uvJittered - uvBase ) * glm::vec2( 1920.0f, 1080.0f );
+    Expect( glm::length( screenDelta + jitterPx ) < 1e-4f, "projection jitter screen displacement is -jitterPx in currUv-prevUv convention" );
 }
 
 void TestRhiDeviceHeadlessConstruct() {

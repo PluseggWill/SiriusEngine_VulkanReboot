@@ -934,8 +934,9 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     }
 
     if ( myTemporalState.myPrevViewProjValid ) {
-        myTemporalState.myPrevViewProj = myTemporalState.myCurrViewProj;
-        myTemporalState.myHistoryValid = true;
+        myTemporalState.myPrevViewProj    = myTemporalState.myCurrViewProj;
+        myTemporalState.myPrevJitterPixel = myTemporalState.myJitterPixel;
+        myTemporalState.myHistoryValid    = true;
     }
 
     myFrameCtx.myFrameNumber++;

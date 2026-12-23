@@ -48,11 +48,24 @@ Rhi_Texture CreateHdrTexture( Rhi_Device& aDevice, uint32_t aWidth, uint32_t aHe
     return Rhi::DeviceCreateTexture( aDevice, desc );
 }
 
+Rhi_Texture CreateDepthHistoryTexture( Rhi_Device& aDevice, uint32_t aWidth, uint32_t aHeight ) {
+    Rhi::TextureDesc desc{};
+    desc.myWidth  = aWidth;
+    desc.myHeight = aHeight;
+    desc.myFormat = Rhi_Format::R32_Sfloat;
+    desc.myUsage  = Rhi_ImageUsage::Sampled | Rhi_ImageUsage::Storage;
+    desc.myMemory = Rhi_MemoryUsage::GpuOnly;
+    return Rhi::DeviceCreateTexture( aDevice, desc );
+}
+
 void DestroyImagesOnly( Rhi_Device& aDevice, Gfx_PostProcessPass::PassState& aState ) {
     Rhi::DeviceDestroyTexture( aDevice, aState.mySceneColor );
     Rhi::DeviceDestroyTexture( aDevice, aState.myTaaResolved );
+    Rhi::DeviceDestroyTexture( aDevice, aState.myTaaDebug );
     Rhi::DeviceDestroyTexture( aDevice, aState.myTaaHistory0 );
     Rhi::DeviceDestroyTexture( aDevice, aState.myTaaHistory1 );
+    Rhi::DeviceDestroyTexture( aDevice, aState.myTaaDepthHistory0 );
+    Rhi::DeviceDestroyTexture( aDevice, aState.myTaaDepthHistory1 );
     Rhi::DeviceDestroyTexture( aDevice, aState.myBloomPing );
     Rhi::DeviceDestroyTexture( aDevice, aState.myBloomPong );
     aState.myWidth       = 0;
@@ -85,14 +98,18 @@ bool CreateOrRecreateImages( Rhi_Device& aDevice, const ImageInitDesc& aDesc, Pa
     const Rhi_ImageUsage historyUsage  = Rhi_ImageUsage::Sampled | Rhi_ImageUsage::Storage | Rhi_ImageUsage::TransferDst | Rhi_ImageUsage::TransferSrc;
     const Rhi_ImageUsage bloomUsage    = Rhi_ImageUsage::Sampled | Rhi_ImageUsage::Storage;
 
-    aState.mySceneColor  = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, sceneUsage );
-    aState.myTaaResolved = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, resolvedUsage );
-    aState.myTaaHistory0 = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, historyUsage );
-    aState.myTaaHistory1 = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, historyUsage );
-    aState.myBloomPing   = CreateHdrTexture( aDevice, bloomW, bloomH, bloomUsage );
-    aState.myBloomPong   = CreateHdrTexture( aDevice, bloomW, bloomH, bloomUsage );
+    aState.mySceneColor       = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, sceneUsage );
+    aState.myTaaResolved      = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, resolvedUsage );
+    aState.myTaaDebug         = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, resolvedUsage );
+    aState.myTaaHistory0      = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, historyUsage );
+    aState.myTaaHistory1      = CreateHdrTexture( aDevice, aDesc.myWidth, aDesc.myHeight, historyUsage );
+    aState.myTaaDepthHistory0 = CreateDepthHistoryTexture( aDevice, aDesc.myWidth, aDesc.myHeight );
+    aState.myTaaDepthHistory1 = CreateDepthHistoryTexture( aDevice, aDesc.myWidth, aDesc.myHeight );
+    aState.myBloomPing        = CreateHdrTexture( aDevice, bloomW, bloomH, bloomUsage );
+    aState.myBloomPong        = CreateHdrTexture( aDevice, bloomW, bloomH, bloomUsage );
 
-    if ( !aState.mySceneColor || !aState.myTaaResolved || !aState.myTaaHistory0 || !aState.myTaaHistory1 || !aState.myBloomPing || !aState.myBloomPong ) {
+    if ( !aState.mySceneColor || !aState.myTaaResolved || !aState.myTaaDebug || !aState.myTaaHistory0 || !aState.myTaaHistory1 || !aState.myTaaDepthHistory0
+         || !aState.myTaaDepthHistory1 || !aState.myBloomPing || !aState.myBloomPong ) {
         DestroyImagesOnly( aDevice, aState );
         return false;
     }
@@ -136,11 +153,16 @@ bool CreateComputeResources( Rhi_Device& aDevice, const ComputeInitDesc& aDesc, 
     blurLayoutDesc.myBindingCount = static_cast< uint32_t >( blurBindings.size() );
     aState.myBlurSetLayout        = Rhi::DeviceCreateDescriptorSetLayout( aDevice, blurLayoutDesc );
 
-    const std::array< Rhi::DescriptorSetLayoutBinding, 4 > taaBindings = { {
+    const std::array< Rhi::DescriptorSetLayoutBinding, 9 > taaBindings = { {
         { 0, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
         { 1, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
         { 2, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
-        { 3, Rhi_DescriptorType::StorageImage, 1, Rhi_ShaderStage::Compute },
+        { 3, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
+        { 4, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
+        { 5, Rhi_DescriptorType::StorageImage, 1, Rhi_ShaderStage::Compute },
+        { 6, Rhi_DescriptorType::StorageImage, 1, Rhi_ShaderStage::Compute },
+        { 7, Rhi_DescriptorType::StorageImage, 1, Rhi_ShaderStage::Compute },
+        { 8, Rhi_DescriptorType::CombinedImageSampler, 1, Rhi_ShaderStage::Compute },
     } };
     Rhi::DescriptorSetLayoutDesc                           taaLayoutDesc{};
     taaLayoutDesc.myBindings     = taaBindings.data();
@@ -176,8 +198,8 @@ bool CreateComputeResources( Rhi_Device& aDevice, const ComputeInitDesc& aDesc, 
 
     const uint32_t                                 frames    = aDesc.myFramesInFlight > 0u ? aDesc.myFramesInFlight : kMaxFramesInFlight;
     const std::array< Rhi::DescriptorPoolSize, 2 > poolSizes = { {
-        { Rhi_DescriptorType::CombinedImageSampler, frames * 8u },
-        { Rhi_DescriptorType::StorageImage, frames * 6u },
+        { Rhi_DescriptorType::CombinedImageSampler, frames * 11u },
+        { Rhi_DescriptorType::StorageImage, frames * 9u },
     } };
     Rhi::DescriptorPoolDesc                        poolDesc{};
     poolDesc.myMaxSets       = frames * 4u;
@@ -211,6 +233,7 @@ void UpdateComputeDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& 
 
     const uint32_t    frames      = aDesc.myFramesInFlight > 0u ? aDesc.myFramesInFlight : kMaxFramesInFlight;
     const Rhi_Texture historyRead = ( aDesc.myTaaHistoryReadIndex % 2u == 0u ) ? aState.myTaaHistory0 : aState.myTaaHistory1;
+    const Rhi_Texture bloomSource = aDesc.myBloomSource ? aDesc.myBloomSource : aState.mySceneColor;
     const uint32_t    begin       = ( aDesc.myFrameIndex == 0xffffffffu ) ? 0u : aDesc.myFrameIndex;
     const uint32_t    end         = ( aDesc.myFrameIndex == 0xffffffffu ) ? frames : ( aDesc.myFrameIndex + 1u );
     if ( begin >= frames || begin >= end ) {
@@ -219,7 +242,7 @@ void UpdateComputeDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& 
 
     for ( uint32_t i = begin; i < end && i < frames; ++i ) {
         const std::array< Rhi::DescriptorImageWrite, 2 > threshold = { {
-            { aState.myThresholdSets[ i ], 0, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, aState.mySceneColor, Rhi_ImageLayout::ShaderReadOnly },
+            { aState.myThresholdSets[ i ], 0, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, bloomSource, Rhi_ImageLayout::ShaderReadOnly },
             { aState.myThresholdSets[ i ], 1, Rhi_DescriptorType::StorageImage, {}, aState.myBloomPing, Rhi_ImageLayout::General },
         } };
         Rhi::DeviceUpdateDescriptorImages( aDevice, threshold.data(), static_cast< uint32_t >( threshold.size() ) );
@@ -236,12 +259,19 @@ void UpdateComputeDescriptors( Rhi_Device& aDevice, const DescriptorUpdateDesc& 
         } };
         Rhi::DeviceUpdateDescriptorImages( aDevice, blurV.data(), static_cast< uint32_t >( blurV.size() ) );
 
-        if ( aDesc.myMotionVector ) {
-            const std::array< Rhi::DescriptorImageWrite, 4 > taa = { {
+        if ( aDesc.myMotionVector && aDesc.myCurrentDepth && aDesc.myWorldPosition ) {
+            const Rhi_Texture depthHistoryRead                   = ( aDesc.myTaaHistoryReadIndex % 2u == 0u ) ? aState.myTaaDepthHistory0 : aState.myTaaDepthHistory1;
+            const Rhi_Texture depthHistoryWrite                  = ( aDesc.myTaaHistoryReadIndex % 2u == 0u ) ? aState.myTaaDepthHistory1 : aState.myTaaDepthHistory0;
+            const std::array< Rhi::DescriptorImageWrite, 9 > taa = { {
                 { aState.myTaaSets[ i ], 0, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, aState.mySceneColor, Rhi_ImageLayout::ShaderReadOnly },
                 { aState.myTaaSets[ i ], 1, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, historyRead, Rhi_ImageLayout::ShaderReadOnly },
                 { aState.myTaaSets[ i ], 2, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, aDesc.myMotionVector, Rhi_ImageLayout::ShaderReadOnly },
-                { aState.myTaaSets[ i ], 3, Rhi_DescriptorType::StorageImage, {}, aState.myTaaResolved, Rhi_ImageLayout::General },
+                { aState.myTaaSets[ i ], 3, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, aDesc.myCurrentDepth, Rhi_ImageLayout::DepthStencilReadOnly },
+                { aState.myTaaSets[ i ], 4, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, depthHistoryRead, Rhi_ImageLayout::ShaderReadOnly },
+                { aState.myTaaSets[ i ], 5, Rhi_DescriptorType::StorageImage, {}, aState.myTaaResolved, Rhi_ImageLayout::General },
+                { aState.myTaaSets[ i ], 6, Rhi_DescriptorType::StorageImage, {}, depthHistoryWrite, Rhi_ImageLayout::General },
+                { aState.myTaaSets[ i ], 7, Rhi_DescriptorType::StorageImage, {}, aState.myTaaDebug, Rhi_ImageLayout::General },
+                { aState.myTaaSets[ i ], 8, Rhi_DescriptorType::CombinedImageSampler, aState.mySceneSampler, aDesc.myWorldPosition, Rhi_ImageLayout::ShaderReadOnly },
             } };
             Rhi::DeviceUpdateDescriptorImages( aDevice, taa.data(), static_cast< uint32_t >( taa.size() ) );
         }
@@ -431,9 +461,10 @@ void UpdateTonemapDescriptors( Rhi_Device& aDevice, const TonemapDescriptorUpdat
     }
 
     const uint32_t    frames = aDesc.myFramesInFlight > 0u ? aDesc.myFramesInFlight : kMaxFramesInFlight;
-    const Rhi_Texture scene  = ( aDesc.myUseTaaResolved && aState.myTaaResolved ) ? aState.myTaaResolved : aState.mySceneColor;
-    const uint32_t    begin  = ( aDesc.myFrameIndex == 0xffffffffu ) ? 0u : aDesc.myFrameIndex;
-    const uint32_t    end    = ( aDesc.myFrameIndex == 0xffffffffu ) ? frames : ( aDesc.myFrameIndex + 1u );
+    const Rhi_Texture scene =
+        aDesc.mySourceOverride ? aDesc.mySourceOverride : ( ( aDesc.myUseTaaResolved && aState.myTaaResolved ) ? aState.myTaaResolved : aState.mySceneColor );
+    const uint32_t begin = ( aDesc.myFrameIndex == 0xffffffffu ) ? 0u : aDesc.myFrameIndex;
+    const uint32_t end   = ( aDesc.myFrameIndex == 0xffffffffu ) ? frames : ( aDesc.myFrameIndex + 1u );
     if ( begin >= frames || begin >= end || !scene || !aState.myBloomPing ) {
         return;
     }
@@ -481,6 +512,17 @@ void EnsureSceneShaderRead( Rhi_CommandList& aCmd, Rhi_Texture aScene, Rhi_Image
     aLayout = Rhi_ImageLayout::ShaderReadOnly;
 }
 
+void EnsureDepthShaderRead( Rhi_CommandList& aCmd, Rhi_Texture aDepth, Rhi_ImageLayout& aLayout ) {
+    if ( aLayout == Rhi_ImageLayout::DepthStencilReadOnly ) {
+        return;
+    }
+    if ( aLayout != Rhi_ImageLayout::Undefined ) {
+        Barrier( aCmd, aDepth, aLayout, Rhi_ImageLayout::DepthStencilReadOnly, Rhi_Access::DepthStencilRW, Rhi_Access::ShaderRead,
+                 Rhi_PipelineStage::EarlyFragmentTests | Rhi_PipelineStage::LateFragmentTests, Rhi_PipelineStage::ComputeShader );
+    }
+    aLayout = Rhi_ImageLayout::DepthStencilReadOnly;
+}
+
 void EnsureGeneralForWrite( Rhi_CommandList& aCmd, Rhi_Texture aTex, Rhi_ImageLayout& aLayout ) {
     if ( aLayout == Rhi_ImageLayout::General ) {
         return;
@@ -504,14 +546,14 @@ void EnsureGeneralForWrite( Rhi_CommandList& aCmd, Rhi_Texture aTex, Rhi_ImageLa
 namespace Gfx_PostProcessPass {
 
 void RecordBloom( Rhi_CommandList& aCmd, const BloomGpu& aGpu, BloomInput& aInput ) {
-    if ( aInput.myWidth == 0 || aInput.myHeight == 0 || aInput.mySceneLayout == nullptr || aInput.myPingLayout == nullptr || aInput.myPongLayout == nullptr ) {
+    if ( aInput.myWidth == 0 || aInput.myHeight == 0 || aInput.mySourceLayout == nullptr || aInput.myPingLayout == nullptr || aInput.myPongLayout == nullptr ) {
         return;
     }
     if ( !Rhi::CommandListIsRecordingReady( aCmd ) ) {
         return;
     }
 
-    EnsureSceneShaderRead( aCmd, aGpu.mySceneColor, *aInput.mySceneLayout, Rhi_PipelineStage::ComputeShader );
+    EnsureSceneShaderRead( aCmd, aGpu.mySourceColor, *aInput.mySourceLayout, Rhi_PipelineStage::ComputeShader );
     EnsureGeneralForWrite( aCmd, aGpu.myBloomPing, *aInput.myPingLayout );
     EnsureGeneralForWrite( aCmd, aGpu.myBloomPong, *aInput.myPongLayout );
 
@@ -553,8 +595,9 @@ void RecordBloom( Rhi_CommandList& aCmd, const BloomGpu& aGpu, BloomInput& aInpu
 }
 
 void RecordTaa( Rhi_CommandList& aCmd, const TaaGpu& aGpu, TaaInput& aInput ) {
-    if ( aInput.myWidth == 0 || aInput.myHeight == 0 || aInput.mySceneLayout == nullptr || aInput.myResolvedLayout == nullptr || aInput.myHistoryReadLayout == nullptr
-         || aInput.myHistoryWriteLayout == nullptr ) {
+    if ( aInput.myWidth == 0 || aInput.myHeight == 0 || aInput.mySceneLayout == nullptr || aInput.myCurrentDepthLayout == nullptr || aInput.myWorldPositionLayout == nullptr
+         || aInput.myResolvedLayout == nullptr || aInput.myDebugLayout == nullptr || aInput.myHistoryReadLayout == nullptr || aInput.myHistoryWriteLayout == nullptr
+         || aInput.myDepthReadLayout == nullptr || aInput.myDepthWriteLayout == nullptr ) {
         return;
     }
     if ( !Rhi::CommandListIsRecordingReady( aCmd ) ) {
@@ -562,6 +605,8 @@ void RecordTaa( Rhi_CommandList& aCmd, const TaaGpu& aGpu, TaaInput& aInput ) {
     }
 
     EnsureSceneShaderRead( aCmd, aGpu.mySceneColor, *aInput.mySceneLayout, Rhi_PipelineStage::ComputeShader );
+    EnsureDepthShaderRead( aCmd, aGpu.myCurrentDepth, *aInput.myCurrentDepthLayout );
+    EnsureSceneShaderRead( aCmd, aGpu.myWorldPosition, *aInput.myWorldPositionLayout, Rhi_PipelineStage::ComputeShader );
 
     if ( *aInput.myHistoryReadLayout != Rhi_ImageLayout::ShaderReadOnly ) {
         Rhi_Access        srcAccess = Rhi_Access::None;
@@ -573,6 +618,18 @@ void RecordTaa( Rhi_CommandList& aCmd, const TaaGpu& aGpu, TaaInput& aInput ) {
         Barrier( aCmd, aGpu.myHistoryRead, *aInput.myHistoryReadLayout, Rhi_ImageLayout::ShaderReadOnly, srcAccess, Rhi_Access::ShaderRead, srcStage,
                  Rhi_PipelineStage::ComputeShader );
         *aInput.myHistoryReadLayout = Rhi_ImageLayout::ShaderReadOnly;
+    }
+
+    if ( *aInput.myDepthReadLayout != Rhi_ImageLayout::ShaderReadOnly ) {
+        Rhi_Access        srcAccess = Rhi_Access::None;
+        Rhi_PipelineStage srcStage  = Rhi_PipelineStage::TopOfPipe;
+        if ( *aInput.myDepthReadLayout == Rhi_ImageLayout::General ) {
+            srcAccess = Rhi_Access::ShaderWrite;
+            srcStage  = Rhi_PipelineStage::ComputeShader;
+        }
+        Barrier( aCmd, aGpu.myDepthHistoryRead, *aInput.myDepthReadLayout, Rhi_ImageLayout::ShaderReadOnly, srcAccess, Rhi_Access::ShaderRead, srcStage,
+                 Rhi_PipelineStage::ComputeShader );
+        *aInput.myDepthReadLayout = Rhi_ImageLayout::ShaderReadOnly;
     }
 
     if ( *aInput.myResolvedLayout != Rhi_ImageLayout::General ) {
@@ -590,6 +647,29 @@ void RecordTaa( Rhi_CommandList& aCmd, const TaaGpu& aGpu, TaaInput& aInput ) {
         *aInput.myResolvedLayout = Rhi_ImageLayout::General;
     }
 
+    if ( *aInput.myDebugLayout != Rhi_ImageLayout::General ) {
+        Rhi_Access        srcAccess = Rhi_Access::None;
+        Rhi_PipelineStage srcStage  = Rhi_PipelineStage::TopOfPipe;
+        if ( *aInput.myDebugLayout == Rhi_ImageLayout::ShaderReadOnly ) {
+            srcAccess = Rhi_Access::ShaderRead;
+            srcStage  = Rhi_PipelineStage::FragmentShader | Rhi_PipelineStage::ComputeShader;
+        }
+        Barrier( aCmd, aGpu.myDebug, *aInput.myDebugLayout, Rhi_ImageLayout::General, srcAccess, Rhi_Access::ShaderWrite, srcStage, Rhi_PipelineStage::ComputeShader );
+        *aInput.myDebugLayout = Rhi_ImageLayout::General;
+    }
+
+    if ( *aInput.myDepthWriteLayout != Rhi_ImageLayout::General ) {
+        Rhi_Access        srcAccess = Rhi_Access::None;
+        Rhi_PipelineStage srcStage  = Rhi_PipelineStage::TopOfPipe;
+        if ( *aInput.myDepthWriteLayout == Rhi_ImageLayout::ShaderReadOnly ) {
+            srcAccess = Rhi_Access::ShaderRead;
+            srcStage  = Rhi_PipelineStage::ComputeShader | Rhi_PipelineStage::FragmentShader;
+        }
+        Barrier( aCmd, aGpu.myDepthHistoryWrite, *aInput.myDepthWriteLayout, Rhi_ImageLayout::General, srcAccess, Rhi_Access::ShaderWrite, srcStage,
+                 Rhi_PipelineStage::ComputeShader );
+        *aInput.myDepthWriteLayout = Rhi_ImageLayout::General;
+    }
+
     Rhi::CommandListBindPipeline( aCmd, Rhi_PipelineBindPoint::Compute, aGpu.myPipeline );
     Rhi::CommandListBindDescriptorSet( aCmd, Rhi_PipelineBindPoint::Compute, aGpu.myLayout, 0, aGpu.mySet );
     Rhi::CommandListPushConstants( aCmd, aGpu.myLayout, Rhi_ShaderStage::Compute, 0, sizeof( aInput.myPush ), &aInput.myPush );
@@ -605,6 +685,14 @@ void RecordTaa( Rhi_CommandList& aCmd, const TaaGpu& aGpu, TaaInput& aInput ) {
     Barrier( aCmd, aGpu.myResolved, Rhi_ImageLayout::General, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::ShaderWrite, Rhi_Access::ShaderRead,
              Rhi_PipelineStage::ComputeShader, Rhi_PipelineStage::FragmentShader );
     *aInput.myResolvedLayout = Rhi_ImageLayout::ShaderReadOnly;
+
+    Barrier( aCmd, aGpu.myDepthHistoryWrite, Rhi_ImageLayout::General, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::ShaderWrite, Rhi_Access::ShaderRead,
+             Rhi_PipelineStage::ComputeShader, Rhi_PipelineStage::ComputeShader | Rhi_PipelineStage::FragmentShader );
+    *aInput.myDepthWriteLayout = Rhi_ImageLayout::ShaderReadOnly;
+
+    Barrier( aCmd, aGpu.myDebug, Rhi_ImageLayout::General, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::ShaderWrite, Rhi_Access::ShaderRead, Rhi_PipelineStage::ComputeShader,
+             Rhi_PipelineStage::FragmentShader );
+    *aInput.myDebugLayout = Rhi_ImageLayout::ShaderReadOnly;
 
     if ( *aInput.myHistoryWriteLayout != Rhi_ImageLayout::General ) {
         Rhi_Access        srcAccess = Rhi_Access::None;
@@ -664,11 +752,13 @@ void RecordTaa( Rhi_CommandList& aCmd, const TaaGpu& aGpu, TaaInput& aInput ) {
     Rhi::CommandListPipelineBarrier( aCmd, toRead, 2 );
 
     *aInput.myResolvedLayout     = Rhi_ImageLayout::ShaderReadOnly;
+    *aInput.myDebugLayout        = Rhi_ImageLayout::ShaderReadOnly;
     *aInput.myHistoryWriteLayout = Rhi_ImageLayout::ShaderReadOnly;
+    *aInput.myDepthWriteLayout   = Rhi_ImageLayout::ShaderReadOnly;
 }
 
 void RecordTonemap( Rhi_CommandList& aCmd, const TonemapGpu& aGpu, TonemapInput& aInput ) {
-    if ( aInput.myWidth == 0 || aInput.myHeight == 0 || aInput.mySceneLayout == nullptr || aInput.myPingLayout == nullptr ) {
+    if ( aInput.myWidth == 0 || aInput.myHeight == 0 || aInput.mySourceLayout == nullptr || aInput.myPingLayout == nullptr ) {
         return;
     }
     if ( !Rhi::CommandListIsRecordingReady( aCmd ) ) {
@@ -682,12 +772,12 @@ void RecordTonemap( Rhi_CommandList& aCmd, const TonemapGpu& aGpu, TonemapInput&
         *aInput.myPingLayout = Rhi_ImageLayout::ShaderReadOnly;
     }
 
-    if ( *aInput.mySceneLayout != Rhi_ImageLayout::ShaderReadOnly ) {
-        if ( *aInput.mySceneLayout != Rhi_ImageLayout::Undefined ) {
-            Barrier( aCmd, aGpu.mySceneColor, *aInput.mySceneLayout, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::ColorAttachmentRW, Rhi_Access::ShaderRead,
+    if ( *aInput.mySourceLayout != Rhi_ImageLayout::ShaderReadOnly ) {
+        if ( *aInput.mySourceLayout != Rhi_ImageLayout::Undefined ) {
+            Barrier( aCmd, aGpu.mySourceColor, *aInput.mySourceLayout, Rhi_ImageLayout::ShaderReadOnly, Rhi_Access::ColorAttachmentRW, Rhi_Access::ShaderRead,
                      Rhi_PipelineStage::ColorAttachment, Rhi_PipelineStage::FragmentShader );
         }
-        *aInput.mySceneLayout = Rhi_ImageLayout::ShaderReadOnly;
+        *aInput.mySourceLayout = Rhi_ImageLayout::ShaderReadOnly;
     }
 
     const Rhi::ClearValue clears[ 2 ] = {

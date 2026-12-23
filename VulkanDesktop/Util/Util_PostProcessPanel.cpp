@@ -15,7 +15,7 @@ void BuildContents( bool aHybridDeferred, Gfx_PostSettings& aPostSettings, Actio
     ImGui::TextDisabled( "HDR scene color -> optional TAA -> optional bloom -> tonemap to swapchain." );
 
     ImGui::Separator();
-    ImGui::Text( "Temporal AA (v0.5)" );
+    ImGui::Text( "Temporal AA (v0.6)" );
     const bool taaWasEnabled = aPostSettings.myTaaEnabled;
     if ( ImGui::Checkbox( "TAA enabled", &aPostSettings.myTaaEnabled ) ) {
         if ( aPostSettings.myTaaEnabled && !taaWasEnabled ) {
@@ -27,7 +27,7 @@ void BuildContents( bool aHybridDeferred, Gfx_PostSettings& aPostSettings, Actio
         }
     }
     if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Halton jitter + Catmull-Rom history + YCoCg variance clip + sharpen." );
+        ImGui::SetTooltip( "Halton jitter + Catmull-Rom history + YCoCg variance clip." );
     }
     ImGui::SliderFloat( "TAA history blend", &aPostSettings.myTaaBlend, 0.0f, 0.98f );
     if ( ImGui::IsItemHovered() ) {
@@ -37,11 +37,20 @@ void BuildContents( bool aHybridDeferred, Gfx_PostSettings& aPostSettings, Actio
     if ( ImGui::IsItemHovered() ) {
         ImGui::SetTooltip( "YCoCg variance clip AABB = mu +/- gamma*sigma. Lower = less ghosting, more flicker." );
     }
-    ImGui::SliderFloat( "TAA sharpen", &aPostSettings.myTaaSharpen, 0.0f, 1.5f );
-    if ( ImGui::IsItemHovered() ) {
-        ImGui::SetTooltip( "Unsharp amount using current-frame high frequencies after resolve." );
+    const char* taaDebugModes[] = {
+        "Resolved", "Raw MV", "Jitter Delta", "Real Motion", "Depth Reject", "History Weight", "Clip Amount", "MV/Jitter Split", "Real Motion x16"
+    };
+    int taaDebugMode = aPostSettings.myTaaDebugMode;
+    if ( ImGui::Combo( "TAA debug view", &taaDebugMode, taaDebugModes, 9 ) ) {
+        aPostSettings.myTaaDebugMode = taaDebugMode;
     }
-
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Debug view is displayed after TAA without writing into TAA history." );
+    }
+    ImGui::SliderInt( "TAA debug hold frames", &aPostSettings.myTaaDebugHoldFrames, 1, 64 );
+    if ( ImGui::IsItemHovered() ) {
+        ImGui::SetTooltip( "Refreshes the debug texture once per N frames; normal TAA/history still updates every frame." );
+    }
     ImGui::Separator();
     ImGui::Text( "Tonemap" );
     ImGui::Checkbox( "Tonemap enabled", &aPostSettings.myTonemapEnabled );
