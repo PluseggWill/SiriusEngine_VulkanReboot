@@ -1,5 +1,6 @@
 #include "Vk_RhiConversions.h"
 
+#include "../Rhi/Vulkan/Vk_FormatMap.h"
 #include "../Util/Util_Logger.h"
 
 namespace VkRhiConvert {
@@ -55,57 +56,15 @@ VmaMemoryUsage ToVmaMemory( Rhi_MemoryUsage aUsage ) {
 }
 
 size_t TightTexelSizeBytes( Rhi_Format aFormat ) {
-    switch ( aFormat ) {
-    case Rhi_Format::R8_Unorm:
-        return 1;
-    case Rhi_Format::RG8_Unorm:
-    case Rhi_Format::R16_Sfloat:
-        return 2;
-    case Rhi_Format::R32_Sfloat:
-    case Rhi_Format::RG16_Sfloat:
-    case Rhi_Format::RGBA8_Unorm:
-        return 4;
-    case Rhi_Format::RGBA16_Sfloat:
-        return 8;
-    case Rhi_Format::Undefined:
-    case Rhi_Format::D32_Sfloat:
-    case Rhi_Format::D32_Sfloat_S8_Uint:
-    case Rhi_Format::D24_Unorm_S8_Uint:
-    default:
-        return 0;
-    }
+    return RhiVkFormatMap::TightTexelSizeBytes( aFormat );
 }
 
 bool IsDepthVkFormat( VkFormat aFormat ) {
-    return aFormat == VK_FORMAT_D32_SFLOAT || aFormat == VK_FORMAT_D32_SFLOAT_S8_UINT || aFormat == VK_FORMAT_D24_UNORM_S8_UINT;
+    return RhiVkFormatMap::IsDepthVkFormat( aFormat );
 }
 
 VkFormat ToVkFormat( Rhi_Format aFormat ) {
-    switch ( aFormat ) {
-    case Rhi_Format::R8_Unorm:
-        return VK_FORMAT_R8_UNORM;
-    case Rhi_Format::RG8_Unorm:
-        return VK_FORMAT_R8G8_UNORM;
-    case Rhi_Format::R16_Sfloat:
-        return VK_FORMAT_R16_SFLOAT;
-    case Rhi_Format::R32_Sfloat:
-        return VK_FORMAT_R32_SFLOAT;
-    case Rhi_Format::RG16_Sfloat:
-        return VK_FORMAT_R16G16_SFLOAT;
-    case Rhi_Format::RGBA8_Unorm:
-        return VK_FORMAT_R8G8B8A8_UNORM;
-    case Rhi_Format::RGBA16_Sfloat:
-        return VK_FORMAT_R16G16B16A16_SFLOAT;
-    case Rhi_Format::D32_Sfloat:
-        return VK_FORMAT_D32_SFLOAT;
-    case Rhi_Format::D32_Sfloat_S8_Uint:
-        return VK_FORMAT_D32_SFLOAT_S8_UINT;
-    case Rhi_Format::D24_Unorm_S8_Uint:
-        return VK_FORMAT_D24_UNORM_S8_UINT;
-    case Rhi_Format::Undefined:
-    default:
-        return VK_FORMAT_UNDEFINED;
-    }
+    return RhiVkFormatMap::ToVkFormat( aFormat );
 }
 
 VkFormat ToVkVertexFormat( Rhi_VertexFormat aFormat ) {

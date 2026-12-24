@@ -2,11 +2,101 @@
 
 #include "Rhi_Enums.h"
 #include "Rhi_Handles.h"
+#include "Rhi_Instance.h"
+#include "Rhi_Query.h"
+#include "Rhi_Queue.h"
+#include "Rhi_Storage.h"
+#include "Rhi_SwapChain.h"
+#include "Rhi_Types.h"
 
 #include <cstddef>
 #include <cstdint>
 
-// Module: Rhi_Device — opaque device lifecycle (Gfx-facing).
+// Module: Rhi_Device — RHI v2 Fast-PImpl logical device + transitional legacy Rhi:: factory (zero vulkan.h).
+
+struct Rhi_DeviceCapabilities {
+    uint32_t myLoaderApiVersion                = 0;
+    uint32_t myRequestedInstanceApiVersion     = 0;
+    uint32_t myDeviceApiVersion                = 0;
+    uint32_t myDriverVersion                   = 0;
+    uint32_t myVendorId                        = 0;
+    uint32_t myDeviceId                        = 0;
+    uint32_t myGraphicsTimestampValidBits      = 0;
+    float    myTimestampPeriodNanoseconds      = 0.0f;
+    uint32_t myMaxPushConstantsSize            = 128;
+    uint64_t myMinUniformBufferOffsetAlignment = 256;
+    float    myMaxSamplerAnisotropy            = 1.0f;
+    uint32_t myMaxBindlessSampledImages        = 0;
+
+    bool myTimestampQueries          = false;
+    bool myDescriptorIndexing        = false;
+    bool myBufferDeviceAddress       = false;
+    bool myPushDescriptor            = false;
+    bool myDrawIndirectCount         = false;
+    bool myMultiDrawIndirect         = false;
+    bool myDrawIndirectFirstInstance = false;
+    bool myDedicatedComputeQueue     = false;
+    bool myDedicatedCopyQueue        = false;
+};
+
+struct Rhi_DeviceDesc {
+    uint32_t           myAdapterIndex              = UINT32_MAX;  // UINT32_MAX = auto-select best Vulkan 1.4 adapter.
+    void*              myNativeSurface             = nullptr;     // Optional opaque VkSurfaceKHR for WSI present.
+    bool               myRequireSwapChain          = false;
+    bool               myEnableBindless            = true;
+    const char* const* myExtraDeviceExtensions     = nullptr;
+    uint32_t           myExtraDeviceExtensionCount = 0;
+    const char*        myDebugName                 = nullptr;
+};
+
+struct Rhi_Device {
+    static constexpr size_t kStorageSize  = 512;
+    static constexpr size_t kStorageAlign = 8;
+
+    // Transitional legacy handle for RenderCore/Vk_RhiBackend (removed in Phase E).
+    void* myImpl = nullptr;
+
+    Rhi_Device() = default;
+    ~Rhi_Device();
+
+    Rhi_Device( const Rhi_Device& )            = delete;
+    Rhi_Device& operator=( const Rhi_Device& ) = delete;
+    Rhi_Device( Rhi_Device&& aOther ) noexcept;
+    Rhi_Device& operator=( Rhi_Device&& aOther ) noexcept;
+
+    [[nodiscard]] bool Init( const Rhi_Instance& aInstance, const Rhi_DeviceDesc& aDesc );
+    void               Shutdown();
+
+    [[nodiscard]] bool IsV2Valid() const noexcept {
+        return myStorage.IsValid();
+    }
+
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return myStorage.IsValid() || myImpl != nullptr;
+    }
+
+    [[nodiscard]] const Rhi_DeviceCapabilities& GetCapabilities() const;
+    [[nodiscard]] Rhi_Queue&                    GetQueue( Rhi_QueueType aType );
+    [[nodiscard]] const Rhi_Queue&              GetQueue( Rhi_QueueType aType ) const;
+    [[nodiscard]] bool                          HasDedicatedQueue( Rhi_QueueType aType ) const;
+
+    [[nodiscard]] Rhi_TimelineFence CreateTimelineFence( uint64_t aInitialValue = 0, const char* aDebugName = nullptr ) const;
+    [[nodiscard]] Rhi_QueryPool     CreateQueryPool( const Rhi_QueryPoolDesc& aDesc ) const;
+    [[nodiscard]] Rhi_SwapChain     CreateSwapChain( const Rhi_SwapChainDesc& aDesc ) const;
+
+    [[nodiscard]] bool WaitIdle() const;
+    void               SetDebugName( const char* aName );
+
+    Rhi_OpaqueStorage< kStorageSize, kStorageAlign >& Storage() noexcept {
+        return myStorage;
+    }
+    const Rhi_OpaqueStorage< kStorageSize, kStorageAlign >& Storage() const noexcept {
+        return myStorage;
+    }
+
+private:
+    Rhi_OpaqueStorage< kStorageSize, kStorageAlign > myStorage;
+};
 
 namespace Rhi {
 

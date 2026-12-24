@@ -55,6 +55,12 @@
     <Filter Include="Rhi">
       <UniqueIdentifier>{a9b0c1d2-e3f4-4567-8901-23456789abcd}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Rhi\Vulkan">
+      <UniqueIdentifier>{b0c1d2e3-f4a5-4678-9012-3456789abcde}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="RhiUtil">
+      <UniqueIdentifier>{c1d2e3f4-a5b6-4789-0123-456789abcdef}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="VulkanDesktop.cpp" />
@@ -412,6 +418,30 @@
     <ClCompile Include="RenderCore\Vk_VertexLayout.cpp">
       <Filter>RenderCore</Filter>
     </ClCompile>
+    <ClCompile Include="Rhi\Vulkan\Vk_Device.cpp">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="Rhi\Vulkan\Vk_FormatMap.cpp">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="Rhi\Vulkan\Vk_Instance.cpp">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="Rhi\Vulkan\Vk_Query.cpp">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="Rhi\Vulkan\Vk_Queue.cpp">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="Rhi\Vulkan\Vk_SwapChain.cpp">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="RhiUtil\RhiUtil_DeletionQueue.cpp">
+      <Filter>RhiUtil</Filter>
+    </ClCompile>
+    <ClCompile Include="RhiUtil\RhiUtil_GpuProfiler.cpp">
+      <Filter>RhiUtil</Filter>
+    </ClCompile>
     <ClCompile Include="Platform\Pf_GlfwPlatformHost.cpp">
       <Filter>Platform</Filter>
     </ClCompile>
@@ -684,11 +714,41 @@
     <ClInclude Include="Rhi\Rhi_Enums.h">
       <Filter>Rhi</Filter>
     </ClInclude>
+    <ClInclude Include="Rhi\Rhi_Storage.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Rhi_Types.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Rhi_Instance.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
     <ClInclude Include="Rhi\Rhi_Device.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Rhi_Queue.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Rhi_Query.h">
+      <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Rhi_SwapChain.h">
       <Filter>Rhi</Filter>
     </ClInclude>
     <ClInclude Include="Rhi\Rhi_CommandList.h">
       <Filter>Rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Vulkan\Vk_FormatMap.h">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="Rhi\Vulkan\Vk_NativeBridge.h">
+      <Filter>Rhi\Vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="RhiUtil\RhiUtil_DeletionQueue.h">
+      <Filter>RhiUtil</Filter>
+    </ClInclude>
+    <ClInclude Include="RhiUtil\RhiUtil_GpuProfiler.h">
+      <Filter>RhiUtil</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Vk_PrimaryCameraState.h">
       <Filter>RenderCore</Filter>

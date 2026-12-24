@@ -285,20 +285,12 @@ VkImageCreateInfo VkInit::ImageCreateInfo( VkFormat aFormat, VkImageUsageFlags a
     return imageInfo;
 }
 
-void VkInit::FillImageSharingMode( uint32_t aGraphicsQueueFamily, uint32_t aTransferQueueFamily, std::array< uint32_t, 2 >& someQueueFamilyIndices,
+void VkInit::FillImageSharingMode( uint32_t /*aGraphicsQueueFamily*/, uint32_t /*aTransferQueueFamily*/, std::array< uint32_t, 2 >& /*someQueueFamilyIndices*/,
                                    VkImageCreateInfo& aInOut ) {
-    // Same-family fallback must stay EXCLUSIVE; CONCURRENT with duplicate family indices is invalid.
-    if ( aGraphicsQueueFamily == aTransferQueueFamily ) {
-        aInOut.sharingMode           = VK_SHARING_MODE_EXCLUSIVE;
-        aInOut.queueFamilyIndexCount = 0;
-        aInOut.pQueueFamilyIndices   = nullptr;
-        return;
-    }
-
-    someQueueFamilyIndices       = { aGraphicsQueueFamily, aTransferQueueFamily };
-    aInOut.sharingMode           = VK_SHARING_MODE_CONCURRENT;
-    aInOut.queueFamilyIndexCount = 2;
-    aInOut.pQueueFamilyIndices   = someQueueFamilyIndices.data();
+    // Always use EXCLUSIVE so GPU drivers keep DCC/CCS framebuffer and texture compression enabled.
+    aInOut.sharingMode           = VK_SHARING_MODE_EXCLUSIVE;
+    aInOut.queueFamilyIndexCount = 0;
+    aInOut.pQueueFamilyIndices   = nullptr;
 }
 
 // VkImageViewCreateInfo — vkCreateImageView for a 2D subresource range.

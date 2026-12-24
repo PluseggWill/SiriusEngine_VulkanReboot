@@ -1218,6 +1218,8 @@ void TestDdgiWorldBvh() {
 
 }  // namespace
 
+void RunRhiPhaseATests( int& aFailures );
+
 int main() {
     const auto repoRoot = FindRepoRootFromExe();
     if ( repoRoot.empty() ) {
@@ -1270,6 +1272,7 @@ int main() {
     TestRhiStaleHandleFailsClosed();
     TestGpuCullSkipsCpuFrustumCull();
     TestDemoCullAndBatch();
+    RunRhiPhaseATests( gFailures );
 
     // Gpu_MaterialTableEntry std430 layout: static_assert in Vk_Types.h (VulkanDesktop build). Shader: VK_MAX_BINDLESS_TEXTURES.
     Expect( VkDescriptorPolicy::kMaxBindlessTextures == 1024, "kMaxBindlessTextures must match TriangleFrag_Lit_Bindless.frag VK_MAX_BINDLESS_TEXTURES" );

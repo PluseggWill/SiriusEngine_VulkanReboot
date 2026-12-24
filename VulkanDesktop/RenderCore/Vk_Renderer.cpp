@@ -12,12 +12,11 @@
 #include "../Platform/Pf_PlatformHost.h"
 #include "../RenderContract/Gpu_ShadowObjectData.h"
 #include "../Rhi/Rhi_Device.h"
-#include "../Util/Util_DebugMessenger.h"
+#include "../Rhi/Vulkan/Vk_NativeBridge.h"
 #include "../Util/Util_EngineConfig.h"
 #include "../Util/Util_Loader.h"
 #include "../Util/Util_Logger.h"
 #include "../Util/Util_PerfLog.h"
-#include "../Util/Util_ValidationLayers.h"
 #include "../Util/Util_VulkanResult.h"
 #include "Vk_Bindless.h"
 #include "Vk_DeferredLightingPass.h"
@@ -128,47 +127,54 @@ void Vk_Renderer::TriggerRenderDocCapture() {
 }
 
 void Vk_Renderer::Shutdown() {
-    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( myRhi.myDeviceCtx.myDevice );
+    if ( myRhi.myDeviceCtx.myRhiDevice.IsV2Valid() ) {
+        ( void )myRhi.myDeviceCtx.myRhiDevice.WaitIdle();
     }
     Clear();
 }
 
 void Vk_Renderer::Clear() {
     UtilLogger::Info( "CORE", "Releasing Vulkan resources." );
-    // Destruction order matters: child GPU objects -> device -> surface/debug -> instance -> window.
+    // Destruction order: child GPU objects -> swapchain -> command pools -> Rhi_Device (VMA + VkDevice) -> surface -> Rhi_Instance.
 
     ShutdownImGui();
 
     myGpuProfiler.Shutdown();
-
-    // Shutdown() waited for the device, so every pending retirement callback
-    // is safe before pass/RHI owners and the allocator are destroyed.
     myRhi.myDeviceCtx.mySubmissionTimeline.Shutdown();
 
-    // Device-lifetime Gfx resources (ShadowMap Init in InitRenderDevice) must free VMA
-    // allocations before the allocator is destroyed via myDeletionQueue.
+    // Device-lifetime Gfx resources must free VMA allocations before Rhi_Device destroys VMA.
     Vk_ShadowMapPass::Destroy( *this );
     Vk_GpuCull::Destroy( *this );
     Rhi::DeviceDestroy( myGfxRhiDevice );
 
     mySwapchainCtx.mySwapChainDeletionQueue.flush();
+    mySwapchainCtx.myRhiSwapChain.Shutdown();
+    mySwapchainCtx.mySwapChain = VK_NULL_HANDLE;
+    mySwapchainCtx.mySwapChainImages.clear();
+    mySwapchainCtx.mySwapChainImageViews.clear();
+
     mySceneGpuCtx.mySceneDeletionQueue.flush();
     myRhi.myDeviceCtx.myDeletionQueue.flush();
     mySceneGpuCtx.myResourceTables.Clear();
 
-    vkDestroyCommandPool( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myGraphicsCommandPool, nullptr );
-    vkDestroyCommandPool( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myTransferCommandPool, nullptr );
+    if ( myRhi.myDeviceCtx.myDevice != VK_NULL_HANDLE ) {
+        vkDestroyCommandPool( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myGraphicsCommandPool, nullptr );
+        vkDestroyCommandPool( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myTransferCommandPool, nullptr );
+        Vk_DevicePipelineCache::Destroy( *this );
+    }
 
-    // Persist pipeline cache blob while device is still valid.
-    Vk_DevicePipelineCache::Destroy( *this );
+    myRhi.myDeviceCtx.myRhiDevice.Shutdown();
+    myRhi.myDeviceCtx.myDevice         = VK_NULL_HANDLE;
+    myRhi.myDeviceCtx.myPhysicalDevice = VK_NULL_HANDLE;
+    myRhi.myDeviceCtx.myAllocator      = VK_NULL_HANDLE;
 
-    vkDestroyDevice( myRhi.myDeviceCtx.myDevice, nullptr );
+    if ( myRhi.myDeviceCtx.myInstance != VK_NULL_HANDLE && myRhi.myDeviceCtx.mySurface != VK_NULL_HANDLE ) {
+        vkDestroySurfaceKHR( myRhi.myDeviceCtx.myInstance, myRhi.myDeviceCtx.mySurface, nullptr );
+        myRhi.myDeviceCtx.mySurface = VK_NULL_HANDLE;
+    }
 
-    vkDestroySurfaceKHR( myRhi.myDeviceCtx.myInstance, myRhi.myDeviceCtx.mySurface, nullptr );
-
-    UtilDebugMessenger::Destroy( myRhi.myDeviceCtx.myInstance );
-    vkDestroyInstance( myRhi.myDeviceCtx.myInstance, nullptr );
+    myRhi.myDeviceCtx.myRhiInstance.Shutdown();
+    myRhi.myDeviceCtx.myInstance = VK_NULL_HANDLE;
 
     myPlatformCtx.myWindow = nullptr;
     myPlatformCtx.myRenderDoc.Shutdown();
@@ -220,18 +226,13 @@ void Vk_Renderer::InitRenderDevice() {
     myPlatformCtx.myRenderDoc.BindVulkanHandles( myRhi.myDeviceCtx.myDevice );
 
     myGfxRhiDevice = RhiVulkan::DeviceWrap( myRhi );
-    {
-        PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel =
-            reinterpret_cast< PFN_vkCmdBeginDebugUtilsLabelEXT >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdBeginDebugUtilsLabelEXT" ) );
-        PFN_vkCmdEndDebugUtilsLabelEXT endLabel =
-            reinterpret_cast< PFN_vkCmdEndDebugUtilsLabelEXT >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdEndDebugUtilsLabelEXT" ) );
-        RhiVulkan::DeviceSetDebugUtils( myGfxRhiDevice, beginLabel, endLabel );
-    }
+    RhiVulkan::DeviceSetDebugUtils( myGfxRhiDevice, RhiVkBridge::GetCmdBeginDebugLabel( myRhi.myDeviceCtx.myRhiDevice ),
+                                    RhiVkBridge::GetCmdEndDebugLabel( myRhi.myDeviceCtx.myRhiDevice ) );
 
     Vk_SwapchainHost::Init( *this );
 
     CreateFrameData();
-    myGpuProfiler.Init( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myCapabilities, MAX_FRAMES_IN_FLIGHT );
+    myGpuProfiler.Init( myRhi.myDeviceCtx.myRhiDevice, MAX_FRAMES_IN_FLIGHT );
     CreateInstanceSlabs();
     CreateShadowObjectBuffers();
     CreateDrawTemplateBuffers();
@@ -398,210 +399,6 @@ void Vk_Renderer::ShutdownImGui() {
     UtilLogger::Debug( "IMGUI", "ImGui overlay shut down." );
 }
 
-void Vk_Renderer::CreateInstance() {
-    UtilValidationLayers::LogInstanceLayerDiscovery();
-
-    if ( myRhi.myDeviceCtx.myEnableValidationLayers ) {
-        UtilLogger::Info( "VULKAN", "Validation layers: enabled" );
-        if ( !CheckValidationLayerSupport() ) {
-            UtilLogger::Warn( "VULKAN", "Validation layers requested but unavailable. Continuing with validation disabled." );
-            myRhi.myDeviceCtx.myEnableValidationLayers = false;
-        }
-    }
-    else {
-        UtilLogger::Info( "VULKAN", "Validation layers: disabled" );
-    }
-
-    VkApplicationInfo appInfo{};
-    appInfo.sType                                                  = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName                                       = "Hello Vulkan";
-    appInfo.applicationVersion                                     = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    appInfo.pEngineName                                            = "Sirius Engine";
-    appInfo.engineVersion                                          = VK_MAKE_API_VERSION( 0, 1, 0, 0 );
-    myRhi.myDeviceCtx.myCapabilities.myLoaderApiVersion            = VkDeviceCapabilities::QueryLoaderApiVersion();
-    myRhi.myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion = VkDeviceCapabilities::ChooseInstanceApiVersion( myRhi.myDeviceCtx.myCapabilities.myLoaderApiVersion );
-    appInfo.apiVersion                                             = myRhi.myDeviceCtx.myCapabilities.myRequestedInstanceApiVersion;
-
-    uint32_t     glfwExtensionCount = 0;
-    const char** glfwExtensions     = glfwGetRequiredInstanceExtensions( &glfwExtensionCount );
-
-    std::vector< const char* > instanceExtensions;
-    instanceExtensions.reserve( glfwExtensionCount + 1u );
-    for ( uint32_t i = 0; i < glfwExtensionCount; ++i ) {
-        instanceExtensions.push_back( glfwExtensions[ i ] );
-    }
-    if ( ( myRhi.myDeviceCtx.myEnableValidationLayers || myPlatformCtx.myRenderDoc.WantsDebugUtilsExtension() ) && UtilDebugMessenger::IsExtensionAvailable() ) {
-        instanceExtensions.push_back( VK_EXT_DEBUG_UTILS_EXTENSION_NAME );
-    }
-    // Enables vkGetPhysicalDeviceFeatures2 during bindless probe (avoids loader emulation + bogus limits).
-    Vk_AppendRequiredInstanceExtensions( instanceExtensions );
-
-    VkInstanceCreateInfo createInfo{};
-    createInfo.sType                   = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    createInfo.pApplicationInfo        = &appInfo;
-    createInfo.enabledExtensionCount   = static_cast< uint32_t >( instanceExtensions.size() );
-    createInfo.ppEnabledExtensionNames = instanceExtensions.data();
-
-    if ( myRhi.myDeviceCtx.myEnableValidationLayers ) {
-        createInfo.enabledLayerCount   = static_cast< uint32_t >( myRhi.myDeviceCtx.myValidationLayers.size() );
-        createInfo.ppEnabledLayerNames = myRhi.myDeviceCtx.myValidationLayers.data();
-        UtilDebugMessenger::SetupForInstanceCreate( createInfo );
-    }
-    else {
-        createInfo.enabledLayerCount = 0;
-    }
-
-#ifdef _DEBUG
-    CheckExtensionSupport();
-#endif  // _DEBUG
-
-    if ( vkCreateInstance( &createInfo, nullptr, &myRhi.myDeviceCtx.myInstance ) != VK_SUCCESS ) {
-        UtilLogger::Error( "VULKAN", "vkCreateInstance failed." );
-        throw std::runtime_error( "failed to create instance!" );
-    }
-    UtilLogger::Info( "VULKAN", "Vulkan instance created." );
-
-    if ( myRhi.myDeviceCtx.myEnableValidationLayers ) {
-        UtilDebugMessenger::Create( myRhi.myDeviceCtx.myInstance );
-    }
-}
-
-void Vk_Renderer::PickPhysicalDevice() {
-    uint32_t deviceCount = 0;
-    vkEnumeratePhysicalDevices( myRhi.myDeviceCtx.myInstance, &deviceCount, nullptr );
-
-    if ( deviceCount == 0 )
-        throw std::runtime_error( "failed to find GPUs with Vulkan support!" );
-
-    std::vector< VkPhysicalDevice > devices( deviceCount );
-    vkEnumeratePhysicalDevices( myRhi.myDeviceCtx.myInstance, &deviceCount, devices.data() );
-
-    for ( const auto& device : devices ) {
-        if ( CheckDeviceSuitable( device ) ) {
-            myRhi.myDeviceCtx.myPhysicalDevice = device;
-            // Keep startup stable across GPUs/drivers first; revisit dynamic MSAA selection later.
-            mySwapchainCtx.myMSAASamples = VK_SAMPLE_COUNT_1_BIT;
-            break;
-        }
-    }
-
-    if ( myRhi.myDeviceCtx.myPhysicalDevice == VK_NULL_HANDLE )
-        throw std::runtime_error( "failed to find a suitable GPU!" );
-
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties( myRhi.myDeviceCtx.myPhysicalDevice, &props );
-    UtilLogger::Info( "GPU", std::string( "Selected physical device: " ) + props.deviceName );
-}
-
-void Vk_Renderer::CreateLogicalDevice() {
-    // Build one queue create-info per unique family (graphics/present/transfer may collapse to fewer families).
-    std::vector< VkDeviceQueueCreateInfo > queueCreateInfos;
-    std::set< uint32_t >                   uniqueQueueFamilies = { myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value(),
-                                                                   myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value(),
-                                                                   myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value() };
-
-    float queuePriority = 1.0f;
-    for ( uint32_t queueFamily : uniqueQueueFamilies ) {
-        VkDeviceQueueCreateInfo queueCreateInfo{};
-        queueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-
-        queueCreateInfo.queueFamilyIndex = queueFamily;
-        queueCreateInfo.queueCount       = 1;
-        queueCreateInfo.pQueuePriorities = &queuePriority;
-        queueCreateInfos.push_back( queueCreateInfo );
-    }
-
-    const auto&              supportedFeatures = myRhi.myDeviceCtx.myPhysicalDeviceFeatures;
-    VkPhysicalDeviceFeatures deviceFeatures{};
-    deviceFeatures.drawIndirectFirstInstance      = supportedFeatures.drawIndirectFirstInstance;
-    deviceFeatures.multiDrawIndirect              = supportedFeatures.multiDrawIndirect;
-    myRhi.myDeviceCtx.myDrawIndirectFirstInstance = deviceFeatures.drawIndirectFirstInstance == VK_TRUE;
-    myRhi.myDeviceCtx.myMultiDrawIndirect         = deviceFeatures.multiDrawIndirect == VK_TRUE;
-    deviceFeatures.samplerAnisotropy              = VK_TRUE;
-    deviceFeatures.sampleRateShading              = VK_TRUE;
-    deviceFeatures.fillModeNonSolid               = VK_TRUE;
-    deviceFeatures.textureCompressionBC           = VK_TRUE;
-
-    VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures{};
-    indexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
-    if ( myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ) {
-        indexingFeatures.runtimeDescriptorArray                    = VK_TRUE;
-        indexingFeatures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-        // Bindless material set uses VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT on the texture array.
-        indexingFeatures.descriptorBindingPartiallyBound = VK_TRUE;
-    }
-
-    VkPhysicalDeviceTimelineSemaphoreFeatures timelineFeatures{};
-    timelineFeatures.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
-    timelineFeatures.timelineSemaphore = myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ? VK_TRUE : VK_FALSE;
-
-    VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2Features{};
-    synchronization2Features.sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
-    synchronization2Features.synchronization2 = myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ? VK_TRUE : VK_FALSE;
-
-    // Build the optional feature chain back-to-front. VkPhysicalDeviceFeatures2
-    // remains the single device-create root, which keeps feature ownership easy
-    // to audit as new capability tiers are added.
-    void* featureChain = nullptr;
-    if ( myRhi.myDeviceCtx.myBindlessCaps.myDescriptorIndexingExtension ) {
-        indexingFeatures.pNext = featureChain;
-        featureChain           = &indexingFeatures;
-    }
-    if ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
-        synchronization2Features.pNext = featureChain;
-        featureChain                   = &synchronization2Features;
-    }
-    if ( myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ) {
-        timelineFeatures.pNext = featureChain;
-        featureChain           = &timelineFeatures;
-    }
-
-    VkPhysicalDeviceFeatures2 features2{};
-    features2.sType    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    features2.features = deviceFeatures;
-    features2.pNext    = featureChain;
-
-    VkDeviceCreateInfo createInfo{};
-    createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    createInfo.pNext = featureChain != nullptr ? static_cast< void* >( &features2 ) : nullptr;
-
-    createInfo.pQueueCreateInfos       = queueCreateInfos.data();
-    createInfo.queueCreateInfoCount    = static_cast< uint32_t >( queueCreateInfos.size() );
-    createInfo.pEnabledFeatures        = featureChain != nullptr ? nullptr : &deviceFeatures;
-    createInfo.enabledExtensionCount   = static_cast< uint32_t >( myRhi.myDeviceCtx.myDeviceExtensions.size() );
-    createInfo.ppEnabledExtensionNames = myRhi.myDeviceCtx.myDeviceExtensions.data();
-
-    if ( vkCreateDevice( myRhi.myDeviceCtx.myPhysicalDevice, &createInfo, nullptr, &myRhi.myDeviceCtx.myDevice ) != VK_SUCCESS ) {
-        UtilLogger::Error( "VULKAN", "vkCreateDevice failed." );
-        throw std::runtime_error( "failed to create logical device!" );
-    }
-    UtilLogger::Info( "VULKAN", "Logical device created." );
-
-    // Resolve queue handles after logical-device creation.
-    vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value(), 0, &myRhi.myDeviceCtx.myGraphicsQueue );
-    vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily.value(), 0, &myRhi.myDeviceCtx.myPresentQueue );
-    vkGetDeviceQueue( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value(), 0, &myRhi.myDeviceCtx.myTransferQueue );
-
-    myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount = reinterpret_cast< PFN_vkCmdDrawIndexedIndirectCount >(
-        vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myCapabilities.myDeviceApiVersion >= VK_API_VERSION_1_2 ? "vkCmdDrawIndexedIndirectCount"
-                                                                                                                                   : "vkCmdDrawIndexedIndirectCountKHR" ) );
-    myRhi.myDeviceCtx.myDrawIndirectCountSupported = myRhi.myDeviceCtx.myCmdDrawIndexedIndirectCount != nullptr;
-    UtilLogger::Info( "VULKAN", std::string( "drawIndexedIndirectCount=" ) + ( myRhi.myDeviceCtx.myDrawIndirectCountSupported ? "yes" : "no" ) );
-
-    if ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ) {
-        myRhi.myDeviceCtx.myQueueSubmit2 = reinterpret_cast< PFN_vkQueueSubmit2KHR >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkQueueSubmit2KHR" ) );
-        myRhi.myDeviceCtx.myCmdPipelineBarrier2 =
-            reinterpret_cast< PFN_vkCmdPipelineBarrier2KHR >( vkGetDeviceProcAddr( myRhi.myDeviceCtx.myDevice, "vkCmdPipelineBarrier2KHR" ) );
-        if ( myRhi.myDeviceCtx.myQueueSubmit2 == nullptr || myRhi.myDeviceCtx.myCmdPipelineBarrier2 == nullptr ) {
-            myRhi.myDeviceCtx.myQueueSubmit2                    = nullptr;
-            myRhi.myDeviceCtx.myCmdPipelineBarrier2             = nullptr;
-            myRhi.myDeviceCtx.myCapabilities.mySynchronization2 = false;
-        }
-    }
-    UtilLogger::Info( "SYNC", std::string( "submit/barrier=" ) + ( myRhi.myDeviceCtx.myCapabilities.mySynchronization2 ? "Synchronization2" : "Vulkan 1.0 compatibility" )
-                                  + " timeline=" + ( myRhi.myDeviceCtx.myCapabilities.myTimelineSemaphore ? "enabled" : "compatibility" ) );
-}
-
 void Vk_Renderer::CreateSurface() {
     if ( myPlatformHost == nullptr ) {
         throw std::runtime_error( "Vk_Renderer::CreateSurface requires bound Pf_PlatformHost" );
@@ -636,26 +433,9 @@ void Vk_Renderer::CreateFrameData() {
 
         Resources().CreateBuffer( bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_ONLY, myFrameCtx.myFrameDatas[ i ].myCameraBuffer, true );
 
-        // Per-frame sync primitives (fence starts signaled for first frame).
-        VkSemaphoreCreateInfo semaphoreInfo{};
-        semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-
-        VkFenceCreateInfo fenceInfo{};
-        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-
-        if ( vkCreateSemaphore( myRhi.myDeviceCtx.myDevice, &semaphoreInfo, nullptr, &myFrameCtx.myFrameDatas[ i ].myPresentSemaphore ) != VK_SUCCESS
-             || vkCreateSemaphore( myRhi.myDeviceCtx.myDevice, &semaphoreInfo, nullptr, &myFrameCtx.myFrameDatas[ i ].myRenderSemaphore ) != VK_SUCCESS
-             || vkCreateFence( myRhi.myDeviceCtx.myDevice, &fenceInfo, nullptr, &myFrameCtx.myFrameDatas[ i ].myRenderFence ) != VK_SUCCESS ) {
-            throw std::runtime_error( "failed to create semaphores/fence!" );
-        }
-
         // Core-owned lifetime cleanup.
         myRhi.myDeviceCtx.myDeletionQueue.pushFunction( [ = ]() {
             vmaDestroyBuffer( myRhi.myDeviceCtx.myAllocator, myFrameCtx.myFrameDatas[ i ].myCameraBuffer.myBuffer, myFrameCtx.myFrameDatas[ i ].myCameraBuffer.myAllocation );
-            vkDestroySemaphore( myRhi.myDeviceCtx.myDevice, myFrameCtx.myFrameDatas[ i ].myPresentSemaphore, nullptr );
-            vkDestroySemaphore( myRhi.myDeviceCtx.myDevice, myFrameCtx.myFrameDatas[ i ].myRenderSemaphore, nullptr );
-            vkDestroyFence( myRhi.myDeviceCtx.myDevice, myFrameCtx.myFrameDatas[ i ].myRenderFence, nullptr );
         } );
     }
 }
@@ -833,10 +613,11 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     Vk_FrameData& frameData = myFrameCtx.myFrameDatas[ myFrameCtx.myCurrentFrame ];
     aOut.myFrameData        = &frameData;
 
-    const auto fenceWaitStart = std::chrono::high_resolution_clock::now();
-    vkWaitForFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence, VK_TRUE, UINT64_MAX );
+    const auto             fenceWaitStart = std::chrono::high_resolution_clock::now();
+    Vk_SubmissionTimeline& timeline       = myRhi.myDeviceCtx.mySubmissionTimeline;
+    ( void )timeline.WaitFor( frameData.myGraphicsSubmitValue );
     aOut.myGpuFenceWaitMs = ElapsedMs( fenceWaitStart, std::chrono::high_resolution_clock::now() );
-    myRhi.myDeviceCtx.mySubmissionTimeline.CollectRetired();
+    timeline.CollectRetired();
     myGpuProfiler.ResolveFrame( myFrameCtx.myCurrentFrame, myFrameStats );
 
     myFrameStats.ResetPerFrameCounters();
@@ -944,7 +725,9 @@ bool Vk_Renderer::PrepareFrameCpu( const Gfx_FramePrepInput& aInput, const Gfx_F
     }
 
     // Acquire only after CPU prep can no longer fail; an acquired image's semaphore must be waited by a submit.
-    if ( !Vk_SwapchainHost::AcquireNextImage( *this, frameData, aOut.myImageIndex ) ) {
+    const Vk_FrameResult acquireRes = Vk_SwapchainHost::AcquireNextImage( *this, aOut.myImageIndex );
+    if ( acquireRes != Vk_FrameResult::Ok ) {
+        aOut.myRequestShutdown = ( acquireRes == Vk_FrameResult::RequestShutdown );
         return false;
     }
 
@@ -963,7 +746,6 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     // LightingGlobals uploaded after shadow pass (or before resolve when shadows off).
     Vk_FrameUniformUploader::UpdateEnvironment( *this, myFrameCtx.myCurrentFrame );
 
-    vkResetFences( myRhi.myDeviceCtx.myDevice, 1, &frameData.myRenderFence );
     vkResetCommandBuffer( frameData.myCommandBuffer, 0 );
 
     const VkCommandBufferBeginInfo beginInfo = VkInit::CommandBufferBeginInfo( 0 );
@@ -978,7 +760,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     Vk_ScenePasses::RecordScene( contexts, aToggles, frameData.myCommandBuffer, aPrep.myImageIndex, aPrep.myViewports, aPrep.myScissors, aPrep.myFrameDescriptors,
                                  aPrep.myActiveViewCount, aPrep.myViewPackets );
 
-    Vk_FrameCapture capture( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator );
+    Vk_FrameCapture capture( myRhi.myDeviceCtx.myDevice, myRhi.myDeviceCtx.myAllocator, &myRhi.myDeviceCtx.mySubmissionTimeline.Fence() );
     const bool      captureFrame = !EngineConfig().GetCapturePath().empty() && myFrameCtx.myFrameNumber + 1 == EngineConfig().GetCaptureFrame();
     if ( captureFrame ) {
         capture.Record( frameData.myCommandBuffer, mySwapchainCtx.mySwapChainImages[ aPrep.myImageIndex ], mySwapchainCtx.mySwapChainImageFormat,
@@ -999,7 +781,7 @@ Vk_FrameResult Vk_Renderer::DrawFrameGpu( const Gfx_FrameDebugToggles& aToggles,
     const Vk_FrameResult frameResult   = Vk_SwapchainHost::SubmitAndPresent( *this, frameData, aPrep.myImageIndex, &presentWaitMs );
     if ( captureFrame && frameResult == Vk_FrameResult::Ok ) {
         const auto path = EngineConfig().GetAssetRoot() / std::filesystem::path( EngineConfig().GetCapturePath() );
-        capture.Save( path );
+        capture.Save( path, frameData.myGraphicsSubmitValue );
     }
     const float workMs = ElapsedMs( myPlatformCtx.myLastFrameTime, workEnd );
     myFrameStats.SetPendingFrameBreakdown( workMs, presentWaitMs, aPrep.myGpuFenceWaitMs, myVsync );
@@ -1075,61 +857,7 @@ void Vk_Renderer::RefreshMaterialPipelinesAfterSwapchainRecreate() {
     mySceneGpuCtx.myResourceTables.RefreshMaterialPipelines( opaquePipe, transPipe, layout );
 }
 
-void Vk_Renderer::InitVk_QueueFamilyIndices() {
-    uint32_t queueFamilyCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties( myRhi.myDeviceCtx.myPhysicalDevice, &queueFamilyCount, nullptr );
-
-    std::vector< VkQueueFamilyProperties > queueFamilies( queueFamilyCount );
-    vkGetPhysicalDeviceQueueFamilyProperties( myRhi.myDeviceCtx.myPhysicalDevice, &queueFamilyCount, queueFamilies.data() );
-
-    int i = 0;
-    for ( const auto& queueFamily : queueFamilies ) {
-        VkBool32 presentSupport = false;
-        vkGetPhysicalDeviceSurfaceSupportKHR( myRhi.myDeviceCtx.myPhysicalDevice, i, myRhi.myDeviceCtx.mySurface, &presentSupport );
-        if ( presentSupport && ( queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT ) ) {
-            myRhi.myDeviceCtx.myQueueFamilyIndices.myPresentFamily  = i;
-            myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily = i;
-        }
-
-        // Prefer a dedicated transfer-only family when available (staging uploads).
-        if ( ( queueFamily.queueFlags & VK_QUEUE_TRANSFER_BIT ) && !( queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT ) ) {
-            myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily = i;
-        }
-
-        if ( myRhi.myDeviceCtx.myQueueFamilyIndices.isComplete() )
-            break;
-
-        i++;
-    }
-
-    myRhi.myDeviceCtx.myQueueFamilyIndices.ApplyTransferFallback();
-
-    const uint32_t graphicsFamily = myRhi.myDeviceCtx.myQueueFamilyIndices.myGraphicsFamily.value_or( 0 );
-    const uint32_t transferFamily = myRhi.myDeviceCtx.myQueueFamilyIndices.myTransferFamily.value_or( graphicsFamily );
-    const bool     useConcurrent  = graphicsFamily != transferFamily;
-    // Startup signal for queue-family ownership policy used by image/buffer allocations.
-    UtilLogger::Info( "VULKAN", "Queue families: graphics=" + std::to_string( graphicsFamily ) + " transfer=" + std::to_string( transferFamily )
-                                    + " (image/buffer sharing=" + std::string( useConcurrent ? "CONCURRENT" : "EXCLUSIVE" ) + ")" );
-}
-
 #pragma region Helpers - device, queues, shaders
-
-void Vk_Renderer::CheckExtensionSupport() const {
-    uint32_t extensionCount = 0;
-    vkEnumerateInstanceExtensionProperties( nullptr, &extensionCount, nullptr );
-
-    std::vector< VkExtensionProperties > extensions( extensionCount );
-    vkEnumerateInstanceExtensionProperties( nullptr, &extensionCount, extensions.data() );
-
-    UtilLogger::Debug( "VULKAN", "Instance extension discovery (" + std::to_string( extensionCount ) + "):" );
-    for ( const VkExtensionProperties& extension : extensions ) {
-        UtilLogger::Debug( "VULKAN", std::string( "  " ) + extension.extensionName );
-    }
-}
-
-bool Vk_Renderer::CheckValidationLayerSupport() const {
-    return UtilValidationLayers::AreLayersAvailable( myRhi.myDeviceCtx.myValidationLayers );
-}
 
 void Vk_Renderer::SetEnableValidationLayers( bool aEnableValidationLayers, std::vector< const char* > someValidationLayers ) {
     myRhi.SetEnableValidationLayers( aEnableValidationLayers, std::move( someValidationLayers ) );
@@ -1137,163 +865,6 @@ void Vk_Renderer::SetEnableValidationLayers( bool aEnableValidationLayers, std::
 
 void Vk_Renderer::SetRequiredExtension( std::vector< const char* > someDeviceExtensions ) {
     myRhi.SetRequiredExtension( std::move( someDeviceExtensions ) );
-}
-
-bool Vk_Renderer::CheckDeviceSuitable( VkPhysicalDevice aPhysicalDevice ) const {
-    vkGetPhysicalDeviceProperties( aPhysicalDevice, &myRhi.myDeviceCtx.myPhysicalDeviceProperties );
-
-    vkGetPhysicalDeviceFeatures( aPhysicalDevice, &myRhi.myDeviceCtx.myPhysicalDeviceFeatures );
-
-    Vk_QueueFamilyIndices indices = FindQueueFamilies( aPhysicalDevice );
-
-    bool extensionSupported = CheckExtensionSupport( aPhysicalDevice );
-
-    // Swapchain formats + present modes are required for renderable output.
-    bool swapChainAdequate = false;
-    if ( extensionSupported ) {
-        Vk_SwapChainSupportDetails swapChainSupport = QuerySwapChainSupport( aPhysicalDevice );
-        swapChainAdequate                           = !swapChainSupport.myFormats.empty() && !swapChainSupport.myPresentModes.empty();
-    }
-
-#ifdef _DEBUG
-    UtilLogger::Debug( "GPU", "minUniformBufferOffsetAlignment=" + std::to_string( myRhi.myDeviceCtx.myPhysicalDeviceProperties.limits.minUniformBufferOffsetAlignment ) );
-#endif  // _DEBUG
-
-    return indices.isComplete() && extensionSupported && swapChainAdequate && myRhi.myDeviceCtx.myPhysicalDeviceFeatures.samplerAnisotropy
-           && myRhi.myDeviceCtx.myPhysicalDeviceFeatures.textureCompressionBC;
-}
-
-Vk_QueueFamilyIndices Vk_Renderer::FindQueueFamilies( VkPhysicalDevice aPhysicalDevice ) const {
-    Vk_QueueFamilyIndices indices;
-    uint32_t              queueFamilyCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties( aPhysicalDevice, &queueFamilyCount, nullptr );
-
-    std::vector< VkQueueFamilyProperties > queueFamilies( queueFamilyCount );
-    vkGetPhysicalDeviceQueueFamilyProperties( aPhysicalDevice, &queueFamilyCount, queueFamilies.data() );
-
-    int i = 0;
-    for ( const auto& queueFamily : queueFamilies ) {
-        // Prefer one family that supports both graphics + present.
-        VkBool32 presentSupport = false;
-        vkGetPhysicalDeviceSurfaceSupportKHR( aPhysicalDevice, i, myRhi.myDeviceCtx.mySurface, &presentSupport );
-        if ( presentSupport && ( queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT ) ) {
-            indices.myPresentFamily  = i;
-            indices.myGraphicsFamily = i;
-        }
-
-        // Prefer dedicated transfer-only family for staging.
-        if ( ( queueFamily.queueFlags & VK_QUEUE_TRANSFER_BIT ) && !( queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT ) ) {
-            indices.myTransferFamily = i;
-        }
-
-        if ( indices.isComplete() )
-            break;
-
-        i++;
-    }
-
-    indices.ApplyTransferFallback();
-    return indices;
-}
-
-Vk_SwapChainSupportDetails Vk_Renderer::QuerySwapChainSupport( VkPhysicalDevice aPhysicalDevice ) const {
-    Vk_SwapChainSupportDetails details;
-
-    // Surface capabilities (extent/image count transform limits).
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR( aPhysicalDevice, myRhi.myDeviceCtx.mySurface, &details.myCapabilities );
-
-    // Supported color formats/colorspaces for present images.
-    uint32_t formatCount;
-    vkGetPhysicalDeviceSurfaceFormatsKHR( aPhysicalDevice, myRhi.myDeviceCtx.mySurface, &formatCount, nullptr );
-
-    if ( formatCount != 0 ) {
-        details.myFormats.resize( formatCount );
-        vkGetPhysicalDeviceSurfaceFormatsKHR( aPhysicalDevice, myRhi.myDeviceCtx.mySurface, &formatCount, details.myFormats.data() );
-    }
-
-    // Supported present modes (FIFO/MAILBOX/IMMEDIATE).
-    uint32_t presentModeCount;
-    vkGetPhysicalDeviceSurfacePresentModesKHR( aPhysicalDevice, myRhi.myDeviceCtx.mySurface, &presentModeCount, nullptr );
-
-    if ( presentModeCount != 0 ) {
-        details.myPresentModes.resize( presentModeCount );
-        vkGetPhysicalDeviceSurfacePresentModesKHR( aPhysicalDevice, myRhi.myDeviceCtx.mySurface, &presentModeCount, details.myPresentModes.data() );
-    }
-
-    return details;
-}
-
-bool Vk_Renderer::CheckExtensionSupport( VkPhysicalDevice aPhysicalDevice ) const {
-    uint32_t extensionCount;
-    vkEnumerateDeviceExtensionProperties( aPhysicalDevice, nullptr, &extensionCount, nullptr );
-
-    std::vector< VkExtensionProperties > availableExtensions( extensionCount );
-    vkEnumerateDeviceExtensionProperties( aPhysicalDevice, nullptr, &extensionCount, availableExtensions.data() );
-
-    std::set< std::string > requiredExtensions( myRhi.myDeviceCtx.myDeviceExtensions.begin(), myRhi.myDeviceCtx.myDeviceExtensions.end() );
-
-    for ( const auto& extension : availableExtensions ) {
-        requiredExtensions.erase( extension.extensionName );
-    }
-
-    if ( !requiredExtensions.empty() ) {
-        std::string missing;
-        for ( const std::string& name : requiredExtensions ) {
-            if ( !missing.empty() ) {
-                missing += ", ";
-            }
-            missing += name;
-        }
-        UtilLogger::Warn( "VULKAN", "Device missing required extensions: " + missing );
-    }
-
-    return requiredExtensions.empty();
-}
-
-VkSurfaceFormatKHR Vk_Renderer::ChooseSwapSurfaceFormat( const std::vector< VkSurfaceFormatKHR >& someAvailableFormats ) const {
-    for ( const auto& availableFormat : someAvailableFormats ) {
-        if ( availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR ) {
-            return availableFormat;
-        }
-    }
-
-    return someAvailableFormats[ 0 ];
-}
-
-VkPresentModeKHR Vk_Renderer::ChooseSwapPresentMode( const std::vector< VkPresentModeKHR >& someAvailablePresentModes ) const {
-    auto hasMode = [ & ]( VkPresentModeKHR aMode ) {
-        return std::find( someAvailablePresentModes.begin(), someAvailablePresentModes.end(), aMode ) != someAvailablePresentModes.end();
-    };
-
-    if ( myVsync ) {
-        return VK_PRESENT_MODE_FIFO_KHR;
-    }
-
-    if ( hasMode( VK_PRESENT_MODE_MAILBOX_KHR ) ) {
-        return VK_PRESENT_MODE_MAILBOX_KHR;
-    }
-    if ( hasMode( VK_PRESENT_MODE_IMMEDIATE_KHR ) ) {
-        return VK_PRESENT_MODE_IMMEDIATE_KHR;
-    }
-
-    return VK_PRESENT_MODE_FIFO_KHR;
-}
-
-VkExtent2D Vk_Renderer::ChooseSwapExtent( const VkSurfaceCapabilitiesKHR& aCapabilities ) const {
-    if ( aCapabilities.currentExtent.width != std::numeric_limits< uint32_t >::max() ) {
-        return aCapabilities.currentExtent;
-    }
-    else {
-        int width, height;
-        glfwGetFramebufferSize( myPlatformCtx.myWindow, &width, &height );
-
-        VkExtent2D actualExtent = { static_cast< uint32_t >( width ), static_cast< uint32_t >( height ) };
-
-        actualExtent.width  = std::clamp( actualExtent.width, aCapabilities.minImageExtent.width, aCapabilities.maxImageExtent.width );
-        actualExtent.height = std::clamp( actualExtent.height, aCapabilities.minImageExtent.height, aCapabilities.maxImageExtent.height );
-
-        return actualExtent;
-    }
 }
 
 VkShaderModule Vk_Renderer::LoadShaderModule( const std::string& aShaderPath ) const {

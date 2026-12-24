@@ -1,4 +1,5 @@
 #include "Vk_FrameCapture.h"
+#include "../Rhi/Rhi_Queue.h"
 #include "../Util/Util_Logger.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -12,13 +13,24 @@
 #include <stdexcept>
 #include <vector>
 
-Vk_FrameCapture::Vk_FrameCapture( VkDevice aDevice, VmaAllocator aAllocator ) : myDevice( aDevice ), myAllocator( aAllocator ) {}
+Vk_FrameCapture::Vk_FrameCapture( VkDevice aDevice, VmaAllocator aAllocator, const Rhi_TimelineFence* aTimeline )
+    : myDevice( aDevice ), myAllocator( aAllocator ), myTimeline( aTimeline ) {}
 
 Vk_FrameCapture::~Vk_FrameCapture() {
     if ( myReadback.myBuffer != VK_NULL_HANDLE ) {
-        vkDeviceWaitIdle( myDevice );
+        if ( !myCompleted ) {
+            ( void )WaitForReadback( myLastWait );
+        }
         vmaDestroyBuffer( myAllocator, myReadback.myBuffer, myReadback.myAllocation );
     }
+}
+
+bool Vk_FrameCapture::WaitForReadback( uint64_t aWaitValue ) const {
+    if ( myTimeline != nullptr && myTimeline->IsValid() ) {
+        const uint64_t target = aWaitValue > 0 ? aWaitValue : myTimeline->LastSubmittedValue();
+        return myTimeline->Wait( target );
+    }
+    return vkDeviceWaitIdle( myDevice ) == VK_SUCCESS;
 }
 
 void Vk_FrameCapture::Record( VkCommandBuffer aCommandBuffer, VkImage anImage, VkFormat aFormat, VkExtent2D anExtent ) {
@@ -65,11 +77,13 @@ void Vk_FrameCapture::Record( VkCommandBuffer aCommandBuffer, VkImage anImage, V
     vkCmdPipelineBarrier( aCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hostBarrier, 0, nullptr, 0, nullptr );
 }
 
-void Vk_FrameCapture::Save( const std::filesystem::path& aPath ) {
+void Vk_FrameCapture::Save( const std::filesystem::path& aPath, uint64_t aWaitValue ) {
     if ( myReadback.myBuffer == VK_NULL_HANDLE )
         return;
-    if ( vkDeviceWaitIdle( myDevice ) != VK_SUCCESS )
+    myLastWait = aWaitValue;
+    if ( !WaitForReadback( aWaitValue ) )
         throw std::runtime_error( "Capture GPU wait failed" );
+    myCompleted  = true;
     void* mapped = nullptr;
     if ( vmaMapMemory( myAllocator, myReadback.myAllocation, &mapped ) != VK_SUCCESS )
         throw std::runtime_error( "Capture mapping failed" );

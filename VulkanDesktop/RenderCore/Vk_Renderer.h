@@ -41,6 +41,7 @@
 
 #include "Vk_PlatformContext.h"
 
+#include "../Rhi/Rhi_Device.h"
 #include "../Rhi/Rhi_Handles.h"
 #include "Vk_RendererContexts.h"
 #include "Vk_ResourceContext.h"
@@ -206,8 +207,6 @@ public:
 
     // Exposed for Vk_RenderDevice / Vk_SwapchainHost (replaces former friend access).
 
-    void CreateInstance();
-
     void CreateSurface();
     void RecreateSurface();
 
@@ -221,9 +220,7 @@ public:
     // already-submitted graphics command has finished using them.
     void RetireGpuResources( Vk_DeletionQueue&& someResources );
 
-    // Blocking boundary for bulk scene teardown/rebuild. Modern devices wait
-    // for the graphics completion value only; compatibility devices fall back
-    // to a device-wide wait.
+    // Blocking boundary for bulk scene teardown/rebuild (waits on graphics Rhi_TimelineFence).
     void WaitForSubmittedGpuWork();
 
     Vk_RhiDevice& Rhi() {
@@ -234,23 +231,9 @@ public:
         return myRhi;
     }
 
-    void PickPhysicalDevice();
-
-    void InitVk_QueueFamilyIndices();
-
-    void CreateLogicalDevice();
-
     void CreateCommandPool();
 
     void InitAllocator();
-
-    Vk_SwapChainSupportDetails QuerySwapChainSupport( VkPhysicalDevice aPhysicalDevice ) const;
-
-    VkSurfaceFormatKHR ChooseSwapSurfaceFormat( const std::vector< VkSurfaceFormatKHR >& someAvailableFormats ) const;
-
-    VkPresentModeKHR ChooseSwapPresentMode( const std::vector< VkPresentModeKHR >& someAvailablePresentModes ) const;
-
-    VkExtent2D ChooseSwapExtent( const VkSurfaceCapabilitiesKHR& aCapabilities ) const;
 
     void RefreshMaterialPipelinesAfterSwapchainRecreate();
 
@@ -341,14 +324,4 @@ private:
     void LogM1PerfSnapshot() const;
 
     size_t InstanceSlabStride() const;
-
-    void CheckExtensionSupport() const;
-
-    bool CheckValidationLayerSupport() const;
-
-    bool CheckDeviceSuitable( VkPhysicalDevice aPhysicalDevice ) const;
-
-    bool CheckExtensionSupport( VkPhysicalDevice aPhysicalDevice ) const;
-
-    Vk_QueueFamilyIndices FindQueueFamilies( VkPhysicalDevice aPhysicalDevice ) const;
 };

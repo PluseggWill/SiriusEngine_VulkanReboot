@@ -270,6 +270,9 @@ void Application::RunMainLoop() {
                 platformHost.RequestClose();
             }
         }
+        else if ( prep.myRequestShutdown ) {
+            platformHost.RequestClose();
+        }
 
         TryProcessSceneReload();
         TryProcessMaterialReload();

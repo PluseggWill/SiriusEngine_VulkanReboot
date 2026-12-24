@@ -52,24 +52,9 @@ void Vk_RhiDevice::SyncResourceContext() {
 }
 
 void Vk_RhiDevice::InitAllocator() {
-    VmaAllocatorCreateInfo allocatorInfo{};
-    allocatorInfo.physicalDevice = myDeviceCtx.myPhysicalDevice;
-    allocatorInfo.device         = myDeviceCtx.myDevice;
-    allocatorInfo.instance       = myDeviceCtx.myInstance;
-    vmaCreateAllocator( &allocatorInfo, &myDeviceCtx.myAllocator );
+    // VmaAllocator is owned by myDeviceCtx.myRhiDevice (destroyed during Rhi_Device::Shutdown).
     SyncResourceContext();
-
-    try {
-        myResourceContext.InitUploadSystem( myDeviceCtx.myCapabilities.myTimelineSemaphore );
-    }
-    catch ( ... ) {
-        vmaDestroyAllocator( myDeviceCtx.myAllocator );
-        myDeviceCtx.myAllocator = VK_NULL_HANDLE;
-        throw;
-    }
-
-    myDeviceCtx.myDeletionQueue.pushFunction( [ this ]() { vmaDestroyAllocator( myDeviceCtx.myAllocator ); } );
-    // DeletionQueue is LIFO, so the staging buffer/timeline are destroyed before VMA.
+    myResourceContext.InitUploadSystem( myDeviceCtx.myCapabilities.myTimelineSemaphore );
     myDeviceCtx.myDeletionQueue.pushFunction( [ this ]() { myResourceContext.ShutdownUploadSystem(); } );
 }
 

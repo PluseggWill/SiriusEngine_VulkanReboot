@@ -5,14 +5,9 @@
 #include "Vk_DataStruct.h"
 #include "Vk_Types.h"
 
-// Per in-flight frame (MAX_FRAMES_IN_FLIGHT): sync objects, command buffer, camera UBO, descriptor set.
+// Per in-flight frame (MAX_FRAMES_IN_FLIGHT): timeline value, command buffer, camera UBO, descriptor set.
+// WSI binary semaphores live inside Rhi_SwapChain; frame completion uses Vulkan 1.4 Rhi_TimelineFence.
 struct Vk_FrameData {
-    VkSemaphore myPresentSemaphore;  // signaled when swapchain image is ready
-    VkSemaphore myRenderSemaphore;   // signaled when GPU finishes this frame's cmd buffer
-    VkFence     myRenderFence;
-
-    // Value signaled on the graphics timeline by this frame submission.
-    // Zero means the compatibility path is active or the slot has not submitted.
     uint64_t myGraphicsSubmitValue = 0;
 
     Vk_DeletionQueue myFrameDeletionQueue;

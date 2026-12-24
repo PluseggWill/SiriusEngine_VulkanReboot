@@ -1,36 +1,15 @@
 #include "Vk_DeviceCapabilities.h"
 
+#include "../Rhi/Rhi_Device.h"
 #include "../Util/Util_Logger.h"
 
 #include <algorithm>
-#include <vector>
 
 namespace VkDeviceCapabilities {
 
-namespace {
-
-    bool HasDeviceExtension( VkPhysicalDevice aPhysicalDevice, const char* anExtensionName ) {
-        uint32_t count = 0;
-        vkEnumerateDeviceExtensionProperties( aPhysicalDevice, nullptr, &count, nullptr );
-        std::vector< VkExtensionProperties > extensions( count );
-        vkEnumerateDeviceExtensionProperties( aPhysicalDevice, nullptr, &count, extensions.data() );
-        return std::any_of( extensions.begin(), extensions.end(),
-                            [ anExtensionName ]( const VkExtensionProperties& anExtension ) { return std::string( anExtension.extensionName ) == anExtensionName; } );
-    }
-
-}  // namespace
-
 uint32_t QueryLoaderApiVersion() {
-    const auto enumerateVersion = reinterpret_cast< PFN_vkEnumerateInstanceVersion >( vkGetInstanceProcAddr( VK_NULL_HANDLE, "vkEnumerateInstanceVersion" ) );
-    if ( enumerateVersion == nullptr ) {
-        return VK_API_VERSION_1_0;
-    }
-
     uint32_t loaderVersion = VK_API_VERSION_1_0;
-    if ( enumerateVersion( &loaderVersion ) != VK_SUCCESS ) {
-        return VK_API_VERSION_1_0;
-    }
-    return loaderVersion;
+    return vkEnumerateInstanceVersion( &loaderVersion ) == VK_SUCCESS ? loaderVersion : VK_API_VERSION_1_0;
 }
 
 uint32_t ChooseInstanceApiVersion( uint32_t aLoaderApiVersion ) {
@@ -54,7 +33,7 @@ const char* ApiTierName( Vk_ApiTier aTier ) {
     case Vk_ApiTier::Vulkan11:
         return "Vulkan 1.1";
     case Vk_ApiTier::Vulkan12OrNewer:
-        return "Vulkan 1.2+ modern baseline";
+        return "Vulkan 1.4 modern baseline";
     }
     return "Unknown";
 }
@@ -64,63 +43,32 @@ std::string FormatApiVersion( uint32_t anApiVersion ) {
            + std::to_string( VK_API_VERSION_PATCH( anApiVersion ) );
 }
 
-void PopulatePhysicalDevice( VkPhysicalDevice aPhysicalDevice, uint32_t aGraphicsQueueFamily, bool aHasDedicatedTransferQueue, bool aHasDescriptorIndexing,
-                             Vk_DeviceCapabilities& anOut ) {
-    if ( aPhysicalDevice == VK_NULL_HANDLE ) {
-        return;
-    }
-
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties( aPhysicalDevice, &properties );
-
-    anOut.myDeviceApiVersion           = properties.apiVersion;
-    anOut.myDriverVersion              = properties.driverVersion;
-    anOut.myVendorId                   = properties.vendorID;
-    anOut.myDeviceId                   = properties.deviceID;
-    anOut.myTimestampPeriodNanoseconds = properties.limits.timestampPeriod;
-    anOut.myApiTier                    = ClassifyApiTier( properties.apiVersion );
-    anOut.myDescriptorIndexing         = aHasDescriptorIndexing;
-    anOut.myDedicatedTransferQueue     = aHasDedicatedTransferQueue;
-
-    uint32_t queueFamilyCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties( aPhysicalDevice, &queueFamilyCount, nullptr );
-    std::vector< VkQueueFamilyProperties > queueFamilies( queueFamilyCount );
-    vkGetPhysicalDeviceQueueFamilyProperties( aPhysicalDevice, &queueFamilyCount, queueFamilies.data() );
-    if ( aGraphicsQueueFamily < queueFamilies.size() ) {
-        anOut.myGraphicsTimestampValidBits = queueFamilies[ aGraphicsQueueFamily ].timestampValidBits;
-    }
-    anOut.myTimestampQueries = anOut.myGraphicsTimestampValidBits > 0 && anOut.myTimestampPeriodNanoseconds > 0.0f;
-
-    // Timeline semaphores are core in Vulkan 1.2. Synchronization2 is queried
-    // through its extension because this build intentionally requests Vulkan
-    // 1.2 even when a newer driver is installed.
-    if ( properties.apiVersion >= VK_API_VERSION_1_2 ) {
-        VkPhysicalDeviceTimelineSemaphoreFeatures timeline{};
-        timeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
-
-        VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2{};
-        synchronization2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
-        if ( HasDeviceExtension( aPhysicalDevice, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME ) ) {
-            timeline.pNext = &synchronization2;
-        }
-
-        VkPhysicalDeviceFeatures2 features{};
-        features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        features.pNext = &timeline;
-        vkGetPhysicalDeviceFeatures2( aPhysicalDevice, &features );
-        anOut.myTimelineSemaphore = timeline.timelineSemaphore == VK_TRUE;
-        anOut.mySynchronization2  = synchronization2.synchronization2 == VK_TRUE;
-    }
+void FromRhiCapabilities( const Rhi_DeviceCapabilities& aSrc, Vk_DeviceCapabilities& anOut ) {
+    anOut.myLoaderApiVersion            = aSrc.myLoaderApiVersion;
+    anOut.myRequestedInstanceApiVersion = aSrc.myRequestedInstanceApiVersion;
+    anOut.myDeviceApiVersion            = aSrc.myDeviceApiVersion;
+    anOut.myDriverVersion               = aSrc.myDriverVersion;
+    anOut.myVendorId                    = aSrc.myVendorId;
+    anOut.myDeviceId                    = aSrc.myDeviceId;
+    anOut.myGraphicsTimestampValidBits  = aSrc.myGraphicsTimestampValidBits;
+    anOut.myTimestampPeriodNanoseconds  = aSrc.myTimestampPeriodNanoseconds;
+    anOut.myApiTier                     = ClassifyApiTier( aSrc.myDeviceApiVersion );
+    anOut.myTimestampQueries            = aSrc.myTimestampQueries;
+    anOut.myTimelineSemaphore           = true;
+    anOut.mySynchronization2            = true;
+    anOut.myDescriptorIndexing          = aSrc.myDescriptorIndexing;
+    anOut.myDedicatedComputeQueue       = aSrc.myDedicatedComputeQueue;
+    anOut.myDedicatedTransferQueue      = aSrc.myDedicatedCopyQueue;
 }
 
 void Log( const Vk_DeviceCapabilities& aCaps ) {
     UtilLogger::Info( "GPU-CAPS", "loader=" + FormatApiVersion( aCaps.myLoaderApiVersion ) + " instance=" + FormatApiVersion( aCaps.myRequestedInstanceApiVersion )
                                       + " device=" + FormatApiVersion( aCaps.myDeviceApiVersion ) + " tier='" + ApiTierName( aCaps.myApiTier )
                                       + "' header=" + FormatApiVersion( VK_HEADER_VERSION_COMPLETE ) );
-    UtilLogger::Info( "GPU-CAPS", std::string( "timestampQueries=" ) + ( aCaps.myTimestampQueries ? "yes" : "no" ) + " periodNs="
-                                      + std::to_string( aCaps.myTimestampPeriodNanoseconds ) + " timelineSemaphore=" + ( aCaps.myTimelineSemaphore ? "yes" : "no" )
-                                      + " synchronization2=" + ( aCaps.mySynchronization2 ? "yes" : "no" ) + " descriptorIndexing="
-                                      + ( aCaps.myDescriptorIndexing ? "yes" : "no" ) + " dedicatedTransferQueue=" + ( aCaps.myDedicatedTransferQueue ? "yes" : "no" ) );
+    UtilLogger::Info( "GPU-CAPS", std::string( "timestampQueries=" ) + ( aCaps.myTimestampQueries ? "yes" : "no" )
+                                      + " periodNs=" + std::to_string( aCaps.myTimestampPeriodNanoseconds ) + " timelineSemaphore=yes synchronization2=yes descriptorIndexing="
+                                      + ( aCaps.myDescriptorIndexing ? "yes" : "no" ) + " dedicatedComputeQueue=" + ( aCaps.myDedicatedComputeQueue ? "yes" : "no" )
+                                      + " dedicatedTransferQueue=" + ( aCaps.myDedicatedTransferQueue ? "yes" : "no" ) );
 }
 
 }  // namespace VkDeviceCapabilities

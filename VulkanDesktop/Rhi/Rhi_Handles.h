@@ -14,29 +14,8 @@
 // Created and adopted resource ids always index backend tables. A stale or
 // foreign id resolves to null and logs once; ids are never native pointers.
 
-struct Rhi_Device {
-    void* myImpl = nullptr;
-
-    Rhi_Device()                               = default;
-    Rhi_Device( const Rhi_Device& )            = delete;
-    Rhi_Device& operator=( const Rhi_Device& ) = delete;
-
-    Rhi_Device( Rhi_Device&& aOther ) noexcept : myImpl( aOther.myImpl ) {
-        aOther.myImpl = nullptr;
-    }
-
-    Rhi_Device& operator=( Rhi_Device&& aOther ) noexcept {
-        if ( this != &aOther ) {
-            myImpl        = aOther.myImpl;
-            aOther.myImpl = nullptr;
-        }
-        return *this;
-    }
-
-    explicit operator bool() const {
-        return myImpl != nullptr;
-    }
-};
+// Rhi_Device is defined in Rhi_Device.h (Phase A Fast-PImpl RAII device + transitional myImpl).
+struct Rhi_Device;
 
 struct Rhi_CommandList {
     void* myImpl = nullptr;

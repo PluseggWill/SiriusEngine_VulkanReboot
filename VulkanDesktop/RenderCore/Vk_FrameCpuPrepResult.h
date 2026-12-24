@@ -9,6 +9,7 @@
 // Output of Vk_Renderer::PrepareFrameCpu — consumed by Application panels then DrawFrameGpu.
 struct Vk_FrameCpuPrepResult {
     bool     myOk                    = false;
+    bool     myRequestShutdown       = false;
     uint32_t myImageIndex            = 0;
     uint32_t myActiveViewCount       = 0;
     uint32_t myTotalOpaqueDraws      = 0;

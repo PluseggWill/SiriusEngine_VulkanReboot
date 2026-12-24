@@ -93,8 +93,17 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="GfxTests\GfxTests_Main.cpp" />
+    <ClCompile Include="GfxTests\RhiTests_PhaseA.cpp" />
     <ClCompile Include="Gfx\Lighting\Gfx_DdgiScene.cpp" />
     <ClCompile Include="GfxTests\GfxTests_VmaImpl.cpp" />
+    <ClCompile Include="Rhi\Vulkan\Vk_Device.cpp" />
+    <ClCompile Include="Rhi\Vulkan\Vk_FormatMap.cpp" />
+    <ClCompile Include="Rhi\Vulkan\Vk_Instance.cpp" />
+    <ClCompile Include="Rhi\Vulkan\Vk_Query.cpp" />
+    <ClCompile Include="Rhi\Vulkan\Vk_Queue.cpp" />
+    <ClCompile Include="Rhi\Vulkan\Vk_SwapChain.cpp" />
+    <ClCompile Include="RhiUtil\RhiUtil_DeletionQueue.cpp" />
+    <ClCompile Include="RhiUtil\RhiUtil_GpuProfiler.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiDevice.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiBackend.cpp" />
     <ClCompile Include="RenderCore\Vk_RhiConversions.cpp" />
@@ -122,6 +131,7 @@
     <ClCompile Include="Util\Util_EngineConfigJson.cpp" />
     <ClCompile Include="Util\Util_Json.cpp" />
     <ClCompile Include="Util\Util_ResolvePath.cpp" />
+    <ClCompile Include="Util\Util_DebugMessenger.cpp" />
     <ClCompile Include="Util\Util_Logger.cpp" />
     <ClCompile Include="Util\Util_ValidationLayers.cpp" />
   </ItemGroup>

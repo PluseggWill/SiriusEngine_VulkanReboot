@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Rhi/Rhi_Device.h"
+#include "../Rhi/Rhi_Instance.h"
 #include "Vk_Bindless.h"
 #include "Vk_DataStruct.h"
 #include "Vk_DeviceCapabilities.h"
@@ -11,21 +13,23 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
-// Device / queue / VMA slice — replaces Vk_Renderer friend access for init and resource factories.
+// Device / queue / VMA slice — Phase A owns Rhi_Instance + Rhi_Device and mirrors native handles
+// via RhiVkBridge for transitional RenderCore passes until Phase E.
 struct Vk_DeviceContext {
+    Rhi_Instance myRhiInstance;
+    Rhi_Device   myRhiDevice;
+
     VkInstance       myInstance       = VK_NULL_HANDLE;
     VkPhysicalDevice myPhysicalDevice = VK_NULL_HANDLE;
     VkDevice         myDevice         = VK_NULL_HANDLE;
     VkQueue          myGraphicsQueue  = VK_NULL_HANDLE;
-    VkQueue          myPresentQueue   = VK_NULL_HANDLE;
+    VkQueue          myComputeQueue   = VK_NULL_HANDLE;
     VkQueue          myTransferQueue  = VK_NULL_HANDLE;
     VkSurfaceKHR     mySurface        = VK_NULL_HANDLE;
 
     Vk_QueueFamilyIndices myQueueFamilyIndices{};
 
-    // Filled in const Vk_Renderer::CheckDeviceSuitable during device pick.
     mutable VkPhysicalDeviceProperties myPhysicalDeviceProperties{};
-    mutable VkPhysicalDeviceFeatures   myPhysicalDeviceFeatures{};
 
     VkCommandPool myGraphicsCommandPool = VK_NULL_HANDLE;
     VkCommandPool myTransferCommandPool = VK_NULL_HANDLE;
@@ -42,10 +46,8 @@ struct Vk_DeviceContext {
     // Graphics completion clock used by submit and deferred destruction.
     Vk_SubmissionTimeline mySubmissionTimeline;
 
-    // Extension entry points are loaded only after the logical device enables
-    // VK_KHR_synchronization2. Null keeps the Vulkan 1.0 submit/barrier path.
-    PFN_vkQueueSubmit2KHR        myQueueSubmit2        = nullptr;
-    PFN_vkCmdPipelineBarrier2KHR myCmdPipelineBarrier2 = nullptr;
+    // Vulkan 1.4 core symbol mirrored for legacy Vk_RhiBackend until Phase C/E deletes it.
+    PFN_vkCmdPipelineBarrier2 myCmdPipelineBarrier2 = nullptr;
 
     std::vector< const char* > myValidationLayers;
     std::vector< const char* > myDeviceExtensions;

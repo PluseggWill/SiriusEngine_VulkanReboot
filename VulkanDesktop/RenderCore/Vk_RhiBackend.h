@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Rhi/Rhi_Device.h"
 #include "../Rhi/Rhi_Handles.h"
 
 #include <vulkan/vulkan.h>

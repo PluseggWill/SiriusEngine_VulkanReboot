@@ -312,20 +312,17 @@ uint64_t Vk_ResourceContext::CopyBufferToImageMips( VkBuffer aBuffer, VkImage aI
         region.imageExtent                     = { mipW, mipH, 1 };
     }
 
+    // Images are VK_SHARING_MODE_EXCLUSIVE on the graphics family (matching layout transitions and mip blits).
     const bool      batched       = myUploadBatch.myActive;
-    VkCommandPool   commandPool   = batched ? myGraphicsCommandPool : myTransferCommandPool;
-    VkQueue         queue         = batched ? myGraphicsQueue : myTransferQueue;
-    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( commandPool, batched );
+    VkCommandBuffer commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, batched );
     vkCmdCopyBufferToImage( commandBuffer, aBuffer, aImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aMipCount, regions.data() );
-    return EndSingleTimeCommands( commandBuffer, commandPool, queue, batched );
+    return EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, batched );
 }
 
 uint64_t Vk_ResourceContext::CopyBufferToCubemapFace( VkBuffer aBuffer, VkImage aImage, uint32_t aWidth, uint32_t aHeight, uint32_t aFaceIndex, uint32_t aMipLevel,
                                                       VkDeviceSize aBufferOffset ) const {
     const bool        batched       = myUploadBatch.myActive;
-    VkCommandPool     commandPool   = batched ? myGraphicsCommandPool : myTransferCommandPool;
-    VkQueue           queue         = batched ? myGraphicsQueue : myTransferQueue;
-    VkCommandBuffer   commandBuffer = BeginSingleTimeCommands( commandPool, batched );
+    VkCommandBuffer   commandBuffer = BeginSingleTimeCommands( myGraphicsCommandPool, batched );
     VkBufferImageCopy region{};
     region.bufferOffset                    = aBufferOffset;
     region.bufferRowLength                 = 0;
@@ -338,7 +335,7 @@ uint64_t Vk_ResourceContext::CopyBufferToCubemapFace( VkBuffer aBuffer, VkImage 
     region.imageExtent                     = { aWidth, aHeight, 1 };
 
     vkCmdCopyBufferToImage( commandBuffer, aBuffer, aImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
-    return EndSingleTimeCommands( commandBuffer, commandPool, queue, batched );
+    return EndSingleTimeCommands( commandBuffer, myGraphicsCommandPool, myGraphicsQueue, batched );
 }
 
 uint64_t Vk_ResourceContext::CopyBuffer( VkBuffer aSrcBuffer, VkBuffer aDstBuffer, VkDeviceSize aSize, VkDeviceSize aSrcOffset, VkDeviceSize aDstOffset ) const {
