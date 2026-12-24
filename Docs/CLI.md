@@ -13,7 +13,7 @@
 .\VulkanDesktop.exe
 
 # 指定场景与资源根（cwd 任意）
-.\VulkanDesktop.exe --asset-root D:\Code\SiriusEngine_VulkanReboot --scene Data/Scenes/smoke.json
+.\VulkanDesktop.exe --asset-root D:\Code\SiriusEngine_VulkanReboot --scene Data/Scenes/sponza.json
 
 # 开发：关 validation、默认场景加载后主循环至少 6s 后正常退出（验证 UnloadScene）
 .\VulkanDesktop.exe --no-validation --smoke-seconds 6
@@ -74,7 +74,7 @@ powershell -File Scripts/Generate-BistroScene.ps1
 | `--no-lod-enabled` | — | 关闭 CPU mesh LOD（与 `features.lodEnabled: false` 默认一致）。 |
 | `--smoke-frames` `<n>` | 正整数 | 渲染 **n** 帧后（与 `--smoke-seconds` 同时设置时需**同时**满足）请求关闭，走完整 `UnloadScene` → `Shutdown`。 |
 | `--smoke-seconds` `<s>` | 正数 | 场景 `LoadSceneResources` 完成、进入主循环后至少运行 **s** 秒再请求关闭（任务收尾冒烟**推荐**）。 |
-| `--perf-log` `<path>` | 文件路径 | 下一帧开始时导出上一完成帧的 JSONL（`schemaVersion` 2：`frameIndex`, `frameMs`, `drawCalls`, `visibleDraws`, `activeViews`, `materialPath`, `workMs`, `presentWaitMs`, `gpuFenceWaitMs`, `shadowDrawCalls`, `shadowRecordMs`）。最后一个无后继帧的样本不导出。时间为 CPU 观察值，不是 GPU timestamp；drawCalls 为计入统计的绘制命令数，GPU cull 的零实例命令也计入。路径相对 asset root；配合 `engine.benchmark.json`（`vsync: false`）。汇总：`Scripts/Perf-JsonlSummary.ps1`。 |
+| `--perf-log` `<path>` | 文件路径 | 下一帧开始时导出上一完成帧的 JSONL（`schemaVersion` 2：`frameIndex`, `frameMs`, `drawCalls`, `visibleDraws`, `activeViews`, `materialPath`, `workMs`, `presentWaitMs`, `gpuFenceWaitMs`, `shadowDrawCalls`, `shadowRecordMs`）。最后一个无后继帧的样本不导出。时间为 CPU 观察值，不是 GPU timestamp；drawCalls 为计入统计的绘制命令数，GPU cull 的零实例命令也计入。路径相对 asset root。 |
 | `--descriptor-layout-mismatch-test` | — | 开发用：在 `InitDeviceLayouts` 后对 Set 2 做一次故意的 `vkUpdateDescriptorSets` 类型不匹配，供 validation 报错（**必须**配合 `--validation`）。 |
 | `--renderdoc` | — | 启用 RenderDoc 运行时接入（启动门控）。仅在该参数存在时被动探测已注入进程的 `renderdoc.dll`（`GetModuleHandle`），并启用 draw/pass debug label 输出路径。推荐从 RenderDoc UI 启动程序。 |
 | `--gpu-cull` / `--no-gpu-cull` | — | 启用 compute frustum cull → per-entity-slot `VkDrawIndexedIndirectCommand`（`EntityCull.comp`）；默认 **off**。`Verify-Smoke.ps1` 第二遍自动加 `--gpu-cull`（M2 dogfood）；可用 `-SkipGpuCull` 跳过。 |
@@ -110,19 +110,14 @@ powershell -File Scripts/Generate-BistroScene.ps1
 
 示例见仓库 [`Config/engine.json`](../Config/engine.json)。
 
-**基准捕获配置（Stage 1 golden / perf）：** [`Config/engine.benchmark.json`](../Config/engine.benchmark.json) — 见 [`forward-stage1.md`](forward-stage1.md) §1。
+**默认场景（Sponza）：** [`Data/Scenes/sponza.json`](../Data/Scenes/sponza.json) — McGuire Crytek Sponza（~25 子网格，CI/冒烟与默认启动使用）。
 
-**可选大型场景（Bistro）：** [`Data/Scenes/bistro.json`](../Data/Scenes/bistro.json) — 本地 ORCA（`setup.ps1 -BistroSourceZip` / Fetch+Generate）；[`Config/engine.bistro.json`](../Config/engine.bistro.json)。缺资产时用 Sponza。
+**可选大型场景（Bistro）：** `Data/Scenes/bistro.json` — 本地 ORCA（`setup.ps1 -BistroSourceZip` / Fetch+Generate）；[`Config/engine.bistro.json`](../Config/engine.bistro.json)。
 
-**Sponza（CI / 无 Bistro 时）：** [`Data/Scenes/sponza.json`](../Data/Scenes/sponza.json) — McGuire Crytek Sponza（~25 子网格）；`powershell -File Scripts/Fetch-SponzaMcGuire.ps1`。可选 [`Config/engine.sponza.json`](../Config/engine.sponza.json)。
-
-**压力场景（可选）：** [`Config/engine.stress.json`](../Config/engine.stress.json) + [`Data/Scenes/stress.json`](../Data/Scenes/stress.json) — 河谷聚落，~108 实体、`lodEnabled: true`。**G0-smoke**（`Verify-Smoke.ps1`）仍强制 `sponza.json`（两遍：CPU indirect + `--gpu-cull`），**不依赖** Bistro。最小加载仍可用 [`smoke.json`](../Data/Scenes/smoke.json)。
-
-**HybridDeferred（默认）：** `renderPreset` 为 `HybridDeferred`；bindless + batch 双路径（见 slice 5）。回退 forward：`--render-preset ForwardLit`。batch-only 验证时设 `FORCE_MATERIAL_BATCH=1`（见 [`Platform.md`](Platform.md)）。
+**HybridDeferred（默认）：** `renderPreset` 为 `HybridDeferred`；bindless + batch 双路径。回退 forward：`--render-preset ForwardLit`。batch-only 验证时设 `FORCE_MATERIAL_BATCH=1`（见 [`Platform.md`](Platform.md)）。
 
 ```powershell
-.\VulkanDesktop.exe --asset-root <repo> --config <repo>\Config\engine.benchmark.json --no-validation
-.\VulkanDesktop.exe --asset-root <repo> --config <repo>\Config\engine.stress.json --no-validation --perf-log Logs/perf_stress.jsonl
+.\VulkanDesktop.exe --asset-root <repo> --config <repo>\Config\engine.json --no-validation --perf-log Logs/perf.jsonl
 ```
 
 ---
@@ -150,7 +145,7 @@ main
 | 场景 | 规则 |
 |------|------|
 | **本地开发**（`x64\Debug`） | 未指定时仍可通过 `VulkanDesktop.sln` 向上探测仓库根（S0 行为；P0 起文档标为 deprecated，建议显式 `--asset-root`）。 |
-| **CI / Agent / `Verify-Bootstrap`** | **必须** `--asset-root <repo根>`；见 [`Archived/plans/ci-verification_Plan.md`](Archived/plans/ci-verification_Plan.md) Phase 2–3。 |
+| **CI / Agent / 自动化脚本** | **必须** `--asset-root <repo根>`。 |
 | **未来可选** | 环境变量 `SIRIUS_STRICT_ASSET_ROOT=1` 时无 CLI/config 则启动失败（计划项，未实现前勿依赖）。 |
 
 - 日志中 `[CONFIG] assetRoot=…` 可确认解析结果。
@@ -164,9 +159,11 @@ main
 ```powershell
 powershell -File Scripts/Verify-CI.ps1
 powershell -File Scripts/Verify-Smoke.ps1
+powershell -File Scripts/Verify-RendererQuality.ps1
+powershell -File Scripts/Verify-Ddgi.ps1
 ```
 
-可选 WSI 缩放：`powershell -File Scripts/Verify-ResizeSmoke.ps1`。安装层：[`validation-layers.md`](validation-layers.md)。
+安装层：[`validation-layers.md`](validation-layers.md)。
 
 ---
 
@@ -174,11 +171,10 @@ powershell -File Scripts/Verify-Smoke.ps1
 
 | 文档 | 内容 |
 |------|------|
-| [`.cursor/rules/vulkan-smoke-test.mdc`](../.cursor/rules/vulkan-smoke-test.mdc) | G0 / G0-smoke / G0-validation |
+| [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md) | 现状审计、路线图与验证体系 |
 | [`bootstrap.md`](bootstrap.md) | 新机构建 |
 | [`SceneJSON.md`](SceneJSON.md) | 场景 JSON |
 | [`validation-layers.md`](validation-layers.md) | Validation 安装与开关 |
-| [`Archived/plans/ci-verification_Plan.md`](Archived/plans/ci-verification_Plan.md) | CI 设计日志 |
 
 ## 可重复截图与视觉回归（2026-09）
 

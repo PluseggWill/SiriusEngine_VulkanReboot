@@ -666,18 +666,17 @@ void TestClusterGridCount() {
     Expect( sizeof( Gpu_ClusterLightList ) == sizeof( uint32_t ) * ( 1 + Gfx_ClusterLighting::kMaxLightsPerCluster ), "Gpu_ClusterLightList std430 size" );
 }
 
-void TestSliceSceneAssets( const std::filesystem::path& aRepoRoot ) {
-    const std::filesystem::path scenePath = aRepoRoot / "Data" / "Scenes" / "slice.json";
+void TestDefaultSceneAssets( const std::filesystem::path& aRepoRoot ) {
+    const std::filesystem::path scenePath = aRepoRoot / "Data" / "Scenes" / "sponza.json";
     std::ifstream               file( scenePath );
-    Expect( file.good(), "slice.json readable" );
+    Expect( file.good(), "sponza.json readable" );
     if ( !file.good() ) {
         return;
     }
 
     nlohmann::json root = nlohmann::json::parse( file );
-    Expect( root.value( "name", "" ) == "slice", "slice scene name" );
-    Expect( root.contains( "objective" ) && root[ "objective" ].value( "type", "" ) == "reach", "slice reach objective" );
-    Expect( root[ "entities" ].is_array() && root[ "entities" ].size() == 7, "slice entity count" );
+    Expect( root.value( "name", "" ) == "sponza", "default scene name" );
+    Expect( root[ "entities" ].is_array() && !root[ "entities" ].empty(), "default scene has entities" );
 
     std::unordered_set< std::string > paths;
     auto                              addPath = [ & ]( const std::string& aPath ) {
@@ -697,7 +696,7 @@ void TestSliceSceneAssets( const std::filesystem::path& aRepoRoot ) {
 
     for ( const std::string& path : paths ) {
         const std::filesystem::path full = aRepoRoot / std::filesystem::path( path );
-        Expect( std::filesystem::exists( full ), ( "slice asset exists: " + path ).c_str() );
+        Expect( std::filesystem::exists( full ), ( "default scene asset exists: " + path ).c_str() );
     }
 }
 
@@ -1236,7 +1235,7 @@ int main() {
     }
 
     TestConfigPrecedence( repoRoot );
-    TestSliceSceneAssets( repoRoot );
+    TestDefaultSceneAssets( repoRoot );
     TestSoAGeneration();
     TestTransparentSortStableUnderRotation();
     TestDirectionalLightViewOrientation();

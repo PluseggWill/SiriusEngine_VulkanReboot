@@ -1,6 +1,6 @@
 # Platform inventory — VulkanDesktop
 
-**Policy:** Supported target is **Windows 10+ x64**, **MSVC**, **MSBuild** only until a Wishlist port epic lands. Cross-platform work is tracked in [`Wishlist.md`](Wishlist.md), not duplicated in [`Active-Plan.md`](Active-Plan.md).
+**Policy:** Supported target is **Windows 10+ x64**, **MSVC**, **MSBuild** only until a cross-platform port lands. Roadmap: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 | Path | Win32 / platform API | Why Windows-only | Port owner |
 |------|----------------------|------------------|------------|

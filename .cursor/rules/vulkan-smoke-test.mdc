@@ -48,7 +48,7 @@ Use **`HybridDeferred`** preset (default in stress config) when exercising post-
 
 **Optional metrics:** `--perf-log Logs/perf_ci.jsonl` on VulkanDesktop (see `Docs/CLI.md`) then `Scripts/Perf-JsonlSummary.ps1`.
 
-**CI / design:** [`Docs/Archived/plans/ci-verification_Plan.md`](../../Docs/Archived/plans/ci-verification_Plan.md). **GitHub:** `.github/workflows/vulkan-desktop.yml` mirrors G0 + soft GPU smoke.
+**CI / roadmap:** [`Docs/ModernEngineRoadmap.md`](../../Docs/ModernEngineRoadmap.md) §4. **GitHub:** `.github/workflows/vulkan-desktop.yml` mirrors G0 + soft GPU smoke.
 
 ---
 

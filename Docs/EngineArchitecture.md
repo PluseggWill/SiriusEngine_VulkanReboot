@@ -6,14 +6,11 @@
 
 | Question | Read |
 |----------|------|
-| What to build next (`[ ]` tasks, gates) | [`Active-Plan.md`](Active-Plan.md) |
-| What's done (sprint history) | [`Archived-Plan.md`](Archived-Plan.md) |
-| Stage 1 baseline / golden / handoff | [`forward-stage1.md`](forward-stage1.md) |
+| Status, known bugs & next roadmap | [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md) |
 | Vulkan / RHI 新手导读 | [`VulkanRhiGuide.md`](VulkanRhiGuide.md) |
 | Descriptor / UBO field layout (code) | `VulkanDesktop/RenderCore/Vk_DescriptorPolicy.h`, `Vk_Types.h` |
-| Lighting epics (closed Stage 1–3) | [`Archived/plans/`](Archived/plans/) — `forward-rendering-epic`, `hybrid-deferred-epic`, `ddgi-lighting-epic` |
 
-**Sync rule:** change **locked policy** here → add/adjust a task in Active-Plan. Change **tasks only** → Active-Plan alone is enough.
+**Sync rule:** change **locked policy** here → add/adjust a task in [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 ---
 
@@ -86,7 +83,7 @@ On disk, `Gfx/` is subdivided into `Lighting/`, `PostEffect/`, `Shadow/`, `VFX/`
 | **RenderContract/** | `#include` `App/`, `Gfx/`, `RenderCore/`, `Rhi/`, or `Util/` |
 | **Util/** | Own per-frame draw ordering; `#include` Vulkan / `vk*` create/upload (GPU upload → `Vk_TextureLoader`; ImGui RP/FB → `Vk_ImGuiLayer`); `#include` `Vk_Renderer` from panel headers (edit settings DTOs; App applies); call `stbi_*` / `tinyobj::*` outside `Util_ImageDecode` / `Util_ObjLoad` |
 
-**Migration note (locked 2026-07-24):** HybridDeferred **Record + Init** for AO / Hi-Z / Cluster / Soft / SSR / DDGI / Deferred draw / Post (images+compute+tonemap) / ShadowMap live in `Gfx_*Pass` via Rhi. **GBuffer/hybrid Begin/End** live in `Gfx_HybridDeferredPass`. FG Records bind `myGfx` handles; DescriptorSystem samples shadow via `myShadowMapState.myGfx`. Remaining RenderCore `Vk_*Pass` TUs are orchestration only: SPIR-V file load, WSI hybrid RP/FB + swapchain tonemap FB adopt, cross-pass GBuffer/IBL/shadow adopt for descriptor updates, CPU layout/history trackers (TAA/SSR/AO/DDGI/shadow depth). GBuffer/IBL image ownership and Forward path remain RenderCore. Closed epic: [`Archived/plans/gfx-rhi-ownership-completion_Plan.md`](Archived/plans/gfx-rhi-ownership-completion_Plan.md).
+**Migration note (locked 2026-07-24):** HybridDeferred **Record + Init** for AO / Hi-Z / Cluster / Soft / SSR / DDGI / Deferred draw / Post (images+compute+tonemap) / ShadowMap live in `Gfx_*Pass` via Rhi. **GBuffer/hybrid Begin/End** live in `Gfx_HybridDeferredPass`. FG Records bind `myGfx` handles; DescriptorSystem samples shadow via `myShadowMapState.myGfx`. Remaining RenderCore `Vk_*Pass` TUs are orchestration only: SPIR-V file load, WSI hybrid RP/FB + swapchain tonemap FB adopt, cross-pass GBuffer/IBL/shadow adopt for descriptor updates, CPU layout/history trackers (TAA/SSR/AO/DDGI/shadow depth). GBuffer/IBL image ownership and Forward path remain RenderCore.
 
 **Gfx ↔ Rhi (locked):** Gfx obtains GPU effects only through `Rhi_*` opaque handles / command lists. Gfx must not include `RenderCore` or Vulkan headers. `Vk_RhiBackend` implements the public Rhi surface; `Vk_RhiDevice` stores native instance/device state. Neither is a Gfx-facing API.
 
@@ -266,7 +263,7 @@ flowchart TB
   NEXT --> LATER
 ```
 
-**Policy:** CPU extract remains **source of truth** until **automated parity** proves GPU cull equivalent (fixed camera). Details: [`render-m2-prep_Plan.md`](Archived/plans/render-m2-prep_Plan.md), Active-Plan **P2–P3**.
+**Policy:** CPU extract remains **source of truth** until **automated parity** proves GPU cull equivalent (fixed camera). Roadmap: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 ### 5.2 Opaque vs transparent
 
@@ -282,7 +279,7 @@ flowchart TB
   RO --> RT
 ```
 
-**Stage 2 contract:** transparent pass **imports depth** from opaque (forward depth or G-buffer depth); same compare/write policy as above. Full handoff: [`forward-stage1.md`](forward-stage1.md) §2.
+**Stage 2 contract:** transparent pass **imports depth** from opaque (forward depth or G-buffer depth); same compare/write policy as above.
 
 ### 5.3 Multi-view (v1)
 
@@ -331,7 +328,7 @@ flowchart LR
 - Per-draw `mat4` → Set 2 dynamic slice or push constants (policy allows both; demo uses Set 2).
 - Material count / texture set changes → full scene GPU reload today (see `Vk_DescriptorPolicy.h`).
 
-**Bindless (Option A):** **primary dev path** when `VK_EXT_descriptor_indexing` + runtime array + non-uniform indexing available; **batch fallback always supported** (no indexing, `FORCE_MATERIAL_BATCH`, tests). Dual record paths must stay visually in parity — maint rules: [`Archived/plans/shader-bindless-policy_Plan.md`](Archived/plans/shader-bindless-policy_Plan.md) §Maintenance contract.
+**Bindless (Option A):** **primary dev path** when `VK_EXT_descriptor_indexing` + runtime array + non-uniform indexing available; **batch fallback always supported** (no indexing, `FORCE_MATERIAL_BATCH`, tests). Dual record paths must stay visually in parity.
 
 ### 6.2 Shader / permutations (principle)
 
@@ -383,7 +380,7 @@ flowchart TB
 
 | Stage | Opaque | Transparent | Shading note |
 |-------|--------|-------------|--------------|
-| **1** | Forward lit | Forward sorted | Blinn-Phong baseline; PBR fields uploaded not yet consumed — [`forward-stage1.md`](forward-stage1.md) |
+| **1** | Forward lit | Forward sorted | Stage 1 fallback |
 | **2** | G-buffer + clustered deferred | Forward over imported depth | Full PBR; indirect specular stack = prefilter mips + Lagarde/cone specular occlusion + optional local box probe + screen-space SSR (base-depth-confirmed intersections, paired world-position / lit HDR history). FG: `Shadow → GBuffer → ClusterBuild → DepthPyramid → SSR → AO → DDGI → ShadowAoSoft → Deferred → Transparent → Post`. SSR history updated after hybrid deferred resolve (`Vk_SsrPass::RecordHistoryUpdate`). **Temporal:** shared `Vk_TemporalState` (jitter + history reset); G-buffer MV (`RG16F`, `currUv−prevUv`) feeds TAA + AO temporal; SSR hit radiance uses shared `prevViewProj` (not surface MV). |
 | **3** | Hybrid + optional DDGI | Unchanged policy | Preset-gated GI |
 
@@ -398,7 +395,7 @@ GPU-baked diffuse/emissive material atlases, octahedral irradiance and distance-
 Previous probe atlases are immutable snapshots during compute feedback. Reset respects the
 staggered ray budget; camera motion does not reset GI. Geometry/material/grid changes refresh
 resources and descriptors before recording at a GPU-safe point. Auto-fit is optional and manual
-volumes persist when disabled. Limitations and acceptance: [DDGI refactor](DdgiRefactor-2026-09-19.md).
+volumes persist when disabled. Limitations and roadmap: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 ## 8. Long-term raster target
 
@@ -421,7 +418,7 @@ flowchart LR
 | Geometry clusters | Offline meshlets |
 | Scope | ~1k instances; no Nanite-scale occlusion |
 
-Wishlist detail: [`Wishlist.md`](Wishlist.md).
+Roadmap details: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 ---
 
@@ -442,7 +439,7 @@ flowchart TB
   PERM --> PIPES[Pipeline variants]
 ```
 
-Not via scattered `if (feature)` in per-entity virtual calls. Target ownership: topology/enable in Gfx; GPU primitives in Rhi; Vulkan in RenderCore. Migration epic: [`gfx-rhi-pass-migration_Plan.md`](Archived/plans/gfx-rhi-pass-migration_Plan.md). Benchmark methodology → [`Archived/plans/ci-verification_Plan.md`](Archived/plans/ci-verification_Plan.md).
+Not via scattered `if (feature)` in per-entity virtual calls. Target ownership: topology/enable in Gfx; GPU primitives in Rhi; Vulkan in RenderCore. Roadmap & verification: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 ---
 
@@ -467,7 +464,7 @@ Not via scattered `if (feature)` in per-entity virtual calls. Target ownership: 
 
 ### Non-goals (v1)
 
-**Supported platform (locked):** Windows 10+ x64, MSVC, MSBuild only — inventory: [`Platform.md`](Platform.md). No editor/networking/streaming · no navmesh/full BT · no Task shader until post-S14 · audio deferred — staged work: [`Wishlist.md`](Wishlist.md) / [`Active-Plan.md`](Active-Plan.md)
+**Supported platform (locked):** Windows 10+ x64, MSVC, MSBuild only — inventory: [`Platform.md`](Platform.md). No editor/networking/audio in current scope — roadmap: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md).
 
 ---
 
@@ -475,9 +472,8 @@ Not via scattered `if (feature)` in per-entity virtual calls. Target ownership: 
 
 | Topic | Source of truth |
 |-------|-----------------|
-| Completed peel / S1 / S2 tasks | [`Archived-Plan.md`](Archived-Plan.md) |
-| Open work | [`Active-Plan.md`](Active-Plan.md) |
-| Large refactors in flight | `Docs/*_Plan.md` when vibe task starts |
+| Status, known bugs & next roadmap | [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md) |
+| Vulkan / RHI onboarding | [`VulkanRhiGuide.md`](VulkanRhiGuide.md) |
 | SPIR-V / binding drift | MSBuild + `DescriptorContract_*.json` |
 | Runtime contracts | Comments in `VulkanDesktop/` per `cpp-comments.mdc` |
 

@@ -1,11 +1,9 @@
 # 场景 JSON 编写说明（v1）
 
-> **English stub:** [`SceneJSON.en.md`](SceneJSON.en.md)（完整 schema 以本文为准）  
 > **格式版本：** `"version": 1`（引擎当前仅接受此版本）  
-> **解析实现：** `Gfx_LoadSceneDesc`（`VulkanDesktop/Gfx/Gfx_SceneLoader.cpp`）  
+> **解析实现：** `Gfx_LoadSceneDesc`（`VulkanDesktop/Gfx/Scene/Gfx_SceneLoader.cpp`）  
 > **运行时灌入：** `Gfx_SceneApply`（manifest / SoA / LOD）  
-> **示例文件：** [`Data/Scenes/demo.json`](../Data/Scenes/demo.json)  
-> **任务与依赖：** [`Archived/plans/scene-load_Plan.md`](Archived/plans/scene-load_Plan.md) → Handoff
+> **默认示例：** [`Data/Scenes/sponza.json`](../Data/Scenes/sponza.json)
 
 ---
 
@@ -14,7 +12,7 @@
 | 项 | 规则 |
 |----|------|
 | **目录** | `Data/Scenes/<name>.json`（repo 相对路径） |
-| **默认场景** | `Data/Scenes/sponza.json`（需 fetch；CI 冒烟用 [`stress.json`](../Data/Scenes/stress.json)；Stage 1 golden 仍用 [`demo.json`](../Data/Scenes/demo.json)） |
+| **默认场景** | [`Data/Scenes/sponza.json`](../Data/Scenes/sponza.json)（CI 冒烟与默认启动均使用此场景） |
 | **CLI** | `VulkanDesktop.exe --scene Data/Scenes/your_scene.json` |
 | **资产根** | 所有 `path` 相对 **asset root**（`Config/engine.json` 的 `assetRoot` 或 `--asset-root`），由 `UtilLoader::ResolvePath` 解析 |
 | **启动校验** | 启动前 `Util_VerifyManifest` 检查 manifest；`Config/engine.json` 的 `"assetVerify": "strict"`（缺文件退出）或 `"warn"`（缺文件 `[STARTUP] WARN` 后继续） |

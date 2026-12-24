@@ -31,7 +31,7 @@ cd SiriusEngine_VulkanReboot
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-`setup.ps1` (also `setup.cmd`) is **idempotent**: bootstraps `.tools/FBX2glTF` + `.tools/DirectXTex/texconv.exe`, ensures McGuire Sponza + `Data/Scenes/sponza_imported.json` MeshImport blobs. Optional Bistro:
+`setup.ps1` (also `setup.cmd`) is **idempotent**: bootstraps `.tools/FBX2glTF` + `.tools/DirectXTex/texconv.exe` and ensures McGuire Sponza assets. Optional Bistro:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup.ps1 -BistroSourceZip <path\to\Bistro_v5_2.zip>
@@ -124,9 +124,10 @@ From repository root (PowerShell 5.1+):
 
 | Script | Gate | What it does |
 |--------|------|----------------|
-| [`Scripts/Verify-CI.ps1`](../Scripts/Verify-CI.ps1) | **G0** (blocks M2) | MSBuild Debug\|x64 → shader drift → `GfxTests.exe` |
-| [`Scripts/Verify-Smoke.ps1`](../Scripts/Verify-Smoke.ps1) | G0-smoke | Graceful smoke (`sponza.json` + `engine.json`) + `Assert-SmokeLog.ps1` |
-| [`Scripts/Verify-Bootstrap.ps1`](../Scripts/Verify-Bootstrap.ps1) | Bootstrap | Build → `--help` → smoke (same as Verify-Smoke) → startup log checks |
+| [`Scripts/Verify-CI.ps1`](../Scripts/Verify-CI.ps1) | **G0** | `clang-format` → Shader I/O → MSBuild Debug\|x64 → shader drift → `GfxTests.exe` |
+| [`Scripts/Verify-Smoke.ps1`](../Scripts/Verify-Smoke.ps1) | **G1** | Graceful smoke (`sponza.json` + `engine.json`, CPU indirect + `--gpu-cull`) + `Assert-SmokeLog.ps1` |
+| [`Scripts/Verify-RendererQuality.ps1`](../Scripts/Verify-RendererQuality.ps1) | **G2** | Validation-enabled shadow/CSM/bindless/GPU-cull/TAA/Bloom image regressions |
+| [`Scripts/Verify-Ddgi.ps1`](../Scripts/Verify-Ddgi.ps1) | **G3** | Sync-validation DDGI physical regressions |
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File Scripts/Verify-CI.ps1
@@ -135,7 +136,7 @@ powershell -ExecutionPolicy Bypass -File Scripts/Verify-Smoke.ps1
 
 Optional: `-RepoRoot <path>`, `-Configuration Debug`. Perf JSONL sample: [`CLI.md`](CLI.md) (`--perf-log`).
 
-GitHub Actions mirrors **Verify-CI** on PRs; GPU smoke job is soft-fail v1 — see [`Archived/plans/ci-verification_Plan.md`](Archived/plans/ci-verification_Plan.md).
+GitHub Actions mirrors **Verify-CI** and soft-fail GPU smoke in `.github/workflows/vulkan-desktop.yml`.
 
 ## 6. Optional: system Vulkan check
 
@@ -159,7 +160,7 @@ Not required to compile (vendored SDK), but helps validation-layer troubleshooti
 | Shader output locked / read-only | Builds compile into a private `Logs/ShaderBuild/` directory, serialize publication and retry file access for up to 10 seconds. Persistent failures name the output; release the file lock or correct its permissions, then rebuild. Old outputs are preserved when replacement fails. |
 | Validation noise | `--no-validation` or Release build; see `validation-layers.md` |
 
-Roadmap: [`Active-Plan.md`](Active-Plan.md) · [`Archived-Plan.md`](Archived-Plan.md). Architecture: [`EngineArchitecture.md`](EngineArchitecture.md).
+Roadmap: [`ModernEngineRoadmap.md`](ModernEngineRoadmap.md). Architecture: [`EngineArchitecture.md`](EngineArchitecture.md).
 
 Shader file-access regression: `powershell -File Scripts/Verify-ShaderBuildIO.ps1` (also part of CI).
 This covers PowerShell 5.1 replacement semantics, transient and persistent file locks, read-only

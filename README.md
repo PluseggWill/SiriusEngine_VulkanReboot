@@ -1,62 +1,35 @@
-# VulkanDesktop
+# VulkanDesktop (SiriusEngine)
 
-Vulkan learning / engine reboot sandbox (SiriusEngine).
+Vulkan 实时渲染引擎。
 
-第一次阅读渲染底层：先看 [Vulkan / RHI 新手导读](Docs/VulkanRhiGuide.md)，再看完整的 [Engine Architecture](Docs/EngineArchitecture.md)。
+- 渲染现状、缺陷审计与现代化路线图：[`Docs/ModernEngineRoadmap.md`](Docs/ModernEngineRoadmap.md)
+- Vulkan / RHI 导读：[`Docs/VulkanRhiGuide.md`](Docs/VulkanRhiGuide.md)
+- 架构分层与红线：[`Docs/EngineArchitecture.md`](Docs/EngineArchitecture.md)
 
-## New machine (Windows)
+## 快速开始（Windows x64）
 
-First-time setup: install **Visual Studio 2022** (Desktop C++ / v143), clone the repo, run **`setup.ps1`** (or `setup.cmd`) to fetch tools + Sponza blobs, build **Debug|x64**, then verify.
-
-| Resource | Purpose |
-|----------|---------|
-| [`setup.ps1`](setup.ps1) / [`setup.cmd`](setup.cmd) | Download `.tools` (FBX2glTF, texconv) + Sponza MeshImport blobs; optional Bistro via `-BistroSourceZip` |
-| [`Docs/bootstrap.md`](Docs/bootstrap.md) | Toolchain versions, repo layout, build/run, logs, troubleshooting |
-| [`Scripts/Verify-Bootstrap.ps1`](Scripts/Verify-Bootstrap.ps1) | Automated: MSBuild → `--help` → short run → check `Logs/engine_runtime_log.txt` |
+依赖 **Visual Studio 2022**（C++ 桌面开发 / v143），仓库自带 Vulkan 1.2.182、GLFW、GLM、VMA、ImGui 等第三方库。详见 [`Docs/bootstrap.md`](Docs/bootstrap.md) 与 [`Docs/CLI.md`](Docs/CLI.md)。
 
 ```powershell
+# 1. 可选：拉取离线工具与默认资产（可选传入 -BistroSourceZip 导入 ORCA Bistro）
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
-# Optional rich scene (after downloading ORCA zip from NVIDIA):
-# powershell -ExecutionPolicy Bypass -File .\setup.ps1 -BistroSourceZip D:\Downloads\Bistro_v5_2.zip
-powershell -ExecutionPolicy Bypass -File Scripts/Verify-Bootstrap.ps1
+
+# 2. 编译并运行 G0 CI 校验（clang-format + MSBuild + shader drift + GfxTests）
+powershell -File Scripts/Verify-CI.ps1
+
+# 3. 运行默认场景（Data/Scenes/sponza.json）
+.\x64\Debug\VulkanDesktop.exe --asset-root .
 ```
 
-Vendored **Vulkan 1.2.182** + **GLFW 3.3.4** under `lib/VulkanSDK/` (no system SDK required to compile). Optional system Vulkan SDK for `vulkaninfo` / validation layers: [`Docs/validation-layers.md`](Docs/validation-layers.md).
+## 综合验证套件
 
-## Run (Windows)
+| 脚本 | 覆盖范围 |
+|---|---|
+| `Scripts/Verify-CI.ps1` | 格式、Shader I/O、MSBuild、SPIR-V 漂移、`GfxTests.exe` |
+| `Scripts/Verify-Smoke.ps1` | 默认场景 `sponza.json` 的 CPU Indirect 与 `--gpu-cull` 运行时冒烟 |
+| `Scripts/Verify-RendererQuality.ps1` | Validation 下验证 MASK/Opaque 阴影、CSM 1/2/4、Bindless/Batch 一致性、GPU Cull 一致性、TAA/Bloom 与曝光 |
+| `Scripts/Verify-Ddgi.ps1` | Sync Validation 下验证 DDGI 发光/变色/遮挡/太阳反弹/分帧更新/相机移动等物理回归 |
 
-Build `VulkanDesktop.sln` (Debug|x64), run `x64\Debug\VulkanDesktop.exe`.
+## 调试相机
 
-**Asset root:** relative paths (`Data/…`, `VulkanDesktop/Shader_Generated/…`) resolve under the repository root. Default: auto-detect via `VulkanDesktop.sln` walk from cwd. Override in `Config/engine.json` (`"assetRoot"`) or CLI `--asset-root <dir>`. Optional `--config <file>`.
-
-**Scene & startup:** Default scene `Data/Scenes/sponza.json` (`--scene <path>` to override; Stage 1 golden uses `demo.json`). Before Vulkan init, the app parses the scene and verifies all referenced assets exist (`[STARTUP]`). **Scene JSON authoring:** [`Docs/SceneJSON.md`](Docs/SceneJSON.md). Lifecycle/handoff: [`Docs/Archived/plans/scene-load_Plan.md`](Docs/Archived/plans/scene-load_Plan.md).
-
-**Validation layers:** Khronos validation (`VK_LAYER_KHRONOS_validation`) is on in Debug builds by default, off in Release. Override with `Config/engine.json` (`enableValidationLayers`) or `--validation` / `--no-validation`. Layer messages go to `Logs/engine_runtime_log.txt` as `[VULKAN-VALIDATION]` when the debug utils messenger is active. Install and troubleshooting: [`Docs/validation-layers.md`](Docs/validation-layers.md).
-
-## Shaders (GLSL → SPIR-V)
-
-Sources under `VulkanDesktop/Shader/` → SPIR-V in `Shader_Generated/` via vendored **glslc** (VS Custom Build / `CompileShader.bat`). Details: [`Docs/bootstrap.md`](Docs/bootstrap.md). Logs: `Logs/engine_runtime_log.txt`, `Logs/shader_compile_log.txt`.
-
-## Debug camera
-
-| Input | Action |
-|-------|--------|
-| W / S / A / D | Move on horizontal plane (view-relative) |
-| Q / E | Down / up (world Z) |
-| Hold **RMB** + mouse | Look around |
-| ImGui **Camera** panel | Move speed, mouse sensitivity |
-
-Details: `Docs/Archived/plans/fps-camera_Plan.md`. Roadmap: `Docs/Active-Plan.md`. Architecture: `Docs/EngineArchitecture.md` §3.1.
-
-## Renderer verification
-
-Verified features and remaining work: [RendererStatus.md](Docs/RendererStatus.md).
-Run `powershell -File Scripts/Verify-RendererQuality.ps1` after building for validation-enabled
-cutout-shadow, CSM, material-path, GPU-cull and TAA/Bloom image regressions.
-Use `--capture Logs/frame.png --capture-frame 60 --smoke-frames 62` to save a PNG without UI.
-An optional `--tuning-file <json>` isolates captures from personal tuning.
-
-Bistro resources and actual feature/performance results: [Bistro audit](Docs/BistroAudit-2026-09-16.md).
-With locally imported assets, run `powershell -File Scripts/Verify-Bistro.ps1 -Mode Capture`
-or `-Mode Perf -Width 1920 -Height 1080`. Captures use validation; performance runs use Release
-  without validation or capture stalls. Current fixes and DDGI acceptance limits: [Bistro completion](Docs/BistroCompletion-2026-09-18.md).
+`W/S/A/D` 水平移动 · `Q/E` 垂直升降 · 按住 **右键** 拖动视角。Validation 层配置见 [`Docs/validation-layers.md`](Docs/validation-layers.md)。

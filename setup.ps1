@@ -144,16 +144,8 @@ else {
 
 # --- Sponza ---
 if ( -not $SkipSponza ) {
-    Write-Step "Sponza (McGuire) + MeshImport .smesh"
+    Write-Step "Sponza (McGuire)"
     Invoke-RepoScript "Scripts\Fetch-SponzaMcGuire.ps1"
-    $meshMarker = Join-Path $RepoRoot "Data\Models\sponza\meshes\sponza_arch.smesh"
-    $sceneBlob  = Join-Path $RepoRoot "Data\Scenes\sponza_imported.json"
-    if ( ( Test-Path $meshMarker ) -and ( Test-Path $sceneBlob ) ) {
-        Write-Host ("SETUP: Sponza blobs already present: {0}" -f $sceneBlob)
-    }
-    else {
-        Invoke-RepoScript "Scripts\Import-SponzaMeshes.ps1"
-    }
 }
 else {
     Write-Host "SETUP: SkipSponza"
@@ -184,8 +176,7 @@ Write-Step "Setup complete"
 Write-Host "Next:"
 Write-Host "  1. Build Debug|x64 (Docs/bootstrap.md) or: powershell -File Scripts/Verify-CI.ps1"
 Write-Host "  2. Smoke: powershell -File Scripts/Verify-Smoke.ps1"
-Write-Host "  3. Dogfood Sponza blobs:"
-Write-Host ("       .\x64\Debug\VulkanDesktop.exe --asset-root `"{0}`" --scene Data/Scenes/sponza_imported.json" -f $RepoRoot)
+Write-Host "  3. Quality regression: powershell -File Scripts/Verify-RendererQuality.ps1"
 if ( Test-Path ( Join-Path $RepoRoot "Data\Scenes\bistro.json" ) ) {
     Write-Host "  4. Dogfood Bistro:"
     Write-Host ("       .\x64\Debug\VulkanDesktop.exe --asset-root `"{0}`" --config Config/engine.bistro.json" -f $RepoRoot)

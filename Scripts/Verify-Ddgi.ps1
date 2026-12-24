@@ -1,5 +1,10 @@
 #Requires -Version 5.1
-param([string] $OutputDirectory='Logs/DdgiRefactor/fixture', [string[]] $Cases=@(), [switch] $AnalyzeOnly)
+param(
+    [string] $OutputDirectory='Logs/DdgiRefactor/fixture',
+    [string[]] $Cases=@(),
+    [ValidateSet('Debug','Release')] [string] $Configuration='Release',
+    [switch] $AnalyzeOnly
+)
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $output=[IO.Path]::GetFullPath((Join-Path $repo $OutputDirectory))
@@ -64,7 +69,7 @@ try {
             $lighting.ddgiProbeCountX=99;$lighting.ddgiProbeCountY=99;$lighting.ddgiProbeCountZ=99
             $lighting.ddgiStaggeredUpdate=$true;$lighting.ddgiUpdateBudget=1;$frame=1
         }
-        $config=Get-Content -Raw (Join-Path $repo 'Config/engine.bistro.json') | ConvertFrom-Json
+        $config=Get-Content -Raw (Join-Path $repo 'Config/engine.json') | ConvertFrom-Json
         $runtime=Join-Path $output "$case.runtime.txt"
         $config | Add-Member logFile $runtime -Force
         foreach($item in @(@($scene,'scene'),@($tuning,'tuning'),@($config,'config'))){
@@ -77,7 +82,7 @@ try {
         if($case -like 'camera*'){$arguments+=@('--camera-pan-per-frame','0.003')}
         Write-Host "[DDGI] $case"
         $ErrorActionPreference='Continue'
-        & (Join-Path $repo 'x64/Release/VulkanDesktop.exe') @arguments *> (Join-Path $output "$case.stdout.txt")
+        & (Join-Path $repo "x64/$Configuration/VulkanDesktop.exe") @arguments *> (Join-Path $output "$case.stdout.txt")
         $exitCode=$LASTEXITCODE
         $ErrorActionPreference='Stop'
         $log=[IO.File]::ReadAllText($runtime)
@@ -86,9 +91,49 @@ try {
     }}
 } finally {$env:VK_LAYER_ENABLES=$originalValidation;$env:FORCE_MATERIAL_BATCH=$originalBatch}
 if(@($all | Where-Object {-not (Test-Path (Join-Path $output "$_.png"))}).Count -gt 0){return}
-& (Join-Path $PSScriptRoot 'Compare-BistroCaptures.ps1') -Directory $output
-function MeasureImageMae($a,$b){[BistroImageMetrics]::Compare((Join-Path $output "$a.png"),(Join-Path $output "$b.png"))[0]}
-function Receiver($a,$b,$c,$d){[BistroImageMetrics]::IncrementalDifference((Join-Path $output "$a.png"),(Join-Path $output "$b.png"),
+Add-Type -AssemblyName System.Drawing
+if (-not ('DdgiImageMetrics' -as [type])) {
+    Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+public static class DdgiImageMetrics {
+    static byte[] Pixels(Bitmap b) {
+        var d = b.LockBits(new Rectangle(0,0,b.Width,b.Height),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+        try {
+            var p = new byte[b.Width*b.Height*4];
+            for(int y=0;y<b.Height;y++) Marshal.Copy(IntPtr.Add(d.Scan0,y*d.Stride),p,y*b.Width*4,b.Width*4);
+            return p;
+        } finally { b.UnlockBits(d); }
+    }
+    public static double CompareMae(string baseline,string variant) {
+        using(var a=new Bitmap(baseline)) using(var b=new Bitmap(variant)) {
+            if(a.Width!=b.Width || a.Height!=b.Height) throw new Exception("Image sizes differ");
+            var x=Pixels(a); var y=Pixels(b);
+            double total=0;
+            int count=a.Width*a.Height;
+            for(int p=0;p<count;p++) { int i=p*4; for(int c=0;c<3;c++) total+=Math.Abs(x[i+c]-y[i+c]); }
+            return total/(count*3);
+        }
+    }
+    public static double IncrementalDifference(string offA,string onA,string offB,string onB,double topFraction) {
+        using(var a=new Bitmap(offA)) using(var b=new Bitmap(onA))
+        using(var c=new Bitmap(offB)) using(var d=new Bitmap(onB)) {
+            if(a.Size!=b.Size || a.Size!=c.Size || a.Size!=d.Size) throw new Exception("Image sizes differ");
+            var p=Pixels(a); var q=Pixels(b); var r=Pixels(c); var s=Pixels(d);
+            double total=0;
+            int top=(int)(a.Height*Math.Max(0,Math.Min(0.99,topFraction)));
+            for(int i=top*a.Width*4;i<p.Length;i+=4) for(int channel=0;channel<3;channel++)
+                total+=Math.Abs((q[i+channel]-p[i+channel])-(s[i+channel]-r[i+channel]));
+            return total/(a.Width*(a.Height-top)*3);
+        }
+    }
+}
+'@
+}
+function MeasureImageMae($a,$b){[DdgiImageMetrics]::CompareMae((Join-Path $output "$a.png"),(Join-Path $output "$b.png"))}
+function Receiver($a,$b,$c,$d){[DdgiImageMetrics]::IncrementalDifference((Join-Path $output "$a.png"),(Join-Path $output "$b.png"),
     (Join-Path $output "$c.png"),(Join-Path $output "$d.png"),0.65)}
 $response=Receiver 'off' 'red' 'off' 'green'
 $occluded=Receiver 'wall-off' 'wall-red' 'wall-off' 'wall-green'
