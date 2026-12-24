@@ -1,35 +1,64 @@
 # VulkanDesktop (SiriusEngine)
 
-Vulkan 实时渲染引擎。
+Real-time Vulkan 1.4 rendering engine (Windows x64 / C++20 / VMA) featuring ForwardLit and HybridDeferred pipelines, Bindless + Batch material paths, Cascaded Shadow Maps, Split-Sum IBL, SSAO/HBAO+/GTAO, SSR, software ray-traced world-space DDGI, TAA, and Bloom.
 
-- 渲染现状、缺陷审计与现代化路线图：[`Docs/ModernEngineRoadmap.md`](Docs/ModernEngineRoadmap.md)
-- Vulkan / RHI 导读：[`Docs/VulkanRhiGuide.md`](Docs/VulkanRhiGuide.md)
-- 架构分层与红线：[`Docs/EngineArchitecture.md`](Docs/EngineArchitecture.md)
+- Rendering audit, bug inventory & modernization roadmap: [`Docs/ModernEngineRoadmap.md`](Docs/ModernEngineRoadmap.md)
+- Vulkan / RHI onboarding guide: [`Docs/VulkanRhiGuide.md`](Docs/VulkanRhiGuide.md)
+- Layer boundaries & locked invariants: [`Docs/EngineArchitecture.md`](Docs/EngineArchitecture.md)
 
-## 快速开始（Windows x64）
+## Active Refactoring & Roadmap
 
-依赖 **Visual Studio 2022**（C++ 桌面开发 / v143）与本地 **Vulkan SDK**（版本固定在 `Config/vulkan-sdk-version.txt`，运行 `setup.ps1` 或 `Scripts/Ensure-VulkanSdk.ps1` 自动安装/对齐）；仓库自带 GLFW、GLM、VMA、ImGui 等第三方库。详见 [`Docs/bootstrap.md`](Docs/bootstrap.md) 与 [`Docs/CLI.md`](Docs/CLI.md)。
+### RHI v2 — Vulkan 1.4 Core Thin HAL
+
+SiriusEngine targets **Vulkan 1.4 Core** directly (pinned SDK `1.4.350.0` in [`Config/vulkan-sdk-version.txt`](Config/vulkan-sdk-version.txt); no Vulkan 1.0–1.3 compatibility fallback paths in the new RHI) and is migrating to a unidirectional stack:
+
+```text
+Gfx/ -> RhiUtil/ -> Rhi/ <- Rhi/Vulkan/
+```
+
+Public `Rhi/`, `RhiUtil/`, and `Gfx/` headers stay free of `<vulkan/vulkan.h>`. Objects use move-only Fast-PImpl inline storage (`Rhi_OpaqueStorage`) for zero virtual dispatch, zero heap allocation, and zero hot-path hash-map lookups while legacy `RenderCore/Vk_*` bridges are retired phase by phase.
+
+| Phase | Status | Scope |
+|---|---|---|
+| **Phase A** | Done | `Rhi_OpaqueStorage`, `Rhi_Instance`, `Rhi_Device`, `Rhi_Queue` (Graphics/Compute/Copy) + `Rhi_TimelineFence`, `Rhi_SwapChain`, `Rhi_QueryPool`, `RhiUtil_DeletionQueue`, `RhiUtil_GpuProfiler`, and `RhiTests_PhaseA` |
+| **Phase B** | Planned | `Rhi_MemoryHeap` (Committed & Placed/Aliased VMA allocations), separated `Rhi_Buffer`/`Rhi_Texture` and typed `Rhi_BufferView`/`Rhi_TextureView`, `RhiUtil_UploadRing` & `RhiUtil_TransientPool`, persistent scene RHI handles |
+| **Phase C** | Planned | Typed command lists (`Copy -> Compute -> Graphics`), semantic `Rhi_ResourceState` with batched `vkCmdPipelineBarrier2`, Dynamic Rendering (`BeginRendering`/`EndRendering`), `RhiUtil_FrameContext`, removal of `Vk_FgBarrierCompiler` |
+| **Phase D** | Planned | Bindless-first binding (`Rhi_BindingLayout`, `Rhi_ResourceSet`, `Rhi_BindlessTable`, `RhiUtil_BindlessAllocator`) and format-driven pipelines with push-constant limit validation |
+| **Phase E** | Planned | Full `Gfx/*` pass migration and removal of legacy `Vk_RhiBackend` / `Vk_RhiConversions` / `Vk_RhiDevice` / `*Adopt` bridges (`Vk_NativeBridge.h` retained only for ImGui & RenderDoc) |
+| **Phase F** | Planned | Headless `RhiTests` contract suite enabling Render Graph transient aliasing, Async Compute, and GPU-driven MDI |
+
+### Rendering Modernization (see [`Docs/ModernEngineRoadmap.md`](Docs/ModernEngineRoadmap.md))
+
+- **Phase 0 (Correctness & Performance):** Vulkan ZO + Infinite Reverse-Z primary camera, hardware Early-Z + lean G-Buffer (drop `WorldPosition` RT and full-screen depth copy), per-object `prevModel` motion vectors, PBR/IBL/SSR energy & Hi-Z fixes, and push-constant UBO compliance.
+- **Phase 1 (Modern GPU Foundation):** Declarative Render Graph with VMA transient aliasing, Async Compute overlap, mega VB/IB + conservative Hi-Z occlusion + `vkCmdDrawIndexedIndirectCount` (MDI), and frame-budgeted async asset streaming + multithreaded recording.
+- **Phase 2 (Lighting, HDR & Materials):** Real logarithmic-Z Clustered / Forward+ multi-light with local shadow atlas, FP16/BC6H HDR IBL, histogram auto-exposure, multi-mip Bloom, AgX / PBR Neutral tonemapping, MikkTSpace tangents, and extended PBR materials.
+- **Phase 3–4 (Next-Gen & Dynamic World):** Offline meshlets + `VK_EXT_mesh_shader` / Visibility Buffer, hardware ray tracing (`VK_KHR_acceleration_structure` + `VK_KHR_ray_query`) with spatiotemporal denoising, upscaling, volumetrics, and skeletal animation.
+
+## Quick Start (Windows x64)
+
+Requires **Visual Studio 2022** (Desktop development with C++ / `v143`) and a local **Vulkan SDK** pinned in [`Config/vulkan-sdk-version.txt`](Config/vulkan-sdk-version.txt) (installed/aligned automatically by `setup.ps1` or `Scripts/Ensure-VulkanSdk.ps1`). Third-party libraries (GLFW, GLM, VMA, ImGui, etc.) are vendored in-repo. See [`Docs/bootstrap.md`](Docs/bootstrap.md) and [`Docs/CLI.md`](Docs/CLI.md) for details.
 
 ```powershell
-# 1. 可选：拉取离线工具与默认资产（可选传入 -BistroSourceZip 导入 ORCA Bistro）
+# 1. Optional: ensure pinned Vulkan SDK, offline tools, and default assets
+#    (pass -BistroSourceZip <path> to also import NVIDIA ORCA Bistro)
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
-# 2. 编译并运行 G0 CI 校验（clang-format + MSBuild + shader drift + GfxTests）
+# 2. Build and run G0 CI checks (clang-format + Shader I/O + MSBuild + SPIR-V drift + GfxTests)
 powershell -File Scripts/Verify-CI.ps1
 
-# 3. 运行默认场景（Data/Scenes/sponza.json）
+# 3. Launch the default scene (Data/Scenes/sponza.json)
 .\x64\Debug\VulkanDesktop.exe --asset-root .
 ```
 
-## 综合验证套件
+## Verification Suite
 
-| 脚本 | 覆盖范围 |
+| Script | Coverage |
 |---|---|
-| `Scripts/Verify-CI.ps1` | 格式、Shader I/O、MSBuild、SPIR-V 漂移、`GfxTests.exe` |
-| `Scripts/Verify-Smoke.ps1` | 默认场景 `sponza.json` 的 CPU Indirect 与 `--gpu-cull` 运行时冒烟 |
-| `Scripts/Verify-RendererQuality.ps1` | Validation 下验证 MASK/Opaque 阴影、CSM 1/2/4、Bindless/Batch 一致性、GPU Cull 一致性、TAA/Bloom 与曝光 |
-| `Scripts/Verify-Ddgi.ps1` | Sync Validation 下验证 DDGI 发光/变色/遮挡/太阳反弹/分帧更新/相机移动等物理回归 |
+| `Scripts/Verify-CI.ps1` | `clang-format`, Shader I/O, MSBuild, SPIR-V drift, and `GfxTests.exe` |
+| `Scripts/Verify-Smoke.ps1` | Runtime smoke on `Data/Scenes/sponza.json` for both CPU Indirect and `--gpu-cull` |
+| `Scripts/Verify-RendererQuality.ps1` | Validation-enabled regression for MASK/Opaque shadows, CSM 1/2/4, Bindless vs. Batch parity, GPU Cull parity, TAA/Bloom, and exposure |
+| `Scripts/Verify-Ddgi.ps1` | Sync Validation regression for DDGI emissive, color change, occlusion, sun bounce, staggered updates, and camera motion |
 
-## 调试相机
+## Debug Camera
 
-`W/S/A/D` 水平移动 · `Q/E` 垂直升降 · 按住 **右键** 拖动视角。Validation 层配置见 [`Docs/validation-layers.md`](Docs/validation-layers.md)。
+`W/S/A/D` horizontal move · `Q/E` vertical move · hold **Right Mouse Button** to look around. Validation layer setup is documented in [`Docs/validation-layers.md`](Docs/validation-layers.md).
