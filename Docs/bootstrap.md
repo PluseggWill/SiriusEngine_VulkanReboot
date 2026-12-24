@@ -10,18 +10,18 @@ Step-by-step setup for building and smoke-testing **VulkanDesktop** on a clean W
 | **Visual Studio 2022** | Workload: **Desktop development with C++**; toolset **v143** (project default) |
 | **Windows SDK** | 10.0 (VS installer default) |
 | **GPU driver** | Vulkan 1.2+ capable (NVIDIA/AMD/Intel recent driver) |
-| **Optional** | [Vulkan SDK](https://vulkan.lunarg.com/) for `vulkaninfo` / validation layers on the system (see [`validation-layers.md`](validation-layers.md)) |
+| **Vulkan SDK** | Local install pinned in [`Config/vulkan-sdk-version.txt`](../Config/vulkan-sdk-version.txt), exported via `VULKAN_SDK`. Installed/aligned automatically by `setup.ps1` or `Scripts/Ensure-VulkanSdk.ps1`. |
 
-This repo **vendors** headers/libs used by **Debug\|x64** and **Release\|x64** (repo-relative paths):
+Build dependencies used by **Debug\|x64** and **Release\|x64**:
 
 | Dependency | Path |
 |------------|------|
-| Vulkan headers/libs | `lib/VulkanSDK/1.2.182.0/` |
+| Vulkan headers/libs | `%VULKAN_SDK%\Include`, `%VULKAN_SDK%\Lib` (local install) |
+| glslc / SPIRV-Reflect | `%VULKAN_SDK%\Bin\glslc.exe`, `%VULKAN_SDK%\Source\SPIRV-Reflect` |
 | GLFW 3.3.4 | `lib/VulkanSDK/glfw-3.3.4.bin.WIN64/` |
-| glslc (shader compile) | `lib/VulkanSDK/1.2.182.0/Bin32/glslc.exe` |
 | glm, stb, VMA, imgui, tinyobjloader | `lib/` |
 
-> **Note:** Some legacy vcxproj configurations still reference `C:\VulkanSDK\...`. Use **Debug\|x64** or **Release\|x64** with the repo open from a clone — those configs use `..\lib\VulkanSDK\...`.
+> **Note:** Use **Debug\|x64** or **Release\|x64**. Ensure `VULKAN_SDK` is set (run `setup.ps1` or `Scripts/Ensure-VulkanSdk.ps1`, then reopen Visual Studio / terminals if the env var changed).
 
 ## 1. Clone and layout
 
@@ -31,7 +31,7 @@ cd SiriusEngine_VulkanReboot
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-`setup.ps1` (also `setup.cmd`) is **idempotent**: bootstraps `.tools/FBX2glTF` + `.tools/DirectXTex/texconv.exe` and ensures McGuire Sponza assets. Optional Bistro:
+`setup.ps1` (also `setup.cmd`) is **idempotent**: ensures the pinned local Vulkan SDK (`Config/vulkan-sdk-version.txt`), bootstraps `.tools/FBX2glTF` + `.tools/DirectXTex/texconv.exe`, and ensures McGuire Sponza assets. Optional Bistro:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup.ps1 -BistroSourceZip <path\to\Bistro_v5_2.zip>
@@ -46,7 +46,7 @@ Expected top-level entries:
 - `VulkanDesktop/` — engine source, shaders, `.vcxproj`
 - `Data/` — demo meshes/textures
 - `Config/engine.json` — central runtime config (window, vsync, asset root, scene, log level, validation, feature flags)
-- `lib/` — third-party and Vulkan SDK payload
+- `lib/` — third-party libraries (GLFW, GLM, VMA, stb, ImGui, tinyobjloader, nlohmann)
 - `Logs/` — created at runtime (`engine_runtime_log.txt`, `shader_compile_log.txt`)
 
 ## 2. Build (Visual Studio)
@@ -138,15 +138,15 @@ Optional: `-RepoRoot <path>`, `-Configuration Debug`. Perf JSONL sample: [`CLI.m
 
 GitHub Actions mirrors **Verify-CI** and soft-fail GPU smoke in `.github/workflows/vulkan-desktop.yml`.
 
-## 6. Optional: system Vulkan check
+## 6. System Vulkan check
 
-If the [Vulkan SDK](https://vulkan.lunarg.com/) is installed:
+Verify the local Vulkan SDK and validation layer:
 
 ```powershell
-& "$env:VULKAN_SDK\Bin\vulkaninfo.exe" | Select-String "VK_LAYER_KHRONOS_validation"
+& "$env:VULKAN_SDK\Bin\vulkaninfoSDK.exe" | Select-String "VK_LAYER_KHRONOS_validation"
 ```
 
-Not required to compile (vendored SDK), but helps validation-layer troubleshooting.
+If `VULKAN_SDK` is missing or points to a different version than `Config/vulkan-sdk-version.txt`, run `powershell -ExecutionPolicy Bypass -File Scripts/Ensure-VulkanSdk.ps1`.
 
 ## Troubleshooting
 
@@ -154,7 +154,7 @@ Not required to compile (vendored SDK), but helps validation-layer troubleshooti
 |---------|----------------|
 | MSBuild / vswhere not found | Install VS 2022 with C++ desktop workload |
 | Link errors for `vulkan-1.lib` / `glfw3.lib` | Build **x64** Debug/Release (repo `lib/` paths), not Win32 |
-| `[STARTUP] Missing required file` | Run from clone with `Data/` and `Shader_Generated/*.spv`; rebuild solution for SPIR-V |
+| `[STARTUP] Missing required file` | Run from clone with `Data/` and build solution once to generate `VulkanDesktop/Shader_Generated/*.spv` |
 | Black window / immediate exit | `Logs/engine_runtime_log.txt` for `[ERROR]`; GPU/driver Vulkan support |
 | Wrong assets loaded | `[CONFIG] assetRoot=` in log; set `--asset-root` to repo root |
 | Shader output locked / read-only | Builds compile into a private `Logs/ShaderBuild/` directory, serialize publication and retry file access for up to 10 seconds. Persistent failures name the output; release the file lock or correct its permissions, then rebuild. Old outputs are preserved when replacement fails. |

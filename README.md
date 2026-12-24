@@ -8,7 +8,7 @@ Vulkan 实时渲染引擎。
 
 ## 快速开始（Windows x64）
 
-依赖 **Visual Studio 2022**（C++ 桌面开发 / v143），仓库自带 Vulkan 1.2.182、GLFW、GLM、VMA、ImGui 等第三方库。详见 [`Docs/bootstrap.md`](Docs/bootstrap.md) 与 [`Docs/CLI.md`](Docs/CLI.md)。
+依赖 **Visual Studio 2022**（C++ 桌面开发 / v143）与本地 **Vulkan SDK**（版本固定在 `Config/vulkan-sdk-version.txt`，运行 `setup.ps1` 或 `Scripts/Ensure-VulkanSdk.ps1` 自动安装/对齐）；仓库自带 GLFW、GLM、VMA、ImGui 等第三方库。详见 [`Docs/bootstrap.md`](Docs/bootstrap.md) 与 [`Docs/CLI.md`](Docs/CLI.md)。
 
 ```powershell
 # 1. 可选：拉取离线工具与默认资产（可选传入 -BistroSourceZip 导入 ORCA Bistro）

@@ -4,15 +4,19 @@ The engine can enable the Khronos validation layer (`VK_LAYER_KHRONOS_validation
 
 ## Install
 
-1. Install the [Vulkan SDK](https://vulkan.lunarg.com/) (1.2+; this repo vendors 1.2.182 under `lib/VulkanSDK/` for builds).
-2. Run the SDK installer and include **Vulkan SDK Core** and **Shader Toolchain**.
+1. Install or align the pinned local [Vulkan SDK](https://vulkan.lunarg.com/) (`Config/vulkan-sdk-version.txt`) via:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File Scripts/Ensure-VulkanSdk.ps1
+   ```
+2. If installing manually, include **Vulkan SDK Core** and **Shader Toolchain**.
 3. Confirm the layer is visible:
 
    ```powershell
-   & "$env:VULKAN_SDK\Bin\vulkaninfo.exe" | Select-String "VK_LAYER_KHRONOS_validation"
+   & "$env:VULKAN_SDK\Bin\vulkaninfoSDK.exe" | Select-String "VK_LAYER_KHRONOS_validation"
    ```
 
-   If `VULKAN_SDK` is unset, use the SDK `Bin` folder from your install path (e.g. `C:\VulkanSDK\1.3.xxx\Bin\vulkaninfo.exe`).
+   If `VULKAN_SDK` is unset, run `Scripts/Ensure-VulkanSdk.ps1` or use `C:\VulkanSDK\<version>\Bin\vulkaninfoSDK.exe`.
 
 4. Optional: open **Vulkan Config** (`vkconfig`) from the Start Menu and ensure the Khronos Validation layer is enabled for your Vulkan installation.
 

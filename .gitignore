@@ -404,3 +404,9 @@ Data/Environments/default/source/
 !.cursor/rules/**
 !.cursor/skills/
 !.cursor/skills/**
+
+# Local private working plans (never tracked or pushed)
+/LocalPlans/
+
+# Compiled SPIR-V and shader reflection outputs (generated at build time)
+VulkanDesktop/Shader_Generated/

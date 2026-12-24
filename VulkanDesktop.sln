@@ -6,6 +6,9 @@ MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "VulkanDesktop", "VulkanDesktop\VulkanDesktop.vcxproj", "{4305B4B3-6F37-4062-A7D3-76EE5392DC8A}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GfxTests", "VulkanDesktop\GfxTests.vcxproj", "{B8E4F1A2-3C5D-4E6F-9A0B-1D2E3F4A5B6C}"
+	ProjectSection(ProjectDependencies) = postProject
+		{4305B4B3-6F37-4062-A7D3-76EE5392DC8A} = {4305B4B3-6F37-4062-A7D3-76EE5392DC8A}
+	EndProjectSection
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

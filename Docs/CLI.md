@@ -188,9 +188,9 @@ powershell -File Scripts/Verify-Ddgi.ps1
 - CSM 的 `cascadeCount`、`cascadeSplitLambda`、`cascadeDebugTint` 现在可保存到 tuning 的 `lighting`。
 
 ```powershell
-powershell -File Scripts/Verify-CI.ps1 -ShaderDriftWorkingTree
+powershell -File Scripts/Verify-CI.ps1
 powershell -File Scripts/Verify-RendererQuality.ps1
 ```
 
-工作区模式比较重编译前后产物哈希，适合修改尚未提交时的本地验证；默认 CI 仍对照 Git 版本。
+`VulkanDesktop/Shader_Generated/` 为本地构建产物（已 `.gitignore`），`Verify-CI.ps1` 会校验全量着色器编译、反射契约（`DescriptorContract_*.json`）与产出齐全（传入 `-ShaderDriftWorkingTree` 可额外校验重复编译确定性）。
 视觉回归默认启用 validation，结果与每个用例的日志保存在 `Logs/RendererQuality/`。

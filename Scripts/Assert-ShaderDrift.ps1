@@ -1,7 +1,12 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Regenerate shaders via CompileShader_Glslc.bat and fail if committed outputs drift.
+  Compile all shaders + run ShaderReflect contract verification, and assert every vcxproj output exists.
+.DESCRIPTION
+  VulkanDesktop/Shader_Generated/ is build-generated (gitignored), so this script verifies:
+    1) CompileShader_Glslc.bat succeeds (GLSL -> SPIR-V + ShaderReflect vs DescriptorContract_*.json)
+    2) Every output declared in VulkanDesktop.vcxproj CustomBuild <Outputs> exists and is non-empty
+    3) With -WorkingTree: outputs are byte-identical across repeated regeneration
 #>
 [CmdletBinding()]
 param(
@@ -22,61 +27,64 @@ if (-not (Test-Path $bat)) {
     throw "Shader compile script not found: $bat"
 }
 
+function Get-ExpectedOutputs {
+    param([string] $Root)
+    $projectDir = Join-Path $Root "VulkanDesktop\"
+    $vcxproj = Join-Path $projectDir "VulkanDesktop.vcxproj"
+    [xml]$xml = Get-Content -Path $vcxproj
+    $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+    $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
+    $node = $xml.SelectSingleNode("//msb:CustomBuild[@Include='Shader\TriangleVertex.vert']/msb:Outputs", $ns)
+    if (-not $node -or [string]::IsNullOrWhiteSpace($node.InnerText)) {
+        throw "Could not read CustomBuild <Outputs> from $vcxproj"
+    }
+    return @($node.InnerText -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object {
+        $_.Replace('$(ProjectDir)', $projectDir)
+    })
+}
+
 function Get-ArtifactHashes {
+    param([string[]] $Files)
     $result = @{}
-    $artifacts = @(Get-ChildItem (Join-Path $RepoRoot "VulkanDesktop/Shader_Generated") -File | Where-Object { $_.Extension -eq '.spv' -or $_.Name -like 'reflection_*.json' })
-    $artifacts += Get-ChildItem (Join-Path $RepoRoot "VulkanDesktop/Shader") -Filter 'DescriptorContract_*.json' -File
-    foreach ($artifact in $artifacts) { $result[$artifact.FullName] = (Get-FileHash $artifact.FullName -Algorithm SHA256).Hash }
+    foreach ($f in $Files) {
+        if (Test-Path -LiteralPath $f) {
+            $result[$f] = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+        }
+    }
     return $result
 }
 
-if ($WorkingTree) { $before = Get-ArtifactHashes }
+$expected = Get-ExpectedOutputs -Root $RepoRoot
+
 Write-Host "Running CompileShader_Glslc.bat ..."
 cmd /c "call `"$bat`""
 if ($LASTEXITCODE -ne 0) {
     throw "CompileShader_Glslc.bat failed with exit $LASTEXITCODE"
 }
 
+$missing = @()
+foreach ($path in $expected) {
+    if (-not (Test-Path -LiteralPath $path) -or ((Get-Item -LiteralPath $path).Length -eq 0)) {
+        $missing += $path
+    }
+}
+if ($missing.Count -gt 0) {
+    throw ("Missing or empty shader outputs ({0}): {1}" -f $missing.Count, ($missing -join ', '))
+}
+
 if ($WorkingTree) {
-    $after = Get-ArtifactHashes
+    $before = Get-ArtifactHashes -Files $expected
+    Write-Host "Running CompileShader_Glslc.bat (determinism pass) ..."
+    cmd /c "call `"$bat`""
+    if ($LASTEXITCODE -ne 0) {
+        throw "CompileShader_Glslc.bat (determinism pass) failed with exit $LASTEXITCODE"
+    }
+    $after = Get-ArtifactHashes -Files $expected
     $different = @(@($before.Keys) + @($after.Keys) | Select-Object -Unique | Where-Object { $before[$_] -ne $after[$_] })
     if ($different.Count -gt 0) {
-        throw "Working-tree shader outputs changed during regeneration: $($different -join ', ')"
+        throw "Shader outputs changed across repeated regeneration: $($different -join ', ')"
     }
-    Write-Host "Shader regeneration matches the working-tree snapshot." -ForegroundColor Green
-    exit 0
 }
 
-$gen = Join-Path $RepoRoot "VulkanDesktop\Shader_Generated"
-$patterns = @(
-    "*.spv",
-    "reflection_*.json",
-    "DescriptorContract_LitBatch.json",
-    "DescriptorContract_LitBindless.json"
-)
-
-$paths = @()
-foreach ($pat in $patterns) {
-    $paths += Get-ChildItem -Path $gen -Filter $pat -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
-}
-
-if ($paths.Count -eq 0) {
-    throw "No shader generated artifacts under $gen"
-}
-
-Push-Location $RepoRoot
-try {
-    & git diff --exit-code -- $paths
-    $exit = $LASTEXITCODE
-} finally {
-    Pop-Location
-}
-
-if ($exit -ne 0) {
-    Write-Host "Shader drift detected. Regenerate locally and commit, or fix GLSL:" -ForegroundColor Red
-    & git diff --stat -- $paths
-    exit 1
-}
-
-Write-Host "Shader outputs match committed tree." -ForegroundColor Green
+Write-Host ("Shader build + reflection contracts OK ({0} outputs verified)." -f $expected.Count) -ForegroundColor Green
 exit 0

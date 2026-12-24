@@ -88,7 +88,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>C:\VulkanSDK\1.2.182.0\Include;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\include;C:\VulkanSDK\glm;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VULKAN_SDK)\Include;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\include;C:\VulkanSDK\glm;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -96,7 +96,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\VulkanSDK\1.2.182.0\Lib;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <IgnoreSpecificDefaultLibraries>msvcrt.lib;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
     </Link>
@@ -109,7 +109,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>C:\VulkanSDK\1.2.182.0\Include;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\include;C:\VulkanSDK\glm;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VULKAN_SDK)\Include;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\include;C:\VulkanSDK\glm;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -119,7 +119,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\VulkanSDK\1.2.182.0\Lib;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;C:\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
@@ -133,7 +133,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>..\lib\VulkanSDK\1.2.182.0\Include;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\include;..\lib\VulkanSDK\glm;..\lib;..\lib\tinyobjloader;..\lib\VMA;..\lib\stb-master;..\lib\imgui;..\lib\imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VULKAN_SDK)\Include;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\include;..\lib\VulkanSDK\glm;..\lib;..\lib\tinyobjloader;..\lib\VMA;..\lib\stb-master;..\lib\imgui;..\lib\imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -141,7 +141,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>..\lib\VulkanSDK\1.2.182.0\Lib;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <IgnoreSpecificDefaultLibraries>msvcrt.lib;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
     </Link>
@@ -158,7 +158,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>..\lib\VulkanSDK\1.2.182.0\Include;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\include;..\lib\VulkanSDK\glm;..\lib;..\lib\tinyobjloader;..\lib\VMA;..\lib\stb-master;..\lib\imgui;..\lib\imgui\backends;%(AdditionalLibraryDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VULKAN_SDK)\Include;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\include;..\lib\VulkanSDK\glm;..\lib;..\lib\tinyobjloader;..\lib\VMA;..\lib\stb-master;..\lib\imgui;..\lib\imgui\backends;%(AdditionalLibraryDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -168,7 +168,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>..\lib\VulkanSDK\1.2.182.0\Lib;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;..\lib\VulkanSDK\glfw-3.3.4.bin.WIN64\lib-vc2019;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
@@ -488,13 +488,6 @@
       <Outputs>$(ProjectDir)Shader_Generated\TriangleVert.spv;$(ProjectDir)Shader_Generated\TrianglePix.spv;$(ProjectDir)Shader_Generated\TrianglePix_AlphaClip.spv;$(ProjectDir)Shader_Generated\TrianglePix_Bindless.spv;$(ProjectDir)Shader_Generated\EntityCull.spv;$(ProjectDir)Shader_Generated\ClusterBuild.spv;$(ProjectDir)Shader_Generated\GBufferVert.spv;$(ProjectDir)Shader_Generated\GBufferFrag.spv;$(ProjectDir)Shader_Generated\GBufferFrag_Bindless.spv;$(ProjectDir)Shader_Generated\CompositeAlbedoVert.spv;$(ProjectDir)Shader_Generated\CompositeAlbedoFrag.spv;$(ProjectDir)Shader_Generated\DeferredLightingVert.spv;$(ProjectDir)Shader_Generated\DeferredLightingFrag.spv;$(ProjectDir)Shader_Generated\ShadowMapVert.spv;$(ProjectDir)Shader_Generated\ShadowMapObjectTableVert.spv;$(ProjectDir)Shader_Generated\ShadowMapFrag.spv;$(ProjectDir)Shader_Generated\ShadowMapFrag_Bindless.spv;$(ProjectDir)Shader_Generated\DepthPyramid.spv;$(ProjectDir)Shader_Generated\SsrTrace.spv;$(ProjectDir)Shader_Generated\Ssao.spv;$(ProjectDir)Shader_Generated\HbaoPlus.spv;$(ProjectDir)Shader_Generated\Gtao.spv;$(ProjectDir)Shader_Generated\AoUpsample.spv;$(ProjectDir)Shader_Generated\SsaoBlur.spv;$(ProjectDir)Shader_Generated\AoTemporal.spv;$(ProjectDir)Shader_Generated\DdgiProbeUpdate.spv;$(ProjectDir)Shader_Generated\DdgiMaterialBake.spv;$(ProjectDir)Shader_Generated\ShadowAoPack.spv;$(ProjectDir)Shader_Generated\ShadowAoBlur.spv;$(ProjectDir)Shader_Generated\TonemapVert.spv;$(ProjectDir)Shader_Generated\TonemapFrag.spv;$(ProjectDir)Shader_Generated\BloomThreshold.spv;$(ProjectDir)Shader_Generated\BloomBlur.spv;$(ProjectDir)Shader_Generated\TaaResolve.spv;$(ProjectDir)Shader_Generated\reflection_lit.json;$(ProjectDir)Shader_Generated\reflection_lit_bindless.json</Outputs>
       <AdditionalInputs>$(ProjectDir)Shader\*.vert;$(ProjectDir)Shader\*.frag;$(ProjectDir)Shader\*.comp;$(ProjectDir)Shader\*.glsl;$(ProjectDir)Shader\CompileShader.bat;$(ProjectDir)Shader\CompileShader_Glslc.bat;$(ProjectDir)Shader\CompileShader_Staged.ps1;$(ProjectDir)Shader\ReflectShaders_Lit.bat;$(ProjectDir)Shader\ReflectShaders_LitBindless.bat;$(ProjectDir)Shader\ShaderBuild_Common.bat;$(ProjectDir)Shader\DescriptorContract_LitBatch.json;$(ProjectDir)Shader\DescriptorContract_LitBindless.json;$(ProjectDir)Shader\TriangleFrag_Lit.frag;$(ProjectDir)Shader\TriangleFrag_Lit_Bindless.frag;$(ProjectDir)Shader\GBuffer.frag;$(ProjectDir)Shader\GBufferFrag_Bindless.frag;$(ProjectDir)Shader\DeferredLighting.frag;$(ProjectDir)Shader\PbrDirect.glsl;$(ProjectDir)Shader\AoTemporal.comp;$(ProjectDir)Shader\DdgiProbeUpdate.comp;$(ProjectDir)Shader\TaaResolve.comp;$(ProjectDir)Tools\ShaderReflect\main.cpp;$(ProjectDir)Tools\ShaderReflect\BuildShaderReflect.bat;%(AdditionalInputs)</AdditionalInputs>
     </CustomBuild>
-    <None Include="Shader_Generated\TriangleVert.spv" />
-    <None Include="Shader_Generated\TrianglePix.spv" />
-    <None Include="Shader_Generated\TrianglePix_AlphaClip.spv" />
-    <None Include="Shader_Generated\TrianglePix_Bindless.spv" />
-    <None Include="Shader_Generated\ShadowMapObjectTableVert.spv" />
-    <None Include="Shader_Generated\reflection_lit.json" />
-    <None Include="Shader_Generated\reflection_lit_bindless.json" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

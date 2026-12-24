@@ -115,8 +115,8 @@ void PopulatePhysicalDevice( VkPhysicalDevice aPhysicalDevice, uint32_t aGraphic
 
 void Log( const Vk_DeviceCapabilities& aCaps ) {
     UtilLogger::Info( "GPU-CAPS", "loader=" + FormatApiVersion( aCaps.myLoaderApiVersion ) + " instance=" + FormatApiVersion( aCaps.myRequestedInstanceApiVersion )
-                                      + " device=" + FormatApiVersion( aCaps.myDeviceApiVersion ) + " tier='" + ApiTierName( aCaps.myApiTier ) + "' header=1.2."
-                                      + std::to_string( VK_HEADER_VERSION ) );
+                                      + " device=" + FormatApiVersion( aCaps.myDeviceApiVersion ) + " tier='" + ApiTierName( aCaps.myApiTier )
+                                      + "' header=" + FormatApiVersion( VK_HEADER_VERSION_COMPLETE ) );
     UtilLogger::Info( "GPU-CAPS", std::string( "timestampQueries=" ) + ( aCaps.myTimestampQueries ? "yes" : "no" ) + " periodNs="
                                       + std::to_string( aCaps.myTimestampPeriodNanoseconds ) + " timelineSemaphore=" + ( aCaps.myTimelineSemaphore ? "yes" : "no" )
                                       + " synchronization2=" + ( aCaps.mySynchronization2 ? "yes" : "no" ) + " descriptorIndexing="

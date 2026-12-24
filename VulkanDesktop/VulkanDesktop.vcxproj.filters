@@ -953,11 +953,5 @@
     <CustomBuild Include="Shader\TriangleVertex.vert">
       <Filter>Gfx\Shader</Filter>
     </CustomBuild>
-    <None Include="Shader_Generated\TriangleVert.spv">
-      <Filter>Gfx\Shader Generated</Filter>
-    </None>
-    <None Include="Shader_Generated\TrianglePix.spv">
-      <Filter>Gfx\Shader Generated</Filter>
-    </None>
   </ItemGroup>
 </Project>

@@ -9,7 +9,11 @@ exit /b %ERRORLEVEL%
 if "%~2"=="" exit /b 1
 cd /d "%~dp0"
 call "%~dp0ShaderBuild_Common.bat" init "%~dp0"
-set "GLSLC=%SHADER_DIR%..\..\lib\VulkanSDK\1.2.182.0\Bin32\glslc.exe"
+if not defined VULKAN_SDK (
+    call "%~dp0ShaderBuild_Common.bat" log ERROR SHADER_GLSLC "VULKAN_SDK is not set. Run setup.ps1 or Scripts\Ensure-VulkanSdk.ps1."
+    exit /b 1
+)
+set "GLSLC=%VULKAN_SDK%\Bin\glslc.exe"
 set "GEN_DIR=%~2\"
 if not exist "%GEN_DIR%" mkdir "%GEN_DIR%"
 set "VS_OUT=%GEN_DIR%TriangleVert.spv"

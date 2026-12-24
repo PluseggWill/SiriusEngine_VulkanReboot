@@ -30,6 +30,11 @@ if (-not (Test-Path (Join-Path $RepoRoot "VulkanDesktop.sln"))) {
     throw "VulkanDesktop.sln not found under $RepoRoot"
 }
 
+& (Join-Path $PSScriptRoot "Ensure-VulkanSdk.ps1") -RepoRoot $RepoRoot -VerifyEnvOnly
+if ($LASTEXITCODE -ne 0) {
+    throw "Vulkan SDK preflight check failed (exit $LASTEXITCODE)."
+}
+
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) {
     throw "vswhere.exe not found. Install Visual Studio 2022 with C++ workload."

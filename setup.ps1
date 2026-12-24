@@ -8,15 +8,18 @@
     powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
   Default path:
-    1) Bootstrap .tools (FBX2glTF + DirectXTex texconv) when missing
-    2) Ensure Sponza source / scene / .smesh blobs (Fetch + Import)
-    3) Optionally import Bistro when -BistroSourceZip is provided
+    1) Ensure pinned local Vulkan SDK (Config/vulkan-sdk-version.txt) is installed
+    2) Bootstrap .tools (FBX2glTF + DirectXTex texconv) when missing
+    3) Ensure Sponza source / scene / .smesh blobs (Fetch + Import)
+    4) Optionally import Bistro when -BistroSourceZip is provided
 
   Vendored IBL under Data/Environments/default is already in git (source HDR cache is ignored).
   Build / smoke: Docs/bootstrap.md ; Scripts/Verify-CI.ps1 ; Scripts/Verify-Smoke.ps1
 
 .PARAMETER BistroSourceZip
   Path to NVIDIA ORCA Bistro_v5_2.zip (manual download; no stable anonymous URL).
+.PARAMETER SkipVulkanSdk
+  Do not install or verify the pinned local Vulkan SDK.
 .PARAMETER SkipTools
   Do not download FBX2glTF / texconv into .tools/.
 .PARAMETER SkipSponza
@@ -30,6 +33,7 @@ param(
     [string]$RepoRoot = $PSScriptRoot,
     [string]$BistroSourceZip = "",
     [string]$Fbx2GltfExe = "",
+    [switch]$SkipVulkanSdk,
     [switch]$SkipTools,
     [switch]$SkipSponza,
     [switch]$SkipBistro,
@@ -118,6 +122,15 @@ Write-Host ("SiriusEngine setup - repo: {0}" -f $RepoRoot)
 
 if ( -not ( Test-Path ( Join-Path $RepoRoot "VulkanDesktop.sln" ) ) ) {
     throw "Run setup.ps1 from the repository root (VulkanDesktop.sln missing)."
+}
+
+# --- Vulkan SDK (local install pinned by Config/vulkan-sdk-version.txt) ---
+if ( -not $SkipVulkanSdk ) {
+    Write-Step "Ensure local Vulkan SDK"
+    Invoke-RepoScript "Scripts\Ensure-VulkanSdk.ps1" @{ RepoRoot = $RepoRoot }
+}
+else {
+    Write-Host "SETUP: SkipVulkanSdk - expecting existing VULKAN_SDK environment variable"
 }
 
 # --- Tools (.tools is gitignored) ---
